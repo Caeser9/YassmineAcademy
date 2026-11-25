@@ -1,0 +1,426 @@
+import { z } from 'zod';
+
+export const supportedLocales = ['fr', 'en'] as const;
+
+function isCalendarDate(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthLengths = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= monthLengths[month - 1]!;
+}
+
+export const signupSchema = z.object({
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  password: z.string().min(12).max(128),
+  passwordConfirmation: z.string().min(1),
+  dateOfBirth: z.string().refine(isCalendarDate, 'Enter a valid date of birth.'),
+  termsAccepted: z.boolean().refine((accepted) => accepted, 'Accept the Terms of use to continue.'),
+  timeZone: z.string().min(1).max(64).refine((value) => {
+    try { new Intl.DateTimeFormat('en', { timeZone: value }); return true; } catch { return false; }
+  }, 'Choose a valid IANA time zone.'),
+  locale: z.enum(supportedLocales),
+}).strict().refine((value) => value.password === value.passwordConfirmation, {
+  path: ['passwordConfirmation'], message: 'Passwords do not match.',
+});
+
+export type SignupInput = z.input<typeof signupSchema>;
+export type SignupResponse = { message: string };
+export type ApiError = { error: { code: string; message: string; fields?: Record<string, string[]> } };
+
+export const verifyEmailSchema = z.object({
+  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'The verification link is invalid.'),
+}).strict();
+
+export type VerifyEmailInput = z.input<typeof verifyEmailSchema>;
+export type VerifyEmailResponse = { verified: boolean; message: string };
+
+export const loginSchema = z.object({
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  password: z.string().min(1).max(128),
+}).strict();
+
+export type LoginInput = z.input<typeof loginSchema>;
+export type SessionUser = { email: string; role: 'student' | 'teacher' | 'admin' | 'guardian' };
+export type LoginResponse =
+  | { mfaRequired?: false; message: string; user: SessionUser; mfaEnrollmentRequired: boolean }
+  | { mfaRequired: true; message: string };
+export type SessionResponse = { authenticated: boolean; user?: SessionUser; mfaEnrollmentRequired?: boolean };
+
+export const totpCodeSchema = z.object({
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from your authenticator app.'),
+}).strict();
+export const loginMfaSchema = z.union([
+  totpCodeSchema,
+  z.object({ recoveryCode: z.string().trim().min(12).max(20) }).strict(),
+]);
+export type LoginMfaInput = z.input<typeof loginMfaSchema>;
+export type TotpSetupResponse = { secret: string; otpauthUri: string };
+export type TotpEnableResponse = { message: string; recoveryCodes: string[] };
+
+export const trialBookingSchema = z.object({
+  fullName: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  level: z.enum(['beginner', 'elementary', 'intermediate', 'upper_intermediate', 'advanced', 'unsure']),
+  goal: z.string().trim().min(2).max(500),
+  startsAt: z.string().datetime({ offset: true }),
+}).strict();
+
+export const cancelTrialBookingSchema = z.object({
+  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'The cancellation link is invalid.'),
+}).strict();
+
+export type TrialBookingInput = z.input<typeof trialBookingSchema>;
+export type TrialBookingResponse = { bookingId: string; startsAt: string; message: string };
+export type AvailabilitySlot = { startsAt: string; endsAt: string };
+export type AvailabilityResponse = { timeZone: string; durationMinutes: number; slots: AvailabilitySlot[] };
+export type CancelTrialBookingResponse = { cancelled: boolean; message: string };
+
+export const studentProfileSchema = z.object({
+  displayName: z.string().trim().min(2).max(120),
+  timeZone: z.string().min(1).max(64).refine((value) => {
+    try { new Intl.DateTimeFormat('en', { timeZone: value }); return true; } catch { return false; }
+  }, 'Choose a valid IANA time zone.'),
+  locale: z.enum(supportedLocales),
+  learningGoal: z.string().trim().min(2).max(500),
+}).strict();
+
+export type StudentProfileInput = z.input<typeof studentProfileSchema>;
+export type StudentDashboardProfile = {
+  email: string;
+  displayName: string | null;
+  avatarPath: string | null;
+  timeZone: string;
+  locale: (typeof supportedLocales)[number];
+  learningGoal: string | null;
+};
+
+export type StudentDashboardLesson = {
+  id: string;
+  startsAt: string;
+  endsAt: string;
+  level: 'beginner' | 'elementary' | 'intermediate' | 'upper_intermediate' | 'advanced' | 'unsure';
+  goal: string;
+  teacherTimeZone: string;
+  cancellationDeadline?: string;
+  canCancel?: boolean;
+  videoUrl?: string | null;
+};
+
+export type StudentDashboardResponse = {
+  profile: StudentDashboardProfile;
+  upcomingLessons: StudentDashboardLesson[];
+  pastLessons: StudentDashboardLesson[];
+  lessonCredits: number;
+  homeworkCount: number;
+  vocabularyToReview: number;
+  latestLessonNote: string | null;
+  unreadNotificationsCount?: number;
+  recentNotifications?: NotificationItem[];
+};
+
+export type UpdateStudentProfileResponse = { profile: StudentDashboardProfile };
+export type UpdateStudentAvatarResponse = { profile: StudentDashboardProfile };
+
+export const onboardingProfileSchema = z.object({
+  firstName: z.string().trim().min(2).max(80),
+  lastName: z.string().trim().min(2).max(80),
+  timeZone: z.string().min(1).max(64).refine((value) => {
+    try { new Intl.DateTimeFormat('en', { timeZone: value }); return true; } catch { return false; }
+  }, 'Choose a valid IANA time zone.'),
+  locale: z.enum(supportedLocales),
+  learningGoal: z.string().trim().min(2).max(500),
+}).strict();
+
+export const learningFocusAreas = ['speaking', 'listening', 'reading', 'writing', 'grammar', 'vocabulary'] as const;
+export const assessmentLevels = ['beginner', 'elementary', 'intermediate', 'upper_intermediate', 'advanced'] as const;
+
+export const levelAssessmentSchema = z.object({
+  answers: z.array(z.object({
+    questionId: z.string().regex(/^q(?:[1-9]|10)$/),
+    answer: z.number().int().min(0).max(3),
+  }).strict()).length(10),
+  focusAreas: z.array(z.enum(learningFocusAreas)).min(1).max(4),
+  additionalNeeds: z.string().trim().max(500),
+}).strict().superRefine((value, context) => {
+  if (new Set(value.answers.map((answer) => answer.questionId)).size !== 10) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['answers'], message: 'Answer each question once.' });
+  }
+  if (new Set(value.focusAreas).size !== value.focusAreas.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['focusAreas'], message: 'Choose each focus area once.' });
+  }
+});
+
+export type OnboardingProfileInput = z.input<typeof onboardingProfileSchema>;
+export type LevelAssessmentInput = z.input<typeof levelAssessmentSchema>;
+export type LevelTestQuestion = { id: string; prompt: string; choices: string[] };
+export type OnboardingStatusResponse = { profileCompleted: boolean; assessmentCompleted: boolean; nextPath: '/onboarding/profile' | '/onboarding/level-test' | '/dashboard' | '/teacher/dashboard' | '/guardian' };
+export type LevelTestResponse = { questions: LevelTestQuestion[] };
+export type LevelAssessmentResponse = { estimatedLevel: (typeof assessmentLevels)[number]; score: number; message: string };
+export type TeacherStudentOverview = {
+  id: string;
+  firstName: string | null;
+  lastName: string | null;
+  displayName: string | null;
+  email: string;
+  avatarPath: string | null;
+  learningGoal: string | null;
+  estimatedLevel: (typeof assessmentLevels)[number] | null;
+  assessmentScore: number | null;
+  focusAreas: (typeof learningFocusAreas)[number][];
+  additionalNeeds: string | null;
+  assessmentCompletedAt: string | null;
+  nextLessonAt: string | null;
+};
+export type TeacherStudentsResponse = { students: TeacherStudentOverview[] };
+
+export type TeacherLessonOverview = {
+  id: string;
+  startsAt: string;
+  endsAt: string;
+  studentId: string;
+  studentName: string;
+  studentEmail: string;
+  estimatedLevel: (typeof assessmentLevels)[number] | null;
+  goal: string;
+};
+
+export type TeacherDashboardResponse = {
+  teacherName: string;
+  timeZone: string;
+  activeStudents: number;
+  completedAssessments: number;
+  upcomingLessons: TeacherLessonOverview[];
+  recentStudents: TeacherStudentOverview[];
+};
+export type TeacherLessonsResponse = { upcomingLessons: TeacherLessonOverview[]; pastLessons: TeacherLessonOverview[] };
+
+export type TeacherStudentDetailResponse = { student: TeacherStudentOverview; upcomingLessons: TeacherLessonOverview[]; pastLessons: TeacherLessonOverview[] };
+
+const ianaTimeZone = z.string().min(1).max(64).refine((value) => {
+  try { new Intl.DateTimeFormat('en', { timeZone: value }); return true; } catch { return false; }
+}, 'Choose a valid IANA time zone.');
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Choose a valid time.');
+
+export const teacherAvailabilitySchema = z.object({
+  timeZone: ianaTimeZone,
+  rules: z.array(z.object({ weekday: z.number().int().min(0).max(6), startsAt: clockTime, endsAt: clockTime }).strict()).max(21),
+}).strict().superRefine((value, context) => {
+  const byDay = new Map<number, { startsAt: string; endsAt: string; index: number }[]>();
+  value.rules.forEach((rule, index) => byDay.set(rule.weekday, [...(byDay.get(rule.weekday) ?? []), { ...rule, index }]));
+  for (const rules of byDay.values()) {
+    const ordered = [...rules].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+    ordered.forEach((rule, index) => {
+      if (rule.startsAt >= rule.endsAt) context.addIssue({ code: z.ZodIssueCode.custom, path: ['rules', rule.index, 'endsAt'], message: 'End time must be after start time.' });
+      if (index && ordered[index - 1]!.endsAt > rule.startsAt) context.addIssue({ code: z.ZodIssueCode.custom, path: ['rules', rule.index], message: 'Time ranges cannot overlap.' });
+    });
+  }
+});
+export const teacherUnavailabilitySchema = z.object({
+  startsAt: z.string().datetime({ offset: true }),
+  endsAt: z.string().datetime({ offset: true }),
+  reason: z.string().trim().max(300).optional(),
+}).strict().refine((value) => new Date(value.endsAt) > new Date(value.startsAt), { path: ['endsAt'], message: 'End time must be after start time.' });
+export type TeacherAvailabilityInput = z.input<typeof teacherAvailabilitySchema>;
+export type TeacherUnavailabilityInput = z.input<typeof teacherUnavailabilitySchema>;
+export type TeacherAvailabilityResponse = { timeZone: string; durationMinutes: number; rules: { id: string; weekday: number; startsAt: string; endsAt: string }[]; unavailabilities: { id: string; startsAt: string; endsAt: string; reason: string | null }[] };
+
+export const attendanceStatuses = ['pending', 'present', 'absent'] as const;
+export const teacherLessonUpdateSchema = z.object({
+  videoUrl: z.string().url().max(2000).refine((value) => value.startsWith('https://'), 'Use an HTTPS video link.').nullable().optional(),
+  attendanceStatus: z.enum(attendanceStatuses).optional(),
+  lessonNotes: z.string().trim().max(4000).nullable().optional(),
+}).strict();
+export const homeworkCreateSchema = z.object({ title: z.string().trim().min(2).max(160), instructions: z.string().trim().min(2).max(2000), dueAt: z.string().refine(isCalendarDate, 'Enter a valid due date.').nullable().optional() }).strict();
+export const vocabularyCreateSchema = z.object({ term: z.string().trim().min(1).max(160), definition: z.string().trim().min(1).max(600), example: z.string().trim().max(1000).nullable().optional() }).strict();
+export type TeacherLessonUpdateInput = z.input<typeof teacherLessonUpdateSchema>;
+export type HomeworkCreateInput = z.input<typeof homeworkCreateSchema>;
+export type VocabularyCreateInput = z.input<typeof vocabularyCreateSchema>;
+export type LessonHomework = { id: string; title: string; instructions: string; dueAt: string | null; completedAt: string | null };
+export type LessonVocabulary = { id: string; term: string; definition: string; example: string | null; reviewedAt: string | null };
+export type LessonDetailResponse = { id: string; startsAt: string; endsAt: string; status: 'confirmed' | 'cancelled'; level: StudentDashboardLesson['level']; goal: string; teacherTimeZone: string; videoUrl: string | null; attendanceStatus: (typeof attendanceStatuses)[number]; lessonNotes: string | null; student?: { id: string; name: string; email: string }; homework: LessonHomework[]; vocabulary: LessonVocabulary[]; canCancel: boolean };
+export type StudentLearningResponse = { homework: LessonHomework[]; vocabulary: LessonVocabulary[]; notes: { lessonId: string; startsAt: string; notes: string }[] };
+
+export const notificationTypes = ['google_meet', 'lesson_update', 'general'] as const;
+export type NotificationType = (typeof notificationTypes)[number];
+
+export type NotificationItem = {
+  id: string;
+  lessonId: string | null;
+  type: NotificationType;
+  title: string;
+  message: string;
+  linkUrl: string | null;
+  readAt: string | null;
+  createdAt: string;
+};
+
+export type NotificationsResponse = {
+  notifications: NotificationItem[];
+  unreadCount: number;
+};
+
+export const guardianSignupSchema = z.object({
+  firstName: z.string().trim().min(2).max(80),
+  lastName: z.string().trim().min(2).max(80),
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  password: z.string().min(12).max(128),
+  passwordConfirmation: z.string().min(1),
+  termsAccepted: z.boolean().refine((accepted) => accepted, 'Accept the Terms of use to continue.'),
+  timeZone: z.string().min(1).max(64).refine((value) => {
+    try { new Intl.DateTimeFormat('en', { timeZone: value }); return true; } catch { return false; }
+  }, 'Choose a valid IANA time zone.'),
+  locale: z.enum(supportedLocales),
+}).strict().refine((value) => value.password === value.passwordConfirmation, {
+  path: ['passwordConfirmation'], message: 'Passwords do not match.',
+});
+
+export type GuardianSignupInput = z.input<typeof guardianSignupSchema>;
+
+const guardianRelationship = z.string().trim().min(2).max(60).optional();
+
+export const guardianStudentCreateSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('existing'),
+    email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+    relationship: guardianRelationship,
+  }).strict(),
+  z.object({
+    kind: z.literal('child'),
+    firstName: z.string().trim().min(2).max(80),
+    lastName: z.string().trim().min(2).max(80),
+    dateOfBirth: z.string().refine(isCalendarDate, 'Enter a valid date of birth.'),
+    relationship: guardianRelationship,
+    learningGoal: z.string().trim().min(2).max(500).nullable().optional(),
+  }).strict(),
+]);
+
+export const guardianTrialBookingSchema = z.object({
+  level: z.enum(['beginner', 'elementary', 'intermediate', 'upper_intermediate', 'advanced', 'unsure']),
+  goal: z.string().trim().min(2).max(500),
+  startsAt: z.string().datetime({ offset: true }),
+}).strict();
+
+export type GuardianStudentCreateInput = z.input<typeof guardianStudentCreateSchema>;
+export type GuardianTrialBookingInput = z.input<typeof guardianTrialBookingSchema>;
+export type StudentAgeCategory = 'child' | 'minor' | 'adult';
+
+export type GuardianStudent = {
+  id: string;
+  displayName: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  email: string;
+  ageCategory: StudentAgeCategory;
+  hasLogin: boolean;
+  relationship: string | null;
+  status: 'active' | 'pending';
+  nextLessonAt: string | null;
+};
+
+export type GuardianDashboardResponse = {
+  guardianName: string;
+  timeZone: string;
+  students: GuardianStudent[];
+};
+
+export type GuardianStudentLessonsResponse = {
+  student: GuardianStudent;
+  upcomingLessons: StudentDashboardLesson[];
+  pastLessons: StudentDashboardLesson[];
+};
+
+export type StudentGuardianLink = {
+  id: string;
+  guardianName: string;
+  guardianEmail: string;
+  status: 'pending' | 'active' | 'declined';
+  createdAt: string;
+};
+
+export type StudentGuardiansResponse = { guardians: StudentGuardianLink[] };
+
+export const startMeetSchema = z.object({
+  meetUrl: z.string().url().max(2000).refine((value) => value.startsWith('https://'), 'Use an HTTPS link.').optional(),
+}).strict();
+
+export type StartMeetInput = z.input<typeof startMeetSchema>;
+export type StartMeetResponse = {
+  success: boolean;
+  meetUrl: string;
+  message: string;
+  emailSent: boolean;
+  notificationId?: string;
+};
+
+export function generateDeterministicMeetCode(lessonId: string): string {
+  const clean = lessonId.replace(/[^0-9a-fA-F]/g, '').toLowerCase().padEnd(32, '0');
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz';
+  let p1 = '';
+  for (let i = 0; i < 3; i++) {
+    const val = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+    p1 += alphabet[val % 26];
+  }
+  let p2 = '';
+  for (let i = 0; i < 4; i++) {
+    const val = parseInt(clean.slice(6 + i * 2, 6 + i * 2 + 2), 16);
+    p2 += alphabet[val % 26];
+  }
+  let p3 = '';
+  for (let i = 0; i < 3; i++) {
+    const val = parseInt(clean.slice(14 + i * 2, 14 + i * 2 + 2), 16);
+    p3 += alphabet[val % 26];
+  }
+  return `${p1}-${p2}-${p3}`;
+}
+
+export function getLessonMeetUrl(lessonId: string): string {
+  return `https://meet.google.com/${generateDeterministicMeetCode(lessonId)}`;
+}
+
+export function isLessonDay(startsAt: string, endsAt: string, timeZone: string): boolean {
+  try {
+    const now = new Date();
+    const start = new Date(startsAt);
+    const end = new Date(endsAt);
+    if (now >= start && now <= end) return true;
+
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timeZone || 'UTC',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    const todayStr = formatter.format(now);
+    const lessonDayStr = formatter.format(start);
+
+    const twoHoursAfterEnd = end.getTime() + 2 * 60 * 60 * 1000;
+    return todayStr === lessonDayStr && now.getTime() <= twoHoursAfterEnd;
+  } catch {
+    return false;
+  }
+}
+
+export function isLessonFutureDay(startsAt: string, timeZone: string): boolean {
+  try {
+    const now = new Date();
+    const start = new Date(startsAt);
+    if (start <= now) return false;
+
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timeZone || 'UTC',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    const todayStr = formatter.format(now);
+    const lessonDayStr = formatter.format(start);
+
+    return lessonDayStr > todayStr;
+  } catch {
+    return false;
+  }
+}

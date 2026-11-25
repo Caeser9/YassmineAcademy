@@ -1,0 +1,170 @@
+import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, HttpStatus, Inject, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { SkipThrottle } from '@nestjs/throttler';
+import { signupSchema, guardianSignupSchema, verifyEmailSchema, loginSchema, loginMfaSchema, totpCodeSchema, ApiError, LoginResponse, SessionResponse, SignupResponse, TotpEnableResponse, TotpSetupResponse, VerifyEmailResponse } from '@yassmine/shared';
+import { AuthService } from './auth.service';
+import { ACCESS_COOKIE, clearAuthCookies, MFA_COOKIE, readCookie, REFRESH_COOKIE, setAuthCookies, setMfaCookie } from './tokens';
+
+const sessionExpired = { error: { code: 'SESSION_EXPIRED', message: 'Your session has expired. Please sign in again.' } } satisfies ApiError;
+
+@Controller('auth')
+export class AuthController {
+  constructor(@Inject(AuthService) private readonly auth: AuthService) {}
+
+  @Post('signup')
+  @HttpCode(HttpStatus.CREATED)
+  async signup(@Body() body: unknown) {
+    const parsed = signupSchema.safeParse(body);
+    if (!parsed.success) {
+      const fields = parsed.error.flatten().fieldErrors;
+      throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Please check the highlighted fields.', fields } } satisfies ApiError);
+    }
+    const result = await this.auth.signup(parsed.data);
+    if (result === 'email_exists') {
+      throw new ConflictException({ error: {
+        code: 'EMAIL_ALREADY_REGISTERED',
+        message: 'An account already exists for this email address.',
+        fields: { email: ['An account already exists for this email address.'] },
+      } } satisfies ApiError);
+    }
+    return { message: 'Check your inbox for a verification link.' } satisfies SignupResponse;
+  }
+
+  @Post('signup-guardian')
+  @HttpCode(HttpStatus.CREATED)
+  async signupGuardian(@Body() body: unknown) {
+    const parsed = guardianSignupSchema.safeParse(body);
+    if (!parsed.success) {
+      const fields = parsed.error.flatten().fieldErrors;
+      throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Please check the highlighted fields.', fields } } satisfies ApiError);
+    }
+    const result = await this.auth.signupGuardian(parsed.data);
+    if (result === 'email_exists') {
+      throw new ConflictException({ error: {
+        code: 'EMAIL_ALREADY_REGISTERED',
+        message: 'An account already exists for this email address.',
+        fields: { email: ['An account already exists for this email address.'] },
+      } } satisfies ApiError);
+    }
+    return { message: 'Check your inbox for a verification link.' } satisfies SignupResponse;
+  }
+
+  @Post('verify-email')
+  @HttpCode(HttpStatus.OK)
+  async verifyEmail(@Body() body: unknown): Promise<VerifyEmailResponse> {
+    const parsed = verifyEmailSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'The verification link is invalid.' } } satisfies ApiError);
+    }
+    const verified = await this.auth.verifyEmail(parsed.data.token);
+    return verified
+      ? { verified: true, message: 'Your email address has been verified.' }
+      : { verified: false, message: 'This verification link is invalid or has expired.' };
+  }
+
+  @Post('login')
+  @HttpCode(HttpStatus.OK)
+  async login(@Body() body: unknown, @Req() request: Request, @Res({ passthrough: true }) response: Response): Promise<LoginResponse> {
+    const parsed = loginSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Enter a valid email address and password.' } } satisfies ApiError);
+    }
+    const result = await this.auth.login(parsed.data, request);
+    if (!result) {
+      throw new UnauthorizedException({ error: { code: 'INVALID_CREDENTIALS', message: 'The email address or password is incorrect.' } } satisfies ApiError);
+    }
+    if (result.kind === 'mfa_required') {
+      setMfaCookie(response, result.challenge);
+      return { mfaRequired: true, message: 'Enter the code from your authenticator app.' };
+    }
+    setAuthCookies(response, result.tokens);
+    return { message: 'Signed in successfully.', user: result.user, mfaEnrollmentRequired: result.mfaEnrollmentRequired };
+  }
+
+  @Post('login/mfa')
+  @HttpCode(HttpStatus.OK)
+  async loginMfa(@Body() body: unknown, @Req() request: Request, @Res({ passthrough: true }) response: Response): Promise<LoginResponse> {
+    const parsed = loginMfaSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Enter the 6-digit code or a recovery code.' } } satisfies ApiError);
+    }
+    const result = await this.auth.completeMfaLogin(readCookie(request, MFA_COOKIE), parsed.data, request);
+    if (!result) {
+      throw new UnauthorizedException({ error: { code: 'INVALID_MFA_CODE', message: 'This code is invalid or has already been used. If the problem continues, sign in again.' } } satisfies ApiError);
+    }
+    setAuthCookies(response, result.tokens);
+    return { message: 'Signed in successfully.', user: result.user, mfaEnrollmentRequired: false };
+  }
+
+  @Post('refresh')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  // Called by every open tab every 15 minutes; guessing a 256-bit token is not feasible,
+  // and a shared per-IP budget (all traffic arrives via the web proxy) would sign users out.
+  @SkipThrottle()
+  async refresh(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    const tokens = await this.auth.refresh(readCookie(request, REFRESH_COOKIE), request);
+    if (!tokens) {
+      clearAuthCookies(response);
+      throw new UnauthorizedException(sessionExpired);
+    }
+    setAuthCookies(response, tokens);
+  }
+
+  @Post('logout')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    await this.auth.logout(readCookie(request, REFRESH_COOKIE), request);
+    clearAuthCookies(response);
+  }
+
+  @Get('session')
+  @SkipThrottle()
+  async session(@Req() request: Request): Promise<SessionResponse> {
+    const account = this.auth.accountFromRequest(request, { allowMfaPending: true });
+    if (account) {
+      return {
+        authenticated: true,
+        user: { email: account.email, role: account.role },
+        mfaEnrollmentRequired: (account.role === 'teacher' || account.role === 'admin') && !account.mfa,
+      };
+    }
+    // The access token has expired but the browser still holds a refresh cookie:
+    // answer 401 so the client rotates it and asks again.
+    if (readCookie(request, REFRESH_COOKIE) || readCookie(request, ACCESS_COOKIE)) {
+      throw new UnauthorizedException(sessionExpired);
+    }
+    return { authenticated: false };
+  }
+
+  @Post('totp/setup')
+  @HttpCode(HttpStatus.OK)
+  async totpSetup(@Req() request: Request): Promise<TotpSetupResponse> {
+    const account = this.auth.accountFromRequest(request, { allowMfaPending: true });
+    if (!account) throw new UnauthorizedException(sessionExpired);
+    if (account.role !== 'teacher' && account.role !== 'admin') {
+      throw new BadRequestException({ error: { code: 'MFA_NOT_AVAILABLE', message: 'Two-step verification is not available for this account.' } } satisfies ApiError);
+    }
+    const result = await this.auth.totpSetup(account);
+    if (result === 'already_enabled') {
+      throw new ConflictException({ error: { code: 'MFA_ALREADY_ENABLED', message: 'Two-step verification is already enabled.' } } satisfies ApiError);
+    }
+    return result;
+  }
+
+  @Post('totp/enable')
+  @HttpCode(HttpStatus.OK)
+  async totpEnable(@Body() body: unknown, @Req() request: Request, @Res({ passthrough: true }) response: Response): Promise<TotpEnableResponse> {
+    const parsed = totpCodeSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Enter the 6-digit code from your authenticator app.', fields: parsed.error.flatten().fieldErrors } } satisfies ApiError);
+    }
+    const account = this.auth.accountFromRequest(request, { allowMfaPending: true });
+    if (!account) throw new UnauthorizedException(sessionExpired);
+    const result = await this.auth.totpEnable(account, parsed.data.code, request);
+    if (!result) {
+      throw new BadRequestException({ error: { code: 'INVALID_MFA_CODE', message: 'This code is invalid. Check the time on your phone and try again.' } } satisfies ApiError);
+    }
+    setAuthCookies(response, result.tokens);
+    return { message: 'Two-step verification is now enabled.', recoveryCodes: result.recoveryCodes };
+  }
+}

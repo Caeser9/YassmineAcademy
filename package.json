@@ -1,0 +1,12 @@
+{
+  "name": "yassmine-academy",
+  "private": true,
+  "packageManager": "pnpm@12.14.0",
+  "engines": { "node": ">=24.11.0" },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @yassmine/api --filter @yassmine/web dev",
+    "build": "pnpm --filter @yassmine/shared build && pnpm --filter @yassmine/api build && pnpm --filter @yassmine/web build",
+    "db:migrate": "pnpm --filter @yassmine/api db:migrate",
+    "teacher:activate": "pnpm --filter @yassmine/api teacher:activate"
+  }
+}

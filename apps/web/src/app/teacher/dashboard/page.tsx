@@ -1,0 +1,13 @@
+'use client';
+
+import { formatTeacherDate, studentName, useTeacherDashboard } from './components/teacher-dashboard-provider';
+
+export default function TeacherDashboardPage() {
+  const { dashboard, viewerTimeZone } = useTeacherDashboard();
+  return <>
+    <section className="dashboard-hero" aria-labelledby="teacher-title"><p className="home-eyebrow">Teacher space</p><h1 id="teacher-title">Welcome, {dashboard.teacherName}.</h1><p>Prepare lessons from each learner’s profile, level assessment and goals.</p></section>
+    <section className="dashboard-summary" aria-label="Teacher summary"><a href="/teacher/dashboard/students"><span className="dashboard-stat-number">{dashboard.activeStudents}</span><span>Active students</span></a><a href="/teacher/dashboard/students"><span className="dashboard-stat-number">{dashboard.completedAssessments}</span><span>Level tests completed</span></a><article><span className="dashboard-stat-number">{dashboard.upcomingLessons.length}</span><span>Upcoming lessons</span></article></section>
+    <section className="dashboard-section" aria-labelledby="teacher-lessons-title"><div className="dashboard-section-heading"><div><p className="dashboard-card-label">Your schedule</p><h2 id="teacher-lessons-title">Upcoming lessons</h2></div></div>{dashboard.upcomingLessons.length ? <ul className="teacher-lesson-list">{dashboard.upcomingLessons.map((lesson) => <li key={lesson.id}><div><strong>{lesson.studentName}</strong><span>{formatTeacherDate(lesson.startsAt, viewerTimeZone)} · 60 min</span></div><span>{lesson.estimatedLevel?.replace('_', '-') ?? 'Level pending'}</span></li>)}</ul> : <article className="dashboard-empty"><h3>No upcoming lessons</h3><p>Booked lessons will appear here as students choose their time.</p></article>}</section>
+    <section className="dashboard-section" aria-labelledby="recent-students-title"><div className="dashboard-section-heading"><div><p className="dashboard-card-label">Learners</p><h2 id="recent-students-title">Recent student profiles</h2></div><a href="/teacher/dashboard/students">View all students</a></div>{dashboard.recentStudents.length ? <div className="teacher-student-list">{dashboard.recentStudents.map((student) => <article className="teacher-student-card teacher-student-compact" key={student.id}><div><h3>{studentName(student)}</h3><p>{student.estimatedLevel?.replace('_', '-') ?? 'Assessment pending'} · {student.learningGoal ?? 'No goal provided'}</p></div><a href={`/teacher/dashboard/students/${student.id}`}>Open profile</a></article>)}</div> : <article className="dashboard-empty"><h3>No students yet</h3><p>Students with a booked lesson will appear here.</p></article>}</section>
+  </>;
+}

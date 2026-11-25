@@ -1,0 +1,117 @@
+import { createHash, randomBytes } from 'node:crypto';
+import * as argon2 from 'argon2';
+import { Pool } from 'pg';
+import { EmailService } from '../auth/email.service';
+
+const verificationHours = Number(process.env.EMAIL_VERIFICATION_TTL_HOURS ?? 24);
+
+function required(name: string) {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error(`${name} is required.`);
+  return value;
+}
+
+function initialPassword() {
+  const value = required('TEACHER_INITIAL_PASSWORD');
+  if (value.length < 12 || value.length > 128) throw new Error('TEACHER_INITIAL_PASSWORD must be between 12 and 128 characters.');
+  return value;
+}
+
+function configuration() {
+  const email = required('TEACHER_EMAIL').toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new Error('TEACHER_EMAIL is invalid.');
+  const firstName = required('TEACHER_FIRST_NAME');
+  const lastName = required('TEACHER_LAST_NAME');
+  if (firstName.length < 2 || firstName.length > 80 || lastName.length < 2 || lastName.length > 80) throw new Error('Teacher first and last names must be between 2 and 80 characters.');
+  const timeZone = process.env.TEACHER_TIME_ZONE?.trim() || 'Africa/Tunis';
+  try { new Intl.DateTimeFormat('en', { timeZone }); } catch { throw new Error('TEACHER_TIME_ZONE must be a valid IANA time zone.'); }
+  return { email, firstName, lastName, timeZone };
+}
+
+function token() {
+  const value = randomBytes(32).toString('base64url');
+  return { value, hash: createHash('sha256').update(value, 'utf8').digest('hex') };
+}
+
+async function assertNotCompromised(password: string) {
+  const sha1 = createHash('sha1').update(password, 'utf8').digest('hex').toUpperCase();
+  let response: Response;
+  try {
+    response = await fetch(`https://api.pwnedpasswords.com/range/${sha1.slice(0, 5)}`, {
+      headers: { 'Add-Padding': 'true', 'User-Agent': 'YassmineAcademy-TeacherActivation' },
+      signal: AbortSignal.timeout(Number(process.env.HIBP_TIMEOUT_MS ?? 2500)),
+    });
+  } catch { throw new Error('The password safety check is temporarily unavailable.'); }
+  if (!response.ok) throw new Error('The password safety check is temporarily unavailable.');
+  const suffix = sha1.slice(5);
+  const exposed = (await response.text()).split(/\r?\n/).some((line) => line.split(':', 1)[0]?.toUpperCase() === suffix);
+  if (exposed) throw new Error('Choose a teacher password that has not appeared in a data breach.');
+}
+
+async function activateTeacher() {
+  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.');
+  const input = configuration();
+  const email = new EmailService();
+  if (!email.isConfigured) throw new Error('Gmail delivery must be configured before activating the teacher.');
+
+  const memoryCost = Number(process.env.ARGON2_MEMORY_COST ?? 65_536);
+  const timeCost = Number(process.env.ARGON2_TIME_COST ?? 3);
+  const parallelism = Number(process.env.ARGON2_PARALLELISM ?? 1);
+  if (!Number.isInteger(memoryCost) || !Number.isInteger(timeCost) || !Number.isInteger(parallelism)) throw new Error('Invalid Argon2 configuration.');
+  const verification = token();
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const client = await pool.connect();
+  let verificationWasResent = false;
+  try {
+    await client.query('BEGIN');
+    const profile = await client.query<{ id: string; user_id: string | null }>('SELECT id, user_id FROM teacher_profiles WHERE is_default = TRUE FOR UPDATE');
+    const defaultProfile = profile.rows[0];
+    if (!defaultProfile) throw new Error('Default teacher profile is missing. Run database migrations first.');
+    if (defaultProfile.user_id) {
+      const linkedAccount = await client.query<{ email: string; email_verified_at: Date | null }>(
+        'SELECT email, email_verified_at FROM users WHERE id = $1 FOR UPDATE',
+        [defaultProfile.user_id],
+      );
+      const account = linkedAccount.rows[0];
+      if (!account || account.email.toLowerCase() !== input.email || account.email_verified_at) {
+        throw new Error('The default teacher profile is already linked to an account.');
+      }
+      await client.query('DELETE FROM email_verification_tokens WHERE user_id = $1', [defaultProfile.user_id]);
+      await client.query('INSERT INTO email_verification_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, now() + ($3::int * interval \'1 hour\'))', [defaultProfile.user_id, verification.hash, verificationHours]);
+      verificationWasResent = true;
+    } else {
+      const existing = await client.query<{ id: string; role: string }>('SELECT id, role::text FROM users WHERE lower(email) = lower($1) FOR UPDATE', [input.email]);
+      if (existing.rowCount) throw new Error('This email already belongs to an account. Use a dedicated teacher email; existing accounts are never promoted by this command.');
+
+      const password = initialPassword();
+      await assertNotCompromised(password);
+      const passwordHash = await argon2.hash(password, { type: argon2.argon2id, memoryCost, timeCost, parallelism });
+
+      const user = await client.query<{ id: string }>(
+        `INSERT INTO users (email, role, time_zone, locale, first_name, last_name, display_name)
+         VALUES ($1, 'teacher', $2, 'en', $3, $4, $5) RETURNING id`,
+        [input.email, input.timeZone, input.firstName, input.lastName, `${input.firstName} ${input.lastName}`],
+      );
+      const userId = user.rows[0]?.id;
+      if (!userId) throw new Error('Teacher account creation failed.');
+      await client.query('INSERT INTO credentials (user_id, password_hash) VALUES ($1, $2)', [userId, passwordHash]);
+      await client.query('UPDATE teacher_profiles SET user_id = $1, display_name = $2, time_zone = $3, updated_at = now() WHERE id = $4', [userId, `${input.firstName} ${input.lastName}`, input.timeZone, defaultProfile.id]);
+      await client.query('INSERT INTO email_verification_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, now() + ($3::int * interval \'1 hour\'))', [userId, verification.hash, verificationHours]);
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+    await pool.end();
+  }
+
+  await email.sendVerificationEmail(input.email, verification.value, verificationHours);
+  process.stdout.write(verificationWasResent ? 'Teacher verification email resent.\n' : 'Teacher account created. A verification email has been sent.\n');
+}
+
+void activateTeacher().catch((error: unknown) => {
+  process.stderr.write(`${error instanceof Error ? error.message : 'Teacher activation failed.'}\n`);
+  process.exitCode = 1;
+});
