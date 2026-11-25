@@ -29,7 +29,7 @@ export class NotificationsService implements OnModuleInit {
         CREATE TABLE IF NOT EXISTS notifications (
           id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          lesson_id UUID REFERENCES trial_bookings(id) ON DELETE SET NULL,
+          lesson_id UUID REFERENCES lessons(id) ON DELETE SET NULL,
           type TEXT NOT NULL DEFAULT 'google_meet' CHECK (type IN ('google_meet', 'lesson_update', 'general')),
           title TEXT NOT NULL CHECK (char_length(title) BETWEEN 2 AND 160),
           message TEXT NOT NULL CHECK (char_length(message) BETWEEN 2 AND 1000),

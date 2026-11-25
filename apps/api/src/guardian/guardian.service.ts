@@ -75,10 +75,10 @@ export class GuardianService {
               users.role::text AS role,
               EXISTS (SELECT 1 FROM credentials WHERE credentials.user_id = users.id) AS has_login,
               student_guardians.relationship, student_guardians.status,
-              (SELECT trial_bookings.starts_at FROM trial_bookings
-                WHERE trial_bookings.student_id = users.id AND trial_bookings.status = 'confirmed'
-                  AND trial_bookings.starts_at > now()
-                ORDER BY trial_bookings.starts_at LIMIT 1) AS next_lesson_at
+              (SELECT lessons.starts_at FROM lessons
+                WHERE lessons.student_id = users.id AND lessons.status = 'scheduled'
+                  AND lessons.starts_at > now()
+                ORDER BY lessons.starts_at LIMIT 1) AS next_lesson_at
        FROM student_guardians
        JOIN users ON users.id = student_guardians.student_id
        WHERE student_guardians.guardian_id = $1 AND student_guardians.status = ANY($2::text[])

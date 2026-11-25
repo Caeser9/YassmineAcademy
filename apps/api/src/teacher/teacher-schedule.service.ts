@@ -52,7 +52,7 @@ export class TeacherScheduleService {
       const teacher = profile.rows[0];
       if (!teacher) throw new NotFoundException({ error: { code: 'TEACHER_PROFILE_MISSING', message: 'The teacher profile has not been activated.' } });
       const booked = await client.query<{ id: string }>(
-        `SELECT id FROM trial_bookings WHERE teacher_id = $1 AND status = 'confirmed'
+        `SELECT id FROM lessons WHERE teacher_id = $1 AND status <> 'cancelled'
          AND starts_at < $3 AND ends_at > $2 LIMIT 1 FOR UPDATE`,
         [teacher.id, startsAt, endsAt],
       );

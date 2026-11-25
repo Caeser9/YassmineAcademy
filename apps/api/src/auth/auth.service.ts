@@ -171,9 +171,10 @@ export class AuthService {
         await client.query('INSERT INTO credentials (user_id, password_hash) VALUES ($1, $2)', [userId, hash]);
         if (options.linkBookings) {
           await client.query(
-            `UPDATE trial_bookings
+            `UPDATE lessons
              SET student_id = $1
-             WHERE student_id IS NULL AND email = $2`,
+             FROM trial_details
+             WHERE trial_details.lesson_id = lessons.id AND lessons.student_id IS NULL AND lower(trial_details.email) = lower($2)`,
             [userId, options.email],
           );
         }

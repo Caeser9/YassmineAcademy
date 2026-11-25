@@ -105,6 +105,8 @@ export type StudentDashboardLesson = {
   level: 'beginner' | 'elementary' | 'intermediate' | 'upper_intermediate' | 'advanced' | 'unsure';
   goal: string;
   teacherTimeZone: string;
+  status: LessonStatus;
+  kind: LessonKind;
   cancellationDeadline?: string;
   canCancel?: boolean;
   videoUrl?: string | null;
@@ -178,6 +180,8 @@ export type TeacherStudentOverview = {
 export type TeacherStudentsResponse = { students: TeacherStudentOverview[] };
 
 export type TeacherLessonOverview = {
+  status: LessonStatus;
+  kind: LessonKind;
   id: string;
   startsAt: string;
   endsAt: string;
@@ -228,11 +232,18 @@ export type TeacherAvailabilityInput = z.input<typeof teacherAvailabilitySchema>
 export type TeacherUnavailabilityInput = z.input<typeof teacherUnavailabilitySchema>;
 export type TeacherAvailabilityResponse = { timeZone: string; durationMinutes: number; rules: { id: string; weekday: number; startsAt: string; endsAt: string }[]; unavailabilities: { id: string; startsAt: string; endsAt: string; reason: string | null }[] };
 
-export const attendanceStatuses = ['pending', 'present', 'absent'] as const;
+export const lessonStatuses = ['scheduled', 'cancelled', 'completed', 'no_show'] as const;
+export type LessonStatus = (typeof lessonStatuses)[number];
+export type LessonKind = 'trial' | 'paid';
+/** What happened in a finished lesson: the student attended, or did not show up. */
+export const lessonOutcomes = ['completed', 'no_show'] as const;
 export const teacherLessonUpdateSchema = z.object({
   videoUrl: z.string().url().max(2000).refine((value) => value.startsWith('https://'), 'Use an HTTPS video link.').nullable().optional(),
-  attendanceStatus: z.enum(attendanceStatuses).optional(),
-  lessonNotes: z.string().trim().max(4000).nullable().optional(),
+  outcome: z.enum(lessonOutcomes).optional(),
+  /** Visible to the student. */
+  sharedNotes: z.string().trim().max(4000).nullable().optional(),
+  /** Teacher only; never returned to students or guardians. */
+  privateNotes: z.string().trim().max(4000).nullable().optional(),
 }).strict();
 export const homeworkCreateSchema = z.object({ title: z.string().trim().min(2).max(160), instructions: z.string().trim().min(2).max(2000), dueAt: z.string().refine(isCalendarDate, 'Enter a valid due date.').nullable().optional() }).strict();
 export const vocabularyCreateSchema = z.object({ term: z.string().trim().min(1).max(160), definition: z.string().trim().min(1).max(600), example: z.string().trim().max(1000).nullable().optional() }).strict();
@@ -241,7 +252,7 @@ export type HomeworkCreateInput = z.input<typeof homeworkCreateSchema>;
 export type VocabularyCreateInput = z.input<typeof vocabularyCreateSchema>;
 export type LessonHomework = { id: string; title: string; instructions: string; dueAt: string | null; completedAt: string | null };
 export type LessonVocabulary = { id: string; term: string; definition: string; example: string | null; reviewedAt: string | null };
-export type LessonDetailResponse = { id: string; startsAt: string; endsAt: string; status: 'confirmed' | 'cancelled'; level: StudentDashboardLesson['level']; goal: string; teacherTimeZone: string; videoUrl: string | null; attendanceStatus: (typeof attendanceStatuses)[number]; lessonNotes: string | null; student?: { id: string; name: string; email: string }; homework: LessonHomework[]; vocabulary: LessonVocabulary[]; canCancel: boolean };
+export type LessonDetailResponse = { id: string; startsAt: string; endsAt: string; status: LessonStatus; kind: LessonKind; level: StudentDashboardLesson['level']; goal: string; teacherTimeZone: string; videoUrl: string | null; sharedNotes: string | null; privateNotes?: string | null; student?: { id: string; name: string; email: string }; homework: LessonHomework[]; vocabulary: LessonVocabulary[]; canCancel: boolean };
 export type StudentLearningResponse = { homework: LessonHomework[]; vocabulary: LessonVocabulary[]; notes: { lessonId: string; startsAt: string; notes: string }[] };
 
 export const notificationTypes = ['google_meet', 'lesson_update', 'general'] as const;

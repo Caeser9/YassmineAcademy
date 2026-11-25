@@ -2,9 +2,10 @@ import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
-import type { StudentDashboardLesson, StudentDashboardProfile, StudentDashboardResponse, StudentProfileInput, TeacherDashboardResponse, TeacherLessonOverview, TeacherLessonsResponse, TeacherStudentDetailResponse, TeacherStudentOverview } from '@yassmine/shared';
+import type { LessonKind, LessonStatus, StudentDashboardLesson, StudentDashboardProfile, StudentDashboardResponse, StudentProfileInput, TeacherDashboardResponse, TeacherLessonOverview, TeacherLessonsResponse, TeacherStudentDetailResponse, TeacherStudentOverview } from '@yassmine/shared';
 import { Database } from '../db/database';
 import { avatarDirectory, avatarPublicPrefix } from './avatar-storage';
+import { LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL } from '../lesson/lesson.queries';
 
 type StudentAccount = { id: string; email: string };
 type ProfileRow = StudentDashboardProfile;
@@ -14,6 +15,8 @@ type LessonRow = {
   ends_at: Date;
   level: StudentDashboardLesson['level'];
   goal: string;
+  status: LessonStatus;
+  kind: LessonKind;
   time_zone: string;
   cancellation_notice_hours: number;
   video_url: string | null;
@@ -44,18 +47,20 @@ export class DashboardService {
   }
 
   async lessons(studentId: string, relation: 'upcoming' | 'past'): Promise<StudentDashboardLesson[]> {
-    const comparison = relation === 'upcoming' ? '>' : '<=';
+    // Upcoming: still scheduled. Past: ended and not cancelled (recorded or awaiting the teacher).
+    const filter = relation === 'upcoming'
+      ? "lessons.status = 'scheduled' AND lessons.ends_at > now()"
+      : "lessons.status <> 'cancelled' AND lessons.ends_at <= now()";
     const direction = relation === 'upcoming' ? 'ASC' : 'DESC';
     const result = await this.db.pool.query<LessonRow>(
-      `SELECT trial_bookings.id, trial_bookings.starts_at, trial_bookings.ends_at, trial_bookings.level, trial_bookings.goal,
-              trial_bookings.video_url,
+      `SELECT lessons.id, lessons.starts_at, lessons.ends_at, lessons.status::text AS status, lessons.kind::text AS kind,
+              ${LESSON_LEVEL} AS level, ${LESSON_GOAL} AS goal, lessons.video_url,
               teacher_profiles.time_zone, teacher_profiles.cancellation_notice_hours
-       FROM trial_bookings
-       JOIN teacher_profiles ON teacher_profiles.id = trial_bookings.teacher_id
-       WHERE trial_bookings.student_id = $1
-         AND trial_bookings.status = 'confirmed'
-         AND trial_bookings.ends_at ${comparison} now()
-       ORDER BY trial_bookings.starts_at ${direction}
+       FROM lessons
+       JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
+       ${LESSON_CONTEXT_JOINS}
+       WHERE lessons.student_id = $1 AND ${filter}
+       ORDER BY lessons.starts_at ${direction}
        LIMIT 12`,
       [studentId],
     );
@@ -68,6 +73,8 @@ export class DashboardService {
         level: lesson.level,
         goal: lesson.goal,
         teacherTimeZone: lesson.time_zone,
+        status: lesson.status,
+        kind: lesson.kind,
         videoUrl: lesson.video_url,
         ...(relation === 'upcoming' ? {
           cancellationDeadline: cancellationDeadline.toISOString(),
@@ -78,13 +85,18 @@ export class DashboardService {
   }
 
   async studentDashboard(account: StudentAccount): Promise<StudentDashboardResponse> {
-    const [profile, upcomingLessons, pastLessons, homework, vocabulary, notifications] = await Promise.all([
+    const [profile, upcomingLessons, pastLessons, homework, vocabulary, notifications, latestNote] = await Promise.all([
       this.profile(account),
       this.lessons(account.id, 'upcoming'),
       this.lessons(account.id, 'past'),
       this.db.pool.query<{ count: string }>('SELECT count(*)::text AS count FROM lesson_homework WHERE student_id = $1 AND completed_at IS NULL', [account.id]),
       this.db.pool.query<{ count: string }>('SELECT count(*)::text AS count FROM lesson_vocabulary WHERE student_id = $1 AND reviewed_at IS NULL', [account.id]),
       this.db.pool.query<{ count: string }>('SELECT count(*)::text AS count FROM notifications WHERE user_id = $1 AND read_at IS NULL', [account.id]).catch(() => ({ rows: [{ count: '0' }] })),
+      this.db.pool.query<{ shared_notes: string }>(
+        `SELECT shared_notes FROM lessons WHERE student_id = $1 AND shared_notes IS NOT NULL AND status <> 'cancelled'
+         ORDER BY starts_at DESC LIMIT 1`,
+        [account.id],
+      ),
     ]);
     return {
       profile,
@@ -93,7 +105,7 @@ export class DashboardService {
       lessonCredits: 0,
       homeworkCount: Number(homework.rows[0]?.count ?? 0),
       vocabularyToReview: Number(vocabulary.rows[0]?.count ?? 0),
-      latestLessonNote: null,
+      latestLessonNote: latestNote.rows[0]?.shared_notes ?? null,
       unreadNotificationsCount: Number(notifications.rows[0]?.count ?? 0),
     };
   }
@@ -167,16 +179,16 @@ export class DashboardService {
       `SELECT users.id, users.first_name, users.last_name, users.display_name, users.email, users.avatar_path, users.learning_goal,
               level_assessments.estimated_level, level_assessments.score AS assessment_score, level_assessments.focus_areas,
               level_assessments.additional_needs, level_assessments.completed_at,
-              (SELECT trial_bookings.starts_at FROM trial_bookings WHERE trial_bookings.student_id = users.id
-                 AND trial_bookings.status = 'confirmed' AND trial_bookings.starts_at > now()
-                 AND trial_bookings.teacher_id = (SELECT id FROM teacher_profiles WHERE user_id = $1)
-                 ORDER BY trial_bookings.starts_at LIMIT 1) AS next_lesson_at
+              (SELECT lessons.starts_at FROM lessons WHERE lessons.student_id = users.id
+                 AND lessons.status = 'scheduled' AND lessons.starts_at > now()
+                 AND lessons.teacher_id = (SELECT id FROM teacher_profiles WHERE user_id = $1)
+                 ORDER BY lessons.starts_at LIMIT 1) AS next_lesson_at
        FROM users LEFT JOIN level_assessments ON level_assessments.user_id = users.id
        WHERE users.role = 'student'
          AND EXISTS (
-           SELECT 1 FROM trial_bookings
-           JOIN teacher_profiles ON teacher_profiles.id = trial_bookings.teacher_id
-           WHERE trial_bookings.student_id = users.id AND teacher_profiles.user_id = $1
+           SELECT 1 FROM lessons
+           JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
+           WHERE lessons.student_id = users.id AND teacher_profiles.user_id = $1
          )
        ORDER BY level_assessments.completed_at DESC NULLS LAST, users.created_at DESC`,
       [teacherUserId],
@@ -199,21 +211,22 @@ export class DashboardService {
   }
 
   private async teacherLessons(teacherId: string, relation: 'upcoming' | 'past', studentId?: string): Promise<TeacherLessonOverview[]> {
-    const comparison = relation === 'upcoming' ? '>' : '<=';
+    const filter = relation === 'upcoming'
+      ? "lessons.status = 'scheduled' AND lessons.starts_at > now()"
+      : "lessons.status <> 'cancelled' AND lessons.starts_at <= now()";
     const direction = relation === 'upcoming' ? 'ASC' : 'DESC';
     const result = await this.db.pool.query<{
       id: string; starts_at: Date; ends_at: Date; student_id: string; student_name: string | null; student_email: string;
-      estimated_level: TeacherLessonOverview['estimatedLevel']; goal: string;
+      estimated_level: TeacherLessonOverview['estimatedLevel']; goal: string; status: LessonStatus; kind: LessonKind;
     }>(
-      `SELECT trial_bookings.id, trial_bookings.starts_at, trial_bookings.ends_at, users.id AS student_id,
-              users.display_name AS student_name, users.email AS student_email, level_assessments.estimated_level, trial_bookings.goal
-       FROM trial_bookings
-       JOIN users ON users.id = trial_bookings.student_id
-       LEFT JOIN level_assessments ON level_assessments.user_id = users.id
-       WHERE trial_bookings.teacher_id = $1 AND trial_bookings.status = 'confirmed'
-         AND trial_bookings.starts_at ${comparison} now()
-         AND ($2::uuid IS NULL OR trial_bookings.student_id = $2)
-       ORDER BY trial_bookings.starts_at ${direction}
+      `SELECT lessons.id, lessons.starts_at, lessons.ends_at, lesson_student.id AS student_id,
+              lesson_student.display_name AS student_name, lesson_student.email AS student_email,
+              lesson_assessment.estimated_level, ${LESSON_GOAL} AS goal, lessons.status::text AS status, lessons.kind::text AS kind
+       FROM lessons
+       ${LESSON_CONTEXT_JOINS}
+       WHERE lessons.teacher_id = $1 AND lessons.student_id IS NOT NULL AND ${filter}
+         AND ($2::uuid IS NULL OR lessons.student_id = $2)
+       ORDER BY lessons.starts_at ${direction}
        LIMIT 20`,
       [teacherId, studentId ?? null],
     );
@@ -226,6 +239,8 @@ export class DashboardService {
       studentEmail: lesson.student_email,
       estimatedLevel: lesson.estimated_level,
       goal: lesson.goal,
+      status: lesson.status,
+      kind: lesson.kind,
     }));
   }
 

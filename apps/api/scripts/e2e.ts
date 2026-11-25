@@ -326,6 +326,34 @@ async function run() {
     expectStatus(await teacher.call('POST', '/teacher/availability/unavailable', { startsAt: slots[5]!.startsAt, endsAt: end }), 409, 'locked period');
   });
 
+  if (v2) {
+    await step('lesson model records who cancelled, outcomes and kinds', async () => {
+      const rows = await db.query<{ id: string; status: string; kind: string; cancelled_by: string | null; late_cancellation: boolean; completed_at: Date | null }>(
+        'SELECT id, status::text, kind::text, cancelled_by, late_cancellation, completed_at FROM lessons',
+      );
+      const byId = new Map(rows.rows.map((row) => [row.id, row]));
+      assert.equal(byId.get(lessonCancel)?.cancelled_by, 'student');
+      assert.equal(byId.get(lessonCancel)?.late_cancellation, false);
+      assert.equal(byId.get(childLesson)?.cancelled_by, 'guardian');
+      assert.equal(byId.get(lessonA)?.status, 'completed');
+      assert.ok(byId.get(lessonA)?.completed_at, 'completed_at set');
+      assert.ok(rows.rows.every((row) => row.kind === 'trial'), 'all bookings are trials for now');
+      const past = await teacher.call('GET', '/teacher/lessons');
+      assert.equal(past.body.pastLessons.find((lesson: { id: string }) => lesson.id === lessonA)?.status, 'completed');
+      const dashboard = await studentA.call('GET', '/dashboard/student');
+      assert.equal(dashboard.body.latestLessonNote, 'Great progress on past tenses.');
+    });
+
+    await step('teacher can mark a no-show; a paid lesson needs a student', async () => {
+      expectStatus(await teacher.call('PUT', `/lessons/${lessonA}`, { outcome: 'no_show' }), 200, 'switch to no-show');
+      expectStatus(await teacher.call('PUT', `/lessons/${lessonA}`, { outcome: 'completed' }), 200, 'back to completed');
+      await assert.rejects(
+        db.query(`INSERT INTO lessons (teacher_id, kind, starts_at, ends_at) SELECT id, 'paid', now() + interval '40 days', now() + interval '40 days 1 hour' FROM teacher_profiles WHERE is_default`),
+        /lessons_paid_needs_student/,
+      );
+    });
+  }
+
   await db.end();
 }
 

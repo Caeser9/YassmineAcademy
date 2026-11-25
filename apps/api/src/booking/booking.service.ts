@@ -98,8 +98,8 @@ export class BookingService {
     const slots = this.slotsFor(teacher, rules, days);
     if (!slots.length) return { timeZone: teacher.time_zone, durationMinutes: teacher.trial_duration_minutes, slots: [] };
     const booked = await this.db.pool.query<{ starts_at: Date }>(
-      `SELECT starts_at FROM trial_bookings
-       WHERE teacher_id = $1 AND status = 'confirmed' AND starts_at >= $2 AND starts_at < $3`,
+      `SELECT starts_at FROM lessons
+       WHERE teacher_id = $1 AND status <> 'cancelled' AND starts_at >= $2 AND starts_at < $3`,
       [teacher.id, slots[0]!.startsAt, slots.at(-1)!.endsAt],
     );
     const occupied = new Set(booked.rows.map((booking) => booking.starts_at.toISOString()));
@@ -149,19 +149,26 @@ export class BookingService {
     if (unavailable.rowCount) throw new ConflictException({ error: { code: 'SLOT_UNAVAILABLE', message: 'This time is no longer available.' } });
     const cancellation = this.newCancellationToken();
     try {
-      const result = await this.db.pool.query<{ id: string }>(
-        `INSERT INTO trial_bookings (teacher_id, student_id, full_name, email, level, goal, starts_at, ends_at, cancellation_token_hash)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-        [teacher.id, studentId ?? null, input.fullName, input.email, input.level, input.goal, startsAt, endsAt, cancellation.hash],
-      );
-      const bookingId = result.rows[0]!.id;
-      const initialMeetUrl = getLessonMeetUrl(bookingId);
-      await this.db.pool.query('UPDATE trial_bookings SET video_url = $1 WHERE id = $2', [initialMeetUrl, bookingId]);
+      const bookingId = await this.db.transaction(async (client) => {
+        const result = await client.query<{ id: string }>(
+          `INSERT INTO lessons (teacher_id, student_id, kind, starts_at, ends_at)
+           VALUES ($1, $2, 'trial', $3, $4) RETURNING id`,
+          [teacher.id, studentId ?? null, startsAt, endsAt],
+        );
+        const id = result.rows[0]!.id;
+        await client.query(
+          `INSERT INTO trial_details (lesson_id, full_name, email, level, goal, cancellation_token_hash)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [id, input.fullName, input.email, input.level, input.goal, cancellation.hash],
+        );
+        await client.query('UPDATE lessons SET video_url = $1 WHERE id = $2', [getLessonMeetUrl(id), id]);
+        return id;
+      });
 
       try {
         await this.email.sendTrialBookingConfirmation(input.email, startsAt, teacher.time_zone, cancellation.token, teacher.cancellation_notice_hours);
       } catch (error) {
-        await this.db.pool.query("UPDATE trial_bookings SET status = 'cancelled', cancelled_at = now() WHERE id = $1", [bookingId]);
+        await this.db.pool.query("UPDATE lessons SET status = 'cancelled', cancelled_at = now(), cancelled_by = 'system' WHERE id = $1", [bookingId]);
         throw error;
       }
       return { bookingId, startsAt: startsAt.toISOString(), message: 'Your trial lesson is confirmed. Check your inbox for the details.' };
@@ -177,10 +184,12 @@ export class BookingService {
     const tokenHash = createHash('sha256').update(token, 'utf8').digest('hex');
     return this.db.transaction(async (client) => {
       const result = await client.query<{ id: string; starts_at: Date; cancellation_notice_hours: number }>(
-        `SELECT trial_bookings.id, trial_bookings.starts_at, teacher_profiles.cancellation_notice_hours
-         FROM trial_bookings JOIN teacher_profiles ON teacher_profiles.id = trial_bookings.teacher_id
-         WHERE trial_bookings.cancellation_token_hash = $1 AND trial_bookings.status = 'confirmed'
-         FOR UPDATE`,
+        `SELECT lessons.id, lessons.starts_at, teacher_profiles.cancellation_notice_hours
+         FROM lessons
+         JOIN trial_details ON trial_details.lesson_id = lessons.id
+         JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
+         WHERE trial_details.cancellation_token_hash = $1 AND lessons.status = 'scheduled'
+         FOR UPDATE OF lessons`,
         [tokenHash],
       );
       const booking = result.rows[0];
@@ -188,7 +197,7 @@ export class BookingService {
       if (booking.starts_at.getTime() < Date.now() + booking.cancellation_notice_hours * 60 * 60 * 1000) {
         return { cancelled: false, message: `This lesson can no longer be cancelled online within ${booking.cancellation_notice_hours} hours of its start.` };
       }
-      await client.query("UPDATE trial_bookings SET status = 'cancelled', cancelled_at = now() WHERE id = $1", [booking.id]);
+      await client.query("UPDATE lessons SET status = 'cancelled', cancelled_at = now(), cancelled_by = 'student' WHERE id = $1", [booking.id]);
       return { cancelled: true, message: 'Your trial lesson has been cancelled. This time is now available again.' };
     });
   }
