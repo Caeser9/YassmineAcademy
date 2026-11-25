@@ -76,11 +76,11 @@ export default function StudentLessonDetailPage({ params }: { params: Promise<{ 
       </article>
     </section>
 
-    {lesson.lessonNotes ? (
+    {lesson.sharedNotes ? (
       <section className="dashboard-section">
         <p className="dashboard-card-label">Lesson notes</p>
         <h2>What you covered</h2>
-        <p className="dashboard-notes">{lesson.lessonNotes}</p>
+        <p className="dashboard-notes">{lesson.sharedNotes}</p>
       </section>
     ) : null}
 

@@ -13,12 +13,13 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
   const [message, setMessage] = useState('Loading lesson…');
   const [saving, setSaving] = useState(false);
   const [startingMeet, setStartingMeet] = useState(false);
-  const [attendanceStatus, setAttendanceStatus] = useState<'pending' | 'present' | 'absent'>('pending');
-  const [lessonNotes, setLessonNotes] = useState('');
+  const [outcome, setOutcome] = useState<'pending' | 'completed' | 'no_show'>('pending');
+  const [sharedNotes, setSharedNotes] = useState('');
+  const [privateNotes, setPrivateNotes] = useState('');
   const [homework, setHomework] = useState({ title: '', instructions: '', dueAt: '' });
   const [vocabulary, setVocabulary] = useState({ term: '', definition: '', example: '' });
 
-  const load = () => void apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}`, { credentials: 'include' }).then(async (r) => { const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Lesson could not be loaded.'); return p as LessonDetailResponse; }).then((result) => { setLesson(result); setAttendanceStatus(result.attendanceStatus); setLessonNotes(result.lessonNotes ?? ''); }).catch((e: unknown) => setMessage(e instanceof Error ? e.message : 'Lesson could not be loaded.'));
+  const load = () => void apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}`, { credentials: 'include' }).then(async (r) => { const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Lesson could not be loaded.'); return p as LessonDetailResponse; }).then((result) => { setLesson(result); setOutcome(result.status === 'completed' || result.status === 'no_show' ? result.status : 'pending'); setSharedNotes(result.sharedNotes ?? ''); setPrivateNotes(result.privateNotes ?? ''); }).catch((e: unknown) => setMessage(e instanceof Error ? e.message : 'Lesson could not be loaded.'));
   useEffect(load, [apiBaseUrl, lessonId]);
 
   async function startMeet(autoOpen = true) {
@@ -44,13 +45,14 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
     }
   }
 
-  async function save() { setSaving(true); try { const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ attendanceStatus, lessonNotes: lessonNotes || null }) }); const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Lesson could not be saved.'); setLesson(p as LessonDetailResponse); setMessage('Lesson updated.'); } catch (e) { setMessage(e instanceof Error ? e.message : 'Lesson could not be saved.'); } finally { setSaving(false); } }
+  async function save() { setSaving(true); try { const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ ...(outcome === 'pending' ? {} : { outcome }), sharedNotes: sharedNotes || null, privateNotes: privateNotes || null }) }); const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Lesson could not be saved.'); setLesson(p as LessonDetailResponse); setMessage('Lesson updated.'); } catch (e) { setMessage(e instanceof Error ? e.message : 'Lesson could not be saved.'); } finally { setSaving(false); } }
   async function cancel() { if (!window.confirm('Cancel this lesson?')) return; const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/cancel`, { method: 'POST', credentials: 'include' }); const p: unknown = await r.json().catch(() => null); if (r.ok) { setMessage((p as { message: string }).message); load(); } else setMessage((p as ApiError | null)?.error?.message ?? 'Lesson could not be cancelled.'); }
   async function addHomework(event: React.FormEvent) { event.preventDefault(); try { const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/homework`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ ...homework, dueAt: homework.dueAt || null }) }); const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Homework could not be added.'); setLesson(p as LessonDetailResponse); setHomework({ title: '', instructions: '', dueAt: '' }); setMessage('Homework added.'); } catch (e) { setMessage(e instanceof Error ? e.message : 'Homework could not be added.'); } }
   async function addVocabulary(event: React.FormEvent) { event.preventDefault(); try { const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/vocabulary`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ ...vocabulary, example: vocabulary.example || null }) }); const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Vocabulary could not be added.'); setLesson(p as LessonDetailResponse); setVocabulary({ term: '', definition: '', example: '' }); setMessage('Vocabulary item added.'); } catch (e) { setMessage(e instanceof Error ? e.message : 'Vocabulary could not be added.'); } }
   if (!lesson) return <p className="signup-feedback form-error" role="status">{message}</p>;
 
   const finished = new Date(lesson.endsAt) <= new Date();
+  const recordable = finished && lesson.status !== 'cancelled';
   const isToday = isLessonDay(lesson.startsAt, lesson.endsAt, viewerTimeZone);
   const isFuture = isLessonFutureDay(lesson.startsAt, viewerTimeZone);
 
@@ -78,7 +80,7 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
               <button
                 className="home-primary-action meet-start-btn"
                 type="button"
-                disabled={startingMeet || lesson.status !== 'confirmed'}
+                disabled={startingMeet || lesson.status !== 'scheduled'}
                 onClick={() => void startMeet(true)}
               >
                 {startingMeet ? 'Ouverture de Google Meet…' : '🚀 Démarrer le cours sur Google Meet'}
@@ -105,10 +107,10 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
         <p className="dashboard-card-label">Lesson status</p>
         <h2>Attendance</h2>
         <label>Status
-          <select disabled={!finished || lesson.status !== 'confirmed'} value={attendanceStatus} onChange={(e) => setAttendanceStatus(e.target.value as typeof attendanceStatus)}>
-            <option value="pending">Pending</option>
-            <option value="present">Present</option>
-            <option value="absent">Absent</option>
+          <select disabled={!recordable} value={outcome} onChange={(e) => setOutcome(e.target.value as typeof outcome)}>
+            <option value="pending" disabled={outcome !== 'pending'}>Not recorded yet</option>
+            <option value="completed">Attended</option>
+            <option value="no_show">Did not show up</option>
           </select>
         </label>
         <button className="text-button" type="button" disabled={!lesson.canCancel} onClick={() => void cancel()}>Cancel lesson</button>
@@ -118,10 +120,15 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
     <section className="dashboard-section">
       <p className="dashboard-card-label">After the lesson</p>
       <h2>Notes and materials</h2>
-      <label className="lesson-notes-field">Lesson notes
-        <textarea disabled={!finished || lesson.status !== 'confirmed'} rows={7} maxLength={4000} value={lessonNotes} onChange={(e) => setLessonNotes(e.target.value)} />
+      <label className="lesson-notes-field">Notes for the student
+        <textarea disabled={!recordable} rows={5} maxLength={4000} value={sharedNotes} onChange={(e) => setSharedNotes(e.target.value)} />
+        <small className="teacher-muted">Visible to the student on their lesson page.</small>
       </label>
-      <button className="register-button availability-save" type="button" disabled={saving || !finished || lesson.status !== 'confirmed'} onClick={() => void save()}>{saving ? 'Saving…' : 'Save lesson'}</button>
+      <label className="lesson-notes-field">Private notes
+        <textarea disabled={!recordable} rows={5} maxLength={4000} value={privateNotes} onChange={(e) => setPrivateNotes(e.target.value)} />
+        <small className="teacher-muted">Only you can see these. Never shown to students or parents.</small>
+      </label>
+      <button className="register-button availability-save" type="button" disabled={saving || !recordable} onClick={() => void save()}>{saving ? 'Saving…' : 'Save lesson'}</button>
       {!finished ? <p className="teacher-muted">Attendance, notes and materials unlock after the lesson ends.</p> : <div className="teacher-material-forms"><form onSubmit={addHomework}><h3>Add homework</h3><label>Title<input required value={homework.title} onChange={(e) => setHomework({ ...homework, title: e.target.value })} /></label><label>Instructions<textarea required value={homework.instructions} onChange={(e) => setHomework({ ...homework, instructions: e.target.value })} /></label><label>Due date<input type="date" value={homework.dueAt} onChange={(e) => setHomework({ ...homework, dueAt: e.target.value })} /></label><button className="text-button">Add homework</button></form><form onSubmit={addVocabulary}><h3>Add vocabulary</h3><label>Word or phrase<input required value={vocabulary.term} onChange={(e) => setVocabulary({ ...vocabulary, term: e.target.value })} /></label><label>Definition<textarea required value={vocabulary.definition} onChange={(e) => setVocabulary({ ...vocabulary, definition: e.target.value })} /></label><label>Example<input value={vocabulary.example} onChange={(e) => setVocabulary({ ...vocabulary, example: e.target.value })} /></label><button className="text-button">Add vocabulary</button></form></div>}
     </section>
     {lesson.homework.length || lesson.vocabulary.length ? <section className="dashboard-section"><p className="dashboard-card-label">Already added</p>{lesson.homework.map((item) => <p key={item.id}><strong>Homework:</strong> {item.title}</p>)}{lesson.vocabulary.map((item) => <p key={item.id}><strong>Vocabulary:</strong> {item.term}</p>)}</section> : null}
