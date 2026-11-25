@@ -1,7 +1,12 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import nodemailer from 'nodemailer';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 type EmailConfiguration = {
+  transport: 'gmail' | 'outbox';
+  outboxDir?: string;
   smtpUser: string;
   smtpAppPassword: string;
   senderName: string;
@@ -14,6 +19,15 @@ export class EmailService {
   private readonly config: EmailConfiguration | null;
 
   constructor() {
+    // `outbox` writes each email as a JSON file instead of sending it (local development and tests).
+    if (process.env.EMAIL_TRANSPORT === 'outbox') {
+      const outboxDir = process.env.EMAIL_OUTBOX_DIR?.trim();
+      if (!outboxDir) throw new Error('EMAIL_OUTBOX_DIR is required when EMAIL_TRANSPORT=outbox.');
+      mkdirSync(outboxDir, { recursive: true });
+      const publicUrl = (process.env.WEB_PUBLIC_URL?.trim() || 'http://localhost:3000').replace(/\/$/, '');
+      this.config = { transport: 'outbox', outboxDir, smtpUser: 'outbox', smtpAppPassword: '', senderName: 'Yassmine Academy', publicUrl };
+      return;
+    }
     const smtpUser = process.env.GMAIL_SMTP_USER?.trim();
     const smtpAppPassword = process.env.GMAIL_SMTP_APP_PASSWORD?.replace(/\s/g, '');
     const publicUrl = process.env.WEB_PUBLIC_URL?.trim();
@@ -27,6 +41,7 @@ export class EmailService {
       const url = new URL(publicUrl);
       if (!['http:', 'https:'].includes(url.protocol) || url.search || url.hash) throw new Error('Invalid public URL');
       this.config = {
+        transport: 'gmail',
         smtpUser,
         smtpAppPassword,
         senderName: process.env.GMAIL_SENDER_NAME?.trim() || 'Yassmine Academy',
@@ -45,6 +60,11 @@ export class EmailService {
     if (!this.config) {
       this.logger.error(JSON.stringify({ event: 'email_delivery_not_configured' }));
       throw new ServiceUnavailableException({ error: { code: 'EMAIL_DELIVERY_UNAVAILABLE', message: 'Email delivery is temporarily unavailable. Please try again later.' } });
+    }
+    if (this.config.transport === 'outbox') {
+      const file = join(this.config.outboxDir!, `${Date.now()}-${randomUUID()}.json`);
+      writeFileSync(file, JSON.stringify({ to, subject, text, sentAt: new Date().toISOString() }, null, 2));
+      return;
     }
     try {
       const transport = nodemailer.createTransport({
