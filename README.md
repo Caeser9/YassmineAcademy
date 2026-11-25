@@ -15,7 +15,7 @@ pnpm db:migrate
 pnpm dev
 ```
 
-L'interface est sur http://localhost:3000. L'API expose `/v1` au port défini par `PORT` (4000 par défaut). Les migrations créent `users`, `credentials`, les champs du profil d'inscription, les jetons de vérification email, les sessions et le calendrier des leçons d'essai.
+L'interface est sur http://localhost:3000. L'API expose `/v1` au port défini par `PORT` (4000 par défaut). Les migrations créent les comptes, l'authentification (jetons de rafraîchissement, TOTP, journal d'audit), les leçons, les parents et les notifications.
 
 ## Sécurité du signup
 
@@ -34,6 +34,23 @@ L'interface est sur http://localhost:3000. L'API expose `/v1` au port défini pa
 - `audit_log` journalise connexions, échecs, étapes TOTP, codes de secours, réutilisation de jeton et déconnexions. La table refuse toute modification ou suppression (trigger).
 - Renseigner `AUTH_TOKEN_SECRET` et `TOTP_ENCRYPTION_KEY` (32 octets aléatoires en base64 chacun) dans `.env.local` ; l'API refuse de démarrer sans eux.
 - En production, configurer un proxy de confiance, HTTPS, une base avec identifiants dédiés et les variables Argon2 après mesure sur l'infrastructure cible.
+
+## Modèle des leçons
+
+- Toutes les leçons vivent dans `lessons` (migration `013`, ADR 0002) : type `trial` ou `paid`, état `scheduled`, `cancelled`, `completed` ou `no_show`, qui a annulé (`cancelled_by`) et si c'était hors délai (`late_cancellation`), lien vers la leçon d'origine en cas de report.
+- Les informations propres à l'essai public (nom, e-mail, niveau, objectif, jeton d'annulation) sont dans `trial_details`.
+- Une contrainte PostgreSQL interdit deux leçons non annulées qui se chevauchent pour la même enseignante ; une leçon payante exige un élève.
+- L'enseignante écrit des **notes pour l'élève** (`shared_notes`, visibles sur ses pages) et des **notes privées** (`private_notes`, jamais renvoyées à un élève ou un parent).
+
+## Tests de bout en bout
+
+```powershell
+pnpm --filter @yassmine/api test:e2e
+```
+
+Le script crée une base jetable `yassmine_e2e` sur le serveur de `DATABASE_URL`, applique toutes les migrations, lance l'API sur le port 4199 avec `EMAIL_TRANSPORT=outbox` (les e-mails sont écrits en JSON dans un dossier temporaire, rien n'est envoyé), vérifie réservation, annulation, leçons, devoirs, notes, parents et contrôles d'accès, puis supprime la base. La base de développement n'est jamais touchée.
+
+`EMAIL_TRANSPORT=outbox` et `EMAIL_OUTBOX_DIR` fonctionnent aussi en développement pour travailler sans Gmail.
 
 ## Réservation d'une leçon d'essai
 
@@ -86,7 +103,7 @@ L'interface est sur http://localhost:3000. L'API expose `/v1` au port défini pa
 
 - Un compte `guardian` (inscription via `/guardian/signup`) peut être lié à un ou plusieurs élèves. En dessous de `GUARDIAN_AGE_THRESHOLD` ans (12 par défaut), l'élève n'a pas de login : le responsable crée son profil et gère réservations, annulation, profil et test de niveau en son nom.
 - Entre le seuil et 18 ans, le responsable lie un compte élève existant par email ; la liaison reste `pending` jusqu'à acceptation par l'élève depuis `/dashboard`. Le responsable n'a alors qu'une visibilité sur les leçons et notifications.
-- À 18 ans, tout accès tuteur est révoqué automatiquement. Les notes privées de l'enseignant ne sont visibles ni par les élèves ni par les responsables.
+- À 18 ans, tout accès tuteur est révoqué automatiquement. Les notes privées de l'enseignante ne sont visibles ni par les élèves ni par les responsables ; les responsables ne voient pas non plus les notes visibles ni les devoirs.
 - Voir `docs/adr/0001-guardians-and-minors.md` pour les données collectées sur les mineurs.
 
 Les migrations de ce dépôt sont destinées à une base neuve ; elles ne remplacent pas une migration de production.

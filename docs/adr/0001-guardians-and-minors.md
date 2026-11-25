@@ -44,12 +44,14 @@ Certains élèves sont mineurs. La loi et le bon sens exigent qu'un parent ou tu
 | Fuseau horaire, langue | ✅ (hérités du tuteur) | ✅ | Préférences d'affichage |
 | Email | ❌ (synthetic `.invalid`) | ✅ (compte élève) | Jamais d'email collecté pour un < seuil |
 | Photo de profil | ❌ | optionnel | Non exposée aux tuteurs |
-| Notes privées enseignant | ❌ | ❌ | `lesson_notes` renvoyé `null` à tous les non-enseignants |
+| Notes visibles (`shared_notes`) | ❌ | ❌ | Visibles par l'élève, pas par le tuteur (décision ouverte pour les < seuil) |
+| Notes privées enseignant (`private_notes`) | ❌ | ❌ | Jamais renvoyées à un non-enseignant |
 | Devoirs, vocabulaire, résultats du test | ❌ | ❌ | Réservés à l'élève et l'enseignant |
 
 ## Conséquences
 
 - Les notes de leçon de l'enseignant (`lesson_notes`) ne sont plus visibles ni par les élèves ni par les tuteurs — elles restent un outil privé enseignant.
 - `learning().notes` et `latestLessonNote` retournent désormais vide pour les élèves.
+- **Mis à jour par l'ADR 0002** : `lesson_notes` est devenu `private_notes` (toujours privé) et une colonne `shared_notes` porte les notes destinées à l'élève, conformément au plan produit. `learning().notes` et `latestLessonNote` affichent ces notes visibles.
 - Limite connue : un enfant géré qui fête ses 12 ans conserve un compte sans login ; une évolution (revendication de compte) est un travail futur.
 - Un second tuteur pour un profil < seuil nécessite une invitation dédiée (non implémentée ; la table many-to-many le permet déjà).

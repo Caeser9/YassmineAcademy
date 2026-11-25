@@ -1,6 +1,6 @@
 # Plan — Refonte des leçons (`trial_bookings` → `lessons`)
 
-Statut : proposé — à valider avant implémentation.
+Statut : **implémenté** (migration `013_lessons`, voir ADR 0002).
 
 ## Pourquoi
 
