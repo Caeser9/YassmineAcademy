@@ -23,7 +23,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
       : uploadTooLarge ? HttpStatus.PAYLOAD_TOO_LARGE : Number(candidate?.status) || HttpStatus.INTERNAL_SERVER_ERROR;
     const raw = exception instanceof HttpException ? exception.getResponse() : undefined;
     const structured = typeof raw === 'object' && raw !== null && 'error' in raw
-      ? (raw as { error?: { code?: string; message?: string; fields?: Record<string, string[]> } }).error
+      ? (raw as { error?: { code?: string; message?: string; fields?: Record<string, string[]>; conflicts?: unknown[] } }).error
       : undefined;
     const fallback = messages[status] ?? { code: status >= 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR', message: status >= 500 ? 'An error occurred.' : 'The request could not be processed.' };
     if (status >= 500) {
@@ -44,6 +44,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
       code: structured?.code ?? fallback.code,
       message: structured?.message ?? fallback.message,
       ...(structured?.fields ? { fields: structured.fields } : {}),
+      ...(structured?.conflicts ? { conflicts: structured.conflicts } : {}),
     } });
   }
 }

@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import type { LessonKind, LessonStatus, StudentDashboardLesson, StudentDashboardProfile, StudentDashboardResponse, StudentProfileInput, TeacherDashboardResponse, TeacherLessonOverview, TeacherLessonsResponse, TeacherStudentDetailResponse, TeacherStudentOverview } from '@yassmine/shared';
 import { Database } from '../db/database';
 import { avatarDirectory, avatarPublicPrefix } from './avatar-storage';
-import { LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL } from '../lesson/lesson.queries';
+import { LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, lessonAudienceIncludes } from '../lesson/lesson.queries';
 
 type StudentAccount = { id: string; email: string };
 type ProfileRow = StudentDashboardProfile;
@@ -17,6 +17,7 @@ type LessonRow = {
   goal: string;
   status: LessonStatus;
   kind: LessonKind;
+  class_name: string | null;
   time_zone: string;
   cancellation_notice_hours: number;
   video_url: string | null;
@@ -54,12 +55,12 @@ export class DashboardService {
     const direction = relation === 'upcoming' ? 'ASC' : 'DESC';
     const result = await this.db.pool.query<LessonRow>(
       `SELECT lessons.id, lessons.starts_at, lessons.ends_at, lessons.status::text AS status, lessons.kind::text AS kind,
-              ${LESSON_LEVEL} AS level, ${LESSON_GOAL} AS goal, lessons.video_url,
+              ${LESSON_LEVEL} AS level, ${LESSON_GOAL} AS goal, lessons.video_url, lesson_class.name AS class_name,
               teacher_profiles.time_zone, teacher_profiles.cancellation_notice_hours
        FROM lessons
        JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
        ${LESSON_CONTEXT_JOINS}
-       WHERE lessons.student_id = $1 AND ${filter}
+       WHERE ${lessonAudienceIncludes('$1')} AND ${filter}
        ORDER BY lessons.starts_at ${direction}
        LIMIT 12`,
       [studentId],
@@ -75,10 +76,12 @@ export class DashboardService {
         teacherTimeZone: lesson.time_zone,
         status: lesson.status,
         kind: lesson.kind,
+        className: lesson.class_name,
         videoUrl: lesson.video_url,
         ...(relation === 'upcoming' ? {
           cancellationDeadline: cancellationDeadline.toISOString(),
-          canCancel: cancellationDeadline.getTime() >= Date.now(),
+          // Class sessions are cancelled by the teacher only.
+          canCancel: !lesson.class_name && cancellationDeadline.getTime() >= Date.now(),
         } : {}),
       };
     });
@@ -93,7 +96,7 @@ export class DashboardService {
       this.db.pool.query<{ count: string }>('SELECT count(*)::text AS count FROM lesson_vocabulary WHERE student_id = $1 AND reviewed_at IS NULL', [account.id]),
       this.db.pool.query<{ count: string }>('SELECT count(*)::text AS count FROM notifications WHERE user_id = $1 AND read_at IS NULL', [account.id]).catch(() => ({ rows: [{ count: '0' }] })),
       this.db.pool.query<{ shared_notes: string }>(
-        `SELECT shared_notes FROM lessons WHERE student_id = $1 AND shared_notes IS NOT NULL AND status <> 'cancelled'
+        `SELECT shared_notes FROM lessons WHERE ${lessonAudienceIncludes('$1')} AND shared_notes IS NOT NULL AND status <> 'cancelled'
          ORDER BY starts_at DESC LIMIT 1`,
         [account.id],
       ),
@@ -179,17 +182,22 @@ export class DashboardService {
       `SELECT users.id, users.first_name, users.last_name, users.display_name, users.email, users.avatar_path, users.learning_goal,
               level_assessments.estimated_level, level_assessments.score AS assessment_score, level_assessments.focus_areas,
               level_assessments.additional_needs, level_assessments.completed_at,
-              (SELECT lessons.starts_at FROM lessons WHERE lessons.student_id = users.id
+              (SELECT lessons.starts_at FROM lessons WHERE ${lessonAudienceIncludes('users.id')}
                  AND lessons.status = 'scheduled' AND lessons.starts_at > now()
                  AND lessons.teacher_id = (SELECT id FROM teacher_profiles WHERE user_id = $1)
                  ORDER BY lessons.starts_at LIMIT 1) AS next_lesson_at
        FROM users LEFT JOIN level_assessments ON level_assessments.user_id = users.id
        WHERE users.role = 'student'
-         AND EXISTS (
+         AND (EXISTS (
            SELECT 1 FROM lessons
            JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
            WHERE lessons.student_id = users.id AND teacher_profiles.user_id = $1
-         )
+         ) OR EXISTS (
+           SELECT 1 FROM class_members
+           JOIN classes ON classes.id = class_members.class_id
+           JOIN teacher_profiles ON teacher_profiles.id = classes.teacher_id
+           WHERE class_members.student_id = users.id AND teacher_profiles.user_id = $1
+         ))
        ORDER BY level_assessments.completed_at DESC NULLS LAST, users.created_at DESC`,
       [teacherUserId],
     );
@@ -216,16 +224,18 @@ export class DashboardService {
       : "lessons.status <> 'cancelled' AND lessons.starts_at <= now()";
     const direction = relation === 'upcoming' ? 'ASC' : 'DESC';
     const result = await this.db.pool.query<{
-      id: string; starts_at: Date; ends_at: Date; student_id: string; student_name: string | null; student_email: string;
+      id: string; starts_at: Date; ends_at: Date; student_id: string | null; student_name: string | null; student_email: string | null;
       estimated_level: TeacherLessonOverview['estimatedLevel']; goal: string; status: LessonStatus; kind: LessonKind;
+      class_id: string | null; class_name: string | null;
     }>(
       `SELECT lessons.id, lessons.starts_at, lessons.ends_at, lesson_student.id AS student_id,
               lesson_student.display_name AS student_name, lesson_student.email AS student_email,
-              lesson_assessment.estimated_level, ${LESSON_GOAL} AS goal, lessons.status::text AS status, lessons.kind::text AS kind
+              lesson_assessment.estimated_level, ${LESSON_GOAL} AS goal, lessons.status::text AS status, lessons.kind::text AS kind,
+              lesson_class.id AS class_id, lesson_class.name AS class_name
        FROM lessons
        ${LESSON_CONTEXT_JOINS}
-       WHERE lessons.teacher_id = $1 AND lessons.student_id IS NOT NULL AND ${filter}
-         AND ($2::uuid IS NULL OR lessons.student_id = $2)
+       WHERE lessons.teacher_id = $1 AND (lessons.student_id IS NOT NULL OR lessons.class_id IS NOT NULL) AND ${filter}
+         AND ($2::uuid IS NULL OR ${lessonAudienceIncludes('$2')})
        ORDER BY lessons.starts_at ${direction}
        LIMIT 20`,
       [teacherId, studentId ?? null],
@@ -235,8 +245,9 @@ export class DashboardService {
       startsAt: lesson.starts_at.toISOString(),
       endsAt: lesson.ends_at.toISOString(),
       studentId: lesson.student_id,
-      studentName: lesson.student_name ?? lesson.student_email,
+      studentName: lesson.class_name ?? lesson.student_name ?? lesson.student_email ?? 'Student',
       studentEmail: lesson.student_email,
+      classId: lesson.class_id,
       estimatedLevel: lesson.estimated_level,
       goal: lesson.goal,
       status: lesson.status,

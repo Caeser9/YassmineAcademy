@@ -86,17 +86,6 @@ export class EmailService {
     await this.sendEmail(to, 'Verify your Yassmine Academy email address', htmlContent, textContent);
   }
 
-  async sendTrialBookingConfirmation(to: string, startsAt: Date, timeZone: string, cancellationToken: string, cancellationNoticeHours: number) {
-    if (!this.config) throw new ServiceUnavailableException({ error: { code: 'EMAIL_DELIVERY_UNAVAILABLE', message: 'Email delivery is temporarily unavailable. Please try again later.' } });
-    const formattedDate = new Intl.DateTimeFormat('en-GB', {
-      timeZone, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-    }).format(startsAt);
-    const cancellationUrl = `${this.config.publicUrl}/cancel-trial#token=${cancellationToken}`;
-    const html = `<p>Your free trial lesson is confirmed for <strong>${formattedDate}</strong> (${timeZone}).</p><p>If your plans change, you can <a href="${cancellationUrl}">cancel this trial lesson</a> up to ${cancellationNoticeHours} hours before it starts.</p>`;
-    const text = `Your free trial lesson is confirmed for ${formattedDate} (${timeZone}).\n\nCancel it up to ${cancellationNoticeHours} hours before it starts: ${cancellationUrl}`;
-    await this.sendEmail(to, 'Your Yassmine Academy trial lesson is confirmed', html, text);
-  }
-
   async sendGoogleMeetNotification(
     to: string,
     studentName: string,

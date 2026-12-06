@@ -4,14 +4,15 @@ import { Database } from '../db/database';
 import { EmailService } from '../auth/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { GuardianService } from '../guardian/guardian.service';
-import { LESSON_CONTACT_EMAIL, LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL } from './lesson.queries';
+import { LESSON_CONTACT_EMAIL, LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, lessonAudienceIncludes } from './lesson.queries';
 
 type Account = { id: string; role: 'student' | 'teacher' | 'admin' | 'guardian' };
 type LessonRow = {
   id: string; teacher_id: string; starts_at: Date; ends_at: Date; status: LessonStatus; kind: LessonKind;
   level: LessonDetailResponse['level']; goal: string; time_zone: string; cancellation_notice_hours: number;
   video_url: string | null; shared_notes: string | null; private_notes: string | null;
-  student_id: string | null; student_name: string | null; contact_email: string;
+  student_id: string | null; student_name: string | null; contact_email: string | null;
+  class_id: string | null; class_name: string | null;
 };
 
 const notFinished = { error: { code: 'LESSON_NOT_FINISHED', message: 'Attendance and lesson notes can be recorded after the lesson ends.' } };
@@ -31,7 +32,8 @@ export class LessonService {
       `SELECT lessons.id, lessons.teacher_id, lessons.starts_at, lessons.ends_at, lessons.status::text AS status, lessons.kind::text AS kind,
               ${LESSON_LEVEL} AS level, ${LESSON_GOAL} AS goal, teacher_profiles.time_zone, teacher_profiles.cancellation_notice_hours,
               lessons.video_url, lessons.shared_notes, lessons.private_notes, lessons.student_id,
-              lesson_student.display_name AS student_name, ${LESSON_CONTACT_EMAIL} AS contact_email
+              lesson_student.display_name AS student_name, ${LESSON_CONTACT_EMAIL} AS contact_email,
+              lessons.class_id, lesson_class.name AS class_name
        FROM lessons
        JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
        ${LESSON_CONTEXT_JOINS}
@@ -56,10 +58,31 @@ export class LessonService {
     return Boolean(result.rowCount);
   }
 
+  /** Students attending the lesson: its own student, or the class members at the time of the session. */
+  private async audience(lessonId: string, studentId: string) {
+    const result = await this.db.pool.query(`SELECT 1 FROM lessons WHERE lessons.id = $1 AND ${lessonAudienceIncludes('$2')}`, [lessonId, studentId]);
+    return Boolean(result.rowCount);
+  }
+
+  private async classAttendees(lesson: LessonRow) {
+    if (!lesson.class_id) return lesson.student_id ? [lesson.student_id] : [];
+    const result = await this.db.pool.query<{ student_id: string }>(
+      `SELECT audience.student_id FROM class_members audience JOIN lessons ON lessons.id = $1
+       WHERE audience.class_id = lessons.class_id AND audience.joined_at <= lessons.ends_at
+         AND (audience.left_at IS NULL OR audience.left_at > lessons.starts_at)`,
+      [lesson.id],
+    );
+    return result.rows.map((row) => row.student_id);
+  }
+
   private async assertAccess(lesson: LessonRow, account: Account) {
     if (account.role === 'teacher' && await this.isTeacherOwner(lesson.id, account.id)) return;
-    if (account.role === 'student' && lesson.student_id === account.id) return;
-    if (account.role === 'guardian' && lesson.student_id && await this.guardians.canView(account.id, lesson.student_id)) return;
+    if (account.role === 'student' && await this.audience(lesson.id, account.id)) return;
+    if (account.role === 'guardian') {
+      for (const studentId of await this.classAttendees(lesson)) {
+        if (await this.guardians.canView(account.id, studentId)) return;
+      }
+    }
     throw new ForbiddenException({ error: { code: 'LESSON_ACCESS_DENIED', message: 'You do not have access to this lesson.' } });
   }
 
@@ -69,10 +92,24 @@ export class LessonService {
     }
   }
 
-  private async materials(lessonId: string) {
+  /**
+   * A student sees their own copies; the teacher sees each item once (class materials are
+   * stored once per member, all with the same creation time).
+   */
+  private async materials(lessonId: string, studentId: string | null) {
     const [homework, vocabulary] = await Promise.all([
-      this.db.pool.query<{ id: string; title: string; instructions: string; due_at: string | null; completed_at: Date | null }>('SELECT id, title, instructions, due_at::text, completed_at FROM lesson_homework WHERE lesson_id = $1 ORDER BY created_at', [lessonId]),
-      this.db.pool.query<{ id: string; term: string; definition: string; example: string | null; reviewed_at: Date | null }>('SELECT id, term, definition, example, reviewed_at FROM lesson_vocabulary WHERE lesson_id = $1 ORDER BY created_at', [lessonId]),
+      this.db.pool.query<{ id: string; title: string; instructions: string; due_at: string | null; completed_at: Date | null }>(
+        studentId
+          ? 'SELECT id, title, instructions, due_at::text, completed_at FROM lesson_homework WHERE lesson_id = $1 AND student_id = $2 ORDER BY created_at'
+          : 'SELECT DISTINCT ON (created_at, title) id, title, instructions, due_at::text, NULL::timestamptz AS completed_at FROM lesson_homework WHERE lesson_id = $1 ORDER BY created_at, title',
+        studentId ? [lessonId, studentId] : [lessonId],
+      ),
+      this.db.pool.query<{ id: string; term: string; definition: string; example: string | null; reviewed_at: Date | null }>(
+        studentId
+          ? 'SELECT id, term, definition, example, reviewed_at FROM lesson_vocabulary WHERE lesson_id = $1 AND student_id = $2 ORDER BY created_at'
+          : 'SELECT DISTINCT ON (created_at, term) id, term, definition, example, NULL::timestamptz AS reviewed_at FROM lesson_vocabulary WHERE lesson_id = $1 ORDER BY created_at, term',
+        studentId ? [lessonId, studentId] : [lessonId],
+      ),
     ]);
     return {
       homework: homework.rows.map((item) => ({ id: item.id, title: item.title, instructions: item.instructions, dueAt: item.due_at, completedAt: item.completed_at?.toISOString() ?? null })),
@@ -90,14 +127,16 @@ export class LessonService {
     const isTeacher = account.role === 'teacher';
     const isGuardian = account.role === 'guardian';
     // Guardians see the schedule only, not learning materials or notes (ADR 0001).
-    const materials = isGuardian ? { homework: [], vocabulary: [] } : await this.materials(lessonId);
-    const canCancel = lesson.status === 'scheduled' && (isTeacher || Date.now() <= this.cancellationDeadline(lesson));
+    const materials = isGuardian ? { homework: [], vocabulary: [] } : await this.materials(lessonId, isTeacher ? null : account.id);
+    // Class sessions affect the whole group: only the teacher cancels them.
+    const canCancel = lesson.status === 'scheduled' && (isTeacher || (!lesson.class_id && Date.now() <= this.cancellationDeadline(lesson)));
     return {
       id: lesson.id, startsAt: lesson.starts_at.toISOString(), endsAt: lesson.ends_at.toISOString(), status: lesson.status, kind: lesson.kind,
       level: lesson.level, goal: lesson.goal, teacherTimeZone: lesson.time_zone, videoUrl: lesson.video_url,
       sharedNotes: isGuardian ? null : lesson.shared_notes,
+      className: lesson.class_name,
       ...(isTeacher ? { privateNotes: lesson.private_notes } : {}),
-      ...(isTeacher && lesson.student_id ? { student: { id: lesson.student_id, name: lesson.student_name ?? lesson.contact_email, email: lesson.contact_email } } : {}),
+      ...(isTeacher && lesson.student_id ? { student: { id: lesson.student_id, name: lesson.student_name ?? lesson.contact_email ?? 'Student', email: lesson.contact_email ?? '' } } : {}),
       ...materials, canCancel,
     };
   }
@@ -142,41 +181,51 @@ export class LessonService {
     );
     const teacherName = teacherProfileResult.rows[0]?.display_name || 'Yassmine Academy';
 
-    // A trial booked before signing up is attached to the account with the same email.
-    let studentId = lesson.student_id;
-    if (!studentId) {
+    // An old trial booked before signing up is attached to the account with the same email.
+    if (!lesson.student_id && !lesson.class_id && lesson.contact_email) {
       const studentLookup = await this.db.pool.query<{ id: string }>(
         "SELECT id FROM users WHERE lower(email) = lower($1) AND role = 'student' LIMIT 1",
         [lesson.contact_email],
       );
       if (studentLookup.rowCount) {
-        studentId = studentLookup.rows[0]!.id;
-        await this.db.pool.query('UPDATE lessons SET student_id = $1 WHERE id = $2 AND student_id IS NULL', [studentId, lessonId]);
+        lesson.student_id = studentLookup.rows[0]!.id;
+        await this.db.pool.query('UPDATE lessons SET student_id = $1 WHERE id = $2 AND student_id IS NULL', [lesson.student_id, lessonId]);
       }
     }
 
-    const studentName = lesson.student_name || lesson.contact_email.split('@')[0] || 'Student';
+    // Every attending student is notified. Emails go to the student's address, or to the
+    // guardians of a child profile (whose address is synthetic); a trial goes to its contact.
+    const attendees = await this.classAttendees(lesson);
+    const contacts = await this.db.pool.query<{ id: string; name: string; email: string | null; guardian_emails: string[] }>(
+      `SELECT users.id, COALESCE(users.display_name, users.first_name, 'Student') AS name,
+              CASE WHEN users.email LIKE '%@yassmine.invalid' THEN NULL ELSE users.email END AS email,
+              ARRAY(SELECT guardian.email FROM student_guardians
+                    JOIN users guardian ON guardian.id = student_guardians.guardian_id
+                    WHERE student_guardians.student_id = users.id AND student_guardians.status = 'active') AS guardian_emails
+       FROM users WHERE users.id = ANY($1::uuid[])`,
+      [attendees],
+    );
 
     let notificationId: string | undefined;
-    if (studentId) {
-      notificationId = await this.notifications.create({
-        userId: studentId,
+    let emailSent = false;
+    for (const contact of contacts.rows) {
+      const created = await this.notifications.create({
+        userId: contact.id,
         lessonId,
         type: 'google_meet',
         title: 'Cours en direct sur Google Meet',
         message: `Votre professeur ${teacherName} a lancé la réunion Google Meet pour votre leçon. Cliquez pour rejoindre !`,
         linkUrl: meetUrl,
       });
+      notificationId ??= created;
+      const recipients = !lesson.class_id && lesson.contact_email ? [lesson.contact_email] : contact.email ? [contact.email] : contact.guardian_emails;
+      for (const recipient of new Set(recipients)) {
+        emailSent = await this.email.sendGoogleMeetNotification(recipient, contact.name, meetUrl, lesson.starts_at, lesson.time_zone, teacherName) || emailSent;
+      }
     }
-
-    const emailSent = await this.email.sendGoogleMeetNotification(
-      lesson.contact_email,
-      studentName,
-      meetUrl,
-      lesson.starts_at,
-      lesson.time_zone,
-      teacherName,
-    );
+    if (!contacts.rowCount && lesson.contact_email) {
+      emailSent = await this.email.sendGoogleMeetNotification(lesson.contact_email, lesson.contact_email.split('@')[0] || 'Student', meetUrl, lesson.starts_at, lesson.time_zone, teacherName);
+    }
 
     return {
       success: true,
@@ -192,21 +241,38 @@ export class LessonService {
   private async assertFinishedTeacherLesson(lessonId: string, account: Account) {
     await this.assertTeacherOwner(lessonId, account);
     const lesson = await this.lessonRow(lessonId);
-    if (lesson.status === 'cancelled' || lesson.ends_at > new Date() || !lesson.student_id) {
+    if (lesson.status === 'cancelled' || lesson.ends_at > new Date() || (!lesson.student_id && !lesson.class_id)) {
       throw new ConflictException({ error: { code: 'LESSON_NOT_FINISHED', message: 'Materials can be added after a completed lesson.' } });
     }
     return lesson;
   }
 
+  private async attendeesOrFail(lesson: LessonRow) {
+    const attendees = await this.classAttendees(lesson);
+    if (!attendees.length) throw new ConflictException({ error: { code: 'NO_STUDENTS', message: 'No student attended this session.' } });
+    return attendees;
+  }
+
+  /** Homework and vocabulary are copied to every student of the session, so each tracks their own progress. */
   async addHomework(lessonId: string, account: Account, input: HomeworkCreateInput) {
     const lesson = await this.assertFinishedTeacherLesson(lessonId, account);
-    await this.db.pool.query('INSERT INTO lesson_homework (lesson_id, teacher_id, student_id, title, instructions, due_at) VALUES ($1, $2, $3, $4, $5, $6)', [lessonId, lesson.teacher_id, lesson.student_id, input.title, input.instructions, input.dueAt ?? null]);
+    const attendees = await this.attendeesOrFail(lesson);
+    await this.db.transaction(async (client) => {
+      for (const studentId of attendees) {
+        await client.query('INSERT INTO lesson_homework (lesson_id, teacher_id, student_id, title, instructions, due_at) VALUES ($1, $2, $3, $4, $5, $6)', [lessonId, lesson.teacher_id, studentId, input.title, input.instructions, input.dueAt ?? null]);
+      }
+    });
     return this.detail(lessonId, account);
   }
 
   async addVocabulary(lessonId: string, account: Account, input: VocabularyCreateInput) {
     const lesson = await this.assertFinishedTeacherLesson(lessonId, account);
-    await this.db.pool.query('INSERT INTO lesson_vocabulary (lesson_id, teacher_id, student_id, term, definition, example) VALUES ($1, $2, $3, $4, $5, $6)', [lessonId, lesson.teacher_id, lesson.student_id, input.term, input.definition, input.example ?? null]);
+    const attendees = await this.attendeesOrFail(lesson);
+    await this.db.transaction(async (client) => {
+      for (const studentId of attendees) {
+        await client.query('INSERT INTO lesson_vocabulary (lesson_id, teacher_id, student_id, term, definition, example) VALUES ($1, $2, $3, $4, $5, $6)', [lessonId, lesson.teacher_id, studentId, input.term, input.definition, input.example ?? null]);
+      }
+    });
     return this.detail(lessonId, account);
   }
 
@@ -217,6 +283,9 @@ export class LessonService {
       throw new ForbiddenException({ error: { code: 'GUARDIAN_MANAGEMENT_DENIED', message: 'You can view this student but only the student manages their account.' } });
     }
     if (lesson.status !== 'scheduled') throw new ConflictException({ error: { code: 'LESSON_NOT_SCHEDULED', message: 'Only a scheduled lesson can be cancelled.' } });
+    if (lesson.class_id && account.role !== 'teacher') {
+      throw new ForbiddenException({ error: { code: 'CLASS_SESSION_TEACHER_ONLY', message: 'Class sessions can only be cancelled by the teacher.' } });
+    }
     const late = Date.now() > this.cancellationDeadline(lesson);
     if (account.role !== 'teacher' && late) {
       throw new ConflictException({ error: { code: 'CANCELLATION_DEADLINE_PASSED', message: `This lesson can no longer be cancelled online within ${lesson.cancellation_notice_hours} hours of its start.` } });
@@ -237,7 +306,7 @@ export class LessonService {
       this.db.pool.query<{ id: string; term: string; definition: string; example: string | null; reviewed_at: Date | null }>('SELECT id, term, definition, example, reviewed_at FROM lesson_vocabulary WHERE student_id = $1 ORDER BY reviewed_at NULLS FIRST, created_at DESC', [account.id]),
       this.db.pool.query<{ id: string; starts_at: Date; shared_notes: string }>(
         `SELECT id, starts_at, shared_notes FROM lessons
-         WHERE student_id = $1 AND shared_notes IS NOT NULL AND status <> 'cancelled'
+         WHERE ${lessonAudienceIncludes('$1')} AND shared_notes IS NOT NULL AND status <> 'cancelled'
          ORDER BY starts_at DESC LIMIT 50`,
         [account.id],
       ),

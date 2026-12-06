@@ -33,7 +33,8 @@ export class OnboardingService {
     if (account.role === 'guardian') return { profileCompleted: true, assessmentCompleted: true, nextPath: '/guardian' };
     if (account.role !== 'student') return { profileCompleted: true, assessmentCompleted: true, nextPath: '/teacher/dashboard' };
     const result = await this.db.pool.query<{ profile_completed: boolean; assessment_completed: boolean }>(
-      `SELECT users.onboarding_profile_completed_at IS NOT NULL AS profile_completed,
+      // Students created before tracks existed go back to the profile step to choose one.
+      `SELECT users.onboarding_profile_completed_at IS NOT NULL AND users.track IS NOT NULL AS profile_completed,
               EXISTS (SELECT 1 FROM level_assessments WHERE user_id = users.id) AS assessment_completed
        FROM users WHERE users.id = $1`,
       [account.id],
@@ -50,8 +51,9 @@ export class OnboardingService {
     const displayName = `${input.firstName} ${input.lastName}`;
     await this.db.pool.query(
       `UPDATE users SET first_name = $2, last_name = $3, display_name = $4, time_zone = $5, locale = $6,
-       learning_goal = $7, onboarding_profile_completed_at = now() WHERE id = $1`,
-      [account.id, input.firstName, input.lastName, displayName, input.timeZone, input.locale, input.learningGoal],
+       learning_goal = $7, track = $8, school_stage = $9, preferred_format = $10, onboarding_profile_completed_at = now() WHERE id = $1`,
+      [account.id, input.firstName, input.lastName, displayName, input.timeZone, input.locale, input.learningGoal,
+       input.track, input.track === 'support' ? input.schoolStage : null, input.track === 'training' ? input.preferredFormat : null],
     );
     return this.status(account);
   }

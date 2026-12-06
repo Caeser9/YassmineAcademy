@@ -21,6 +21,8 @@ async function bootstrap() {
     next();
   };
   app.use(securityHeaders);
+  // Course units carry longer text; every other route keeps the small 8 KiB limit.
+  app.use('/v1/teacher', json({ limit: '64kb' }));
   app.use(json({ limit: '8kb' }));
   const bodyParserErrors: ErrorRequestHandler = (error, _request, response, next) => {
     if (response.headersSent) return next(error);

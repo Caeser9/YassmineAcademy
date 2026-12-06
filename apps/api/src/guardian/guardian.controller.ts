@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Delete, Get, Inject, Param, Post, Put, Req, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
-import { guardianStudentCreateSchema, guardianTrialBookingSchema, levelAssessmentSchema, studentProfileSchema, type ApiError, type GuardianDashboardResponse, type GuardianStudent, type GuardianStudentLessonsResponse, type LevelAssessmentResponse, type NotificationsResponse, type StudentDashboardProfile, type TrialBookingResponse } from '@yassmine/shared';
+import { guardianStudentCreateSchema, levelAssessmentSchema, studentProfileSchema, type ApiError, type GuardianDashboardResponse, type GuardianStudent, type GuardianStudentLessonsResponse, type LevelAssessmentResponse, type NotificationsResponse, type StudentDashboardProfile } from '@yassmine/shared';
 import { AuthService } from '../auth/auth.service';
 import { GuardianService } from './guardian.service';
 
@@ -85,12 +85,4 @@ export class GuardianController {
     return this.guardians.submitAssessment((await this.guardian(request)).id, this.studentId(studentId), parsed.data);
   }
 
-  @Post('students/:studentId/bookings')
-  async bookTrial(@Req() request: Request, @Param('studentId') studentId: string, @Body() body: unknown): Promise<TrialBookingResponse> {
-    const parsed = guardianTrialBookingSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Check the booking details and try again.', fields: parsed.error.flatten().fieldErrors } } satisfies ApiError);
-    }
-    return this.guardians.bookTrial(await this.guardian(request), this.studentId(studentId), parsed.data);
-  }
 }

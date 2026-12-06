@@ -29,7 +29,7 @@ export const signupSchema = z.object({
 
 export type SignupInput = z.input<typeof signupSchema>;
 export type SignupResponse = { message: string };
-export type ApiError = { error: { code: string; message: string; fields?: Record<string, string[]> } };
+export type ApiError = { error: { code: string; message: string; fields?: Record<string, string[]>; conflicts?: { startsAt: string; endsAt: string; reason: string }[] } };
 
 export const verifyEmailSchema = z.object({
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'The verification link is invalid.'),
@@ -61,23 +61,6 @@ export type LoginMfaInput = z.input<typeof loginMfaSchema>;
 export type TotpSetupResponse = { secret: string; otpauthUri: string };
 export type TotpEnableResponse = { message: string; recoveryCodes: string[] };
 
-export const trialBookingSchema = z.object({
-  fullName: z.string().trim().min(2).max(120),
-  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
-  level: z.enum(['beginner', 'elementary', 'intermediate', 'upper_intermediate', 'advanced', 'unsure']),
-  goal: z.string().trim().min(2).max(500),
-  startsAt: z.string().datetime({ offset: true }),
-}).strict();
-
-export const cancelTrialBookingSchema = z.object({
-  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'The cancellation link is invalid.'),
-}).strict();
-
-export type TrialBookingInput = z.input<typeof trialBookingSchema>;
-export type TrialBookingResponse = { bookingId: string; startsAt: string; message: string };
-export type AvailabilitySlot = { startsAt: string; endsAt: string };
-export type AvailabilityResponse = { timeZone: string; durationMinutes: number; slots: AvailabilitySlot[] };
-export type CancelTrialBookingResponse = { cancelled: boolean; message: string };
 
 export const studentProfileSchema = z.object({
   displayName: z.string().trim().min(2).max(120),
@@ -107,6 +90,8 @@ export type StudentDashboardLesson = {
   teacherTimeZone: string;
   status: LessonStatus;
   kind: LessonKind;
+  /** Name of the class for a class session. */
+  className?: string | null;
   cancellationDeadline?: string;
   canCancel?: boolean;
   videoUrl?: string | null;
@@ -135,7 +120,10 @@ export const onboardingProfileSchema = z.object({
   }, 'Choose a valid IANA time zone.'),
   locale: z.enum(supportedLocales),
   learningGoal: z.string().trim().min(2).max(500),
-}).strict();
+  track: z.enum(['support', 'training']),
+  schoolStage: z.enum(['primary', 'middle', 'secondary']).nullable().optional(),
+  preferredFormat: z.enum(['group', 'individual']).nullable().optional(),
+}).strict().superRefine((value, context) => refineStudentTrack(value, context));
 
 export const learningFocusAreas = ['speaking', 'listening', 'reading', 'writing', 'grammar', 'vocabulary'] as const;
 export const assessmentLevels = ['beginner', 'elementary', 'intermediate', 'upper_intermediate', 'advanced'] as const;
@@ -185,9 +173,11 @@ export type TeacherLessonOverview = {
   id: string;
   startsAt: string;
   endsAt: string;
-  studentId: string;
+  /** Null for a class session; `studentName` then holds the class name. */
+  studentId: string | null;
   studentName: string;
-  studentEmail: string;
+  studentEmail: string | null;
+  classId: string | null;
   estimatedLevel: (typeof assessmentLevels)[number] | null;
   goal: string;
 };
@@ -252,7 +242,7 @@ export type HomeworkCreateInput = z.input<typeof homeworkCreateSchema>;
 export type VocabularyCreateInput = z.input<typeof vocabularyCreateSchema>;
 export type LessonHomework = { id: string; title: string; instructions: string; dueAt: string | null; completedAt: string | null };
 export type LessonVocabulary = { id: string; term: string; definition: string; example: string | null; reviewedAt: string | null };
-export type LessonDetailResponse = { id: string; startsAt: string; endsAt: string; status: LessonStatus; kind: LessonKind; level: StudentDashboardLesson['level']; goal: string; teacherTimeZone: string; videoUrl: string | null; sharedNotes: string | null; privateNotes?: string | null; student?: { id: string; name: string; email: string }; homework: LessonHomework[]; vocabulary: LessonVocabulary[]; canCancel: boolean };
+export type LessonDetailResponse = { id: string; startsAt: string; endsAt: string; status: LessonStatus; kind: LessonKind; level: StudentDashboardLesson['level']; goal: string; teacherTimeZone: string; videoUrl: string | null; sharedNotes: string | null; privateNotes?: string | null; className?: string | null; student?: { id: string; name: string; email: string }; homework: LessonHomework[]; vocabulary: LessonVocabulary[]; canCancel: boolean };
 export type StudentLearningResponse = { homework: LessonHomework[]; vocabulary: LessonVocabulary[]; notes: { lessonId: string; startsAt: string; notes: string }[] };
 
 export const notificationTypes = ['google_meet', 'lesson_update', 'general'] as const;
@@ -306,17 +296,14 @@ export const guardianStudentCreateSchema = z.discriminatedUnion('kind', [
     dateOfBirth: z.string().refine(isCalendarDate, 'Enter a valid date of birth.'),
     relationship: guardianRelationship,
     learningGoal: z.string().trim().min(2).max(500).nullable().optional(),
+    track: z.enum(['support', 'training']),
+    schoolStage: z.enum(['primary', 'middle', 'secondary']).nullable().optional(),
+    preferredFormat: z.enum(['group', 'individual']).nullable().optional(),
   }).strict(),
-]);
+]).superRefine((value, context) => { if (value.kind === 'child') refineStudentTrack(value, context); });
 
-export const guardianTrialBookingSchema = z.object({
-  level: z.enum(['beginner', 'elementary', 'intermediate', 'upper_intermediate', 'advanced', 'unsure']),
-  goal: z.string().trim().min(2).max(500),
-  startsAt: z.string().datetime({ offset: true }),
-}).strict();
 
 export type GuardianStudentCreateInput = z.input<typeof guardianStudentCreateSchema>;
-export type GuardianTrialBookingInput = z.input<typeof guardianTrialBookingSchema>;
 export type StudentAgeCategory = 'child' | 'minor' | 'adult';
 
 export type GuardianStudent = {
@@ -435,3 +422,130 @@ export function isLessonFutureDay(startsAt: string, timeZone: string): boolean {
     return false;
   }
 }
+
+// ---------- Student tracks, classes and course plans (ADR 0003) ----------
+
+export const studentTracks = ['support', 'training'] as const;
+export const schoolStages = ['primary', 'middle', 'secondary'] as const;
+export const classFormats = ['group', 'individual'] as const;
+export type StudentTrack = (typeof studentTracks)[number];
+export type SchoolStage = (typeof schoolStages)[number];
+export type ClassFormat = (typeof classFormats)[number];
+
+/** School support is always a group of up to 10; training is a group of up to 4 or one-to-one. */
+export function maxClassCapacity(track: StudentTrack, format: ClassFormat) {
+  if (track === 'support') return format === 'group' ? 10 : 0;
+  return format === 'group' ? 4 : 1;
+}
+
+export const studentTrackFields = {
+  track: z.enum(studentTracks),
+  schoolStage: z.enum(schoolStages).nullable().optional(),
+  preferredFormat: z.enum(classFormats).nullable().optional(),
+};
+
+/** Support students give their school stage; training students choose group or one-to-one. */
+export function refineStudentTrack(value: { track?: StudentTrack; schoolStage?: SchoolStage | null; preferredFormat?: ClassFormat | null }, context: z.RefinementCtx) {
+  if (value.track === 'support' && !value.schoolStage) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['schoolStage'], message: 'Choose the school stage.' });
+  }
+  if (value.track === 'training' && !value.preferredFormat) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['preferredFormat'], message: 'Choose group or one-to-one lessons.' });
+  }
+}
+
+const timeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use the HH:MM format.');
+const calendarDate = z.string().refine(isCalendarDate, 'Enter a valid date.');
+const uuidString = z.string().uuid();
+
+export const classScheduleSlotSchema = z.object({
+  weekday: z.number().int().min(0).max(6),
+  startTime: timeOfDay,
+  durationMinutes: z.number().int().min(30).max(240),
+}).strict();
+
+const scheduleFields = {
+  startsOn: calendarDate,
+  endsOn: calendarDate,
+  slots: z.array(classScheduleSlotSchema).min(1, 'Add at least one weekly time.').max(14),
+};
+
+function refineSchedule(value: { startsOn: string; endsOn: string }, context: z.RefinementCtx) {
+  const days = (Date.parse(`${value.endsOn}T00:00:00Z`) - Date.parse(`${value.startsOn}T00:00:00Z`)) / 86_400_000;
+  if (days < 0) context.addIssue({ code: z.ZodIssueCode.custom, path: ['endsOn'], message: 'The end date must be after the start date.' });
+  if (days > 400) context.addIssue({ code: z.ZodIssueCode.custom, path: ['endsOn'], message: 'A class can last at most 400 days.' });
+}
+
+export const classScheduleSchema = z.object(scheduleFields).strict().superRefine(refineSchedule);
+
+export const classCreateSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  track: z.enum(studentTracks),
+  format: z.enum(classFormats),
+  schoolStage: z.enum(schoolStages).nullable().optional(),
+  capacity: z.number().int().min(1).max(10).optional(),
+  ...scheduleFields,
+}).strict().superRefine((value, context) => {
+  refineSchedule(value, context);
+  const max = maxClassCapacity(value.track, value.format);
+  if (!max) context.addIssue({ code: z.ZodIssueCode.custom, path: ['format'], message: 'School support classes are always groups.' });
+  if (value.capacity !== undefined && value.capacity > max) context.addIssue({ code: z.ZodIssueCode.custom, path: ['capacity'], message: `This class can have at most ${max} students.` });
+  if (value.track === 'support' && !value.schoolStage) context.addIssue({ code: z.ZodIssueCode.custom, path: ['schoolStage'], message: 'Choose the school stage.' });
+  if (value.track === 'training' && value.schoolStage) context.addIssue({ code: z.ZodIssueCode.custom, path: ['schoolStage'], message: 'Training classes have no school stage.' });
+});
+
+export const classMemberAddSchema = z.object({ studentId: uuidString }).strict();
+export const courseUnitSchema = z.object({
+  title: z.string().trim().min(2).max(160),
+  body: z.string().max(20000).nullable().optional(),
+}).strict();
+export const courseUnitOrderSchema = z.object({ unitIds: z.array(uuidString).min(1).max(300) }).strict();
+
+export type ClassScheduleSlot = z.infer<typeof classScheduleSlotSchema>;
+export type ClassScheduleInput = z.input<typeof classScheduleSchema>;
+export type ClassCreateInput = z.input<typeof classCreateSchema>;
+export type CourseUnitInput = z.input<typeof courseUnitSchema>;
+
+export type ClassSummary = {
+  id: string;
+  name: string;
+  track: StudentTrack;
+  format: ClassFormat;
+  schoolStage: SchoolStage | null;
+  capacity: number;
+  memberCount: number;
+  startsOn: string;
+  endsOn: string;
+  archived: boolean;
+  timeZone: string;
+  slots: ClassScheduleSlot[];
+  nextSessionAt: string | null;
+  sessionsDone: number;
+  sessionsTotal: number;
+  unitCount: number;
+};
+export type ClassMember = { id: string; name: string; email: string | null; joinedAt: string };
+export type ClassCandidate = { id: string; name: string; email: string | null; schoolStage: SchoolStage | null; preferredFormat: ClassFormat | null };
+export type ClassSession = { id: string; startsAt: string; endsAt: string; status: LessonStatus };
+export type CourseUnitFile = { id: string; name: string; mimeType: string; sizeBytes: number };
+/** A unit as a member sees it: `body` and `files` are only present once it is unlocked. */
+export type CourseUnitView = {
+  id: string;
+  position: number;
+  title: string;
+  unlocked: boolean;
+  /** End of the session that unlocks this unit, when it is scheduled. */
+  unlocksAt: string | null;
+  body?: string | null;
+  files?: CourseUnitFile[];
+};
+export type TeacherClassesResponse = { classes: ClassSummary[] };
+export type TeacherClassDetailResponse = {
+  class: ClassSummary;
+  members: ClassMember[];
+  sessions: ClassSession[];
+  units: CourseUnitView[];
+};
+export type ClassCandidatesResponse = { students: ClassCandidate[] };
+export type StudentCourseResponse = { class: ClassSummary | null; units: CourseUnitView[] };
+export type ClassScheduleConflict = { startsAt: string; endsAt: string; reason: 'lesson' | 'unavailable' };

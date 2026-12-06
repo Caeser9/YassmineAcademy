@@ -1,8 +1,8 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import type { GuardianDashboardResponse, GuardianStudent, GuardianStudentCreateInput, GuardianStudentLessonsResponse, GuardianTrialBookingInput, LevelAssessmentInput, LevelAssessmentResponse, NotificationsResponse, StudentAgeCategory, StudentDashboardProfile, StudentGuardianLink, StudentGuardiansResponse, StudentProfileInput, TrialBookingResponse } from '@yassmine/shared';
+import type { GuardianDashboardResponse, GuardianStudent, GuardianStudentCreateInput, GuardianStudentLessonsResponse, LevelAssessmentInput, LevelAssessmentResponse, NotificationsResponse, StudentAgeCategory, StudentDashboardProfile, StudentGuardianLink, StudentGuardiansResponse, StudentProfileInput } from '@yassmine/shared';
 import { Database } from '../db/database';
-import { BookingService } from '../booking/booking.service';
+import { lessonAudienceIncludes } from '../lesson/lesson.queries';
 import { DashboardService } from '../dashboard/dashboard.service';
 import { OnboardingService } from '../onboarding/onboarding.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -40,7 +40,6 @@ export class GuardianService {
   constructor(
     @Inject(Database) private readonly db: Database,
     @Inject(DashboardService) private readonly dashboard: DashboardService,
-    @Inject(BookingService) private readonly booking: BookingService,
     @Inject(OnboardingService) private readonly onboarding: OnboardingService,
     @Inject(NotificationsService) private readonly notifications: NotificationsService,
   ) {}
@@ -76,7 +75,7 @@ export class GuardianService {
               EXISTS (SELECT 1 FROM credentials WHERE credentials.user_id = users.id) AS has_login,
               student_guardians.relationship, student_guardians.status,
               (SELECT lessons.starts_at FROM lessons
-                WHERE lessons.student_id = users.id AND lessons.status = 'scheduled'
+                WHERE ${lessonAudienceIncludes('users.id')} AND lessons.status = 'scheduled'
                   AND lessons.starts_at > now()
                 ORDER BY lessons.starts_at LIMIT 1) AS next_lesson_at
        FROM student_guardians
@@ -241,12 +240,14 @@ export class GuardianService {
       const user = await client.query<{ id: string }>(
         `INSERT INTO users (
            email, role, time_zone, locale, date_of_birth, terms_accepted_at, terms_version,
-           first_name, last_name, display_name, learning_goal, onboarding_profile_completed_at
+           first_name, last_name, display_name, learning_goal, onboarding_profile_completed_at,
+           track, school_stage, preferred_format
          )
-         VALUES ($1, 'student', $2, $3, $4::date, now(), $5, $6, $7, $8, $9, now())
+         VALUES ($1, 'student', $2, $3, $4::date, now(), $5, $6, $7, $8, $9, now(), $10, $11, $12)
          RETURNING id`,
         [syntheticEmail, prefs.time_zone, prefs.locale, input.dateOfBirth, TERMS_VERSION,
-         input.firstName, input.lastName, displayName, input.learningGoal ?? null],
+         input.firstName, input.lastName, displayName, input.learningGoal ?? null,
+         input.track, input.track === 'support' ? input.schoolStage : null, input.track === 'training' ? input.preferredFormat : null],
       );
       const studentId = user.rows[0]!.id;
       await client.query(
@@ -305,18 +306,6 @@ export class GuardianService {
   async submitAssessment(guardianId: string, studentId: string, input: LevelAssessmentInput): Promise<LevelAssessmentResponse> {
     await this.assertManage(guardianId, studentId);
     return this.onboarding.submitAssessment({ id: studentId, email: '', role: 'student' }, input);
-  }
-
-  async bookTrial(guardian: GuardianAccount, studentId: string, input: GuardianTrialBookingInput): Promise<TrialBookingResponse> {
-    const student = await this.assertManage(guardian.id, studentId);
-    const fullName = student.display_name ?? [student.first_name, student.last_name].filter(Boolean).join(' ') ?? 'Student';
-    return this.booking.createTrialBooking({
-      fullName,
-      email: guardian.email,
-      level: input.level,
-      goal: input.goal,
-      startsAt: input.startsAt,
-    }, studentId);
   }
 
   async studentLinks(studentId: string): Promise<StudentGuardianLink[]> {

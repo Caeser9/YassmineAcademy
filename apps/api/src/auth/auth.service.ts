@@ -98,7 +98,6 @@ export class AuthService {
       locale: input.locale,
       role: 'student',
       dateOfBirth: input.dateOfBirth,
-      linkBookings: true,
     });
   }
 
@@ -111,7 +110,6 @@ export class AuthService {
       role: 'guardian',
       firstName: input.firstName,
       lastName: input.lastName,
-      linkBookings: false,
     });
   }
 
@@ -124,7 +122,6 @@ export class AuthService {
     dateOfBirth?: string;
     firstName?: string;
     lastName?: string;
-    linkBookings: boolean;
   }): Promise<'created' | 'email_exists'> {
     const existing = await this.db.pool.query('SELECT 1 FROM users WHERE lower(email) = lower($1)', [options.email]);
     if (existing.rowCount) return 'email_exists';
@@ -169,16 +166,6 @@ export class AuthService {
         if (!userId) return null;
 
         await client.query('INSERT INTO credentials (user_id, password_hash) VALUES ($1, $2)', [userId, hash]);
-        if (options.linkBookings) {
-          await client.query(
-            `UPDATE lessons
-             SET student_id = $1
-             FROM trial_details
-             WHERE trial_details.lesson_id = lessons.id AND lessons.student_id IS NULL AND lower(trial_details.email) = lower($2)`,
-            [userId, options.email],
-          );
-        }
-
         const token = this.newVerificationToken();
         await client.query('UPDATE email_verification_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [userId]);
         await client.query(
