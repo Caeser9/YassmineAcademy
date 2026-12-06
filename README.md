@@ -90,11 +90,22 @@ Le script crée une base jetable `yassmine_e2e` sur le serveur de `DATABASE_URL`
 
 ## Accès aux séances (bouton « Join lesson ») et notifications
 
-- **Lien de réunion par classe** : l'enseignante crée une fois une réunion réutilisable (Google Meet → *Nouvelle réunion → Créer une réunion pour plus tard*) et colle son lien dans l'onglet *Settings* de la classe (ou à la création). Une séance individuelle peut avoir son propre lien, qui remplace celui de la classe. Seuls les liens `https://` sont acceptés. L'application ne fabrique plus de faux codes Meet (migration `015`).
+- **Google Meet automatique** (recommandé) : l'enseignante connecte une fois son compte Google (page *Classes* → « Connect Google account »). Ensuite, 5 minutes avant chaque séance, l'API crée un événement privé dans son Google Agenda avec une réunion Google Meet (API Google Calendar, `conferenceData`), enregistre le lien sur la séance, et le bouton des élèves devient cliquable. Une tâche interne passe toutes les 30 s (`GOOGLE_MEET_TICK_MS`) ; le lien est aussi créé à la demande si quelqu'un ouvre la séance à ce moment-là. La séance est verrouillée pendant la création : une seule réunion par séance. Le jeton Google est chiffré (AES-256-GCM) et révoqué à la déconnexion.
+- **Lien fixe** (alternative) : une réunion réutilisable collée dans l'onglet *Settings* d'une classe remplace la création automatique pour cette classe ; une séance individuelle peut aussi avoir son propre lien. Seuls les liens `https://` sont acceptés. L'application ne fabrique plus de faux codes Meet (migration `015`).
 - **Bouton « Join lesson »** (élève, parent d'un enfant) et **« Start lesson »** (enseignante) : actif de **5 minutes avant le début** jusqu'à la fin de la séance ; avant, il est grisé avec l'heure d'ouverture et un compte à rebours. Il apparaît sur la page de la séance, sur l'aperçu élève le jour de la séance et dans la liste du parent.
 - **Appliqué par l'API** : le lien n'est envoyé aux élèves et aux parents qu'à partir de 5 minutes avant le début (`lessonJoinWindow` dans le contrat partagé) ; avant, `videoUrl` vaut `null` et `joinOpensAt` indique l'heure d'ouverture. La page se recharge seule au moment où la fenêtre s'ouvre. `start-meet` est refusé avant cette fenêtre ou sans lien.
 - **« Start lesson »** ouvre la réunion pour l'enseignante et prévient chaque élève : notification sur son tableau de bord et e-mail (aux parents pour un enfant).
 - La page `/dashboard/notifications` conserve l'historique des alertes, avec statut de lecture.
+
+### Configurer Google (une fois)
+
+1. Sur [console.cloud.google.com](https://console.cloud.google.com), créer un projet, puis activer **Google Calendar API**.
+2. *Google Auth Platform* (écran de consentement) : type **External**, nom de l'application, e-mail de contact ; ajouter le scope `https://www.googleapis.com/auth/calendar.events`.
+3. Passer l'application en **In production** (sans demander de vérification : l'enseignante verra un avertissement « application non validée » à accepter une fois). En mode *Testing*, Google fait expirer l'accès au bout de 7 jours.
+4. *Clients* → **Create client** → *Web application* ; URI de redirection autorisé : `http://localhost:3000/api/v1/teacher/google/callback` en local (et l'adresse HTTPS du site en production).
+5. Copier l'identifiant et le secret dans `.env.local` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`), redémarrer l'API, puis connecter le compte depuis la page *Classes*.
+
+À vérifier avec le vrai compte : la création de Meet via l'API Calendar avec un compte Gmail personnel, et le fait qu'un élève non invité doit « demander à participer » (l'enseignante l'admet) — c'est le fonctionnement normal de Google Meet pour les comptes personnels.
 
 ## Responsables (guardians) et élèves mineurs
 

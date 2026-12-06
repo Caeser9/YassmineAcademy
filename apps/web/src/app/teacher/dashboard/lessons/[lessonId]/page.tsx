@@ -2,8 +2,8 @@
 
 import { apiFetch } from '@/lib/api-fetch';
 
-import { use, useEffect, useState } from 'react';
-import type { ApiError, LessonDetailResponse, StartMeetResponse } from '@yassmine/shared';
+import { use, useCallback, useEffect, useState } from 'react';
+import type { ApiError, GoogleConnectionStatus, LessonDetailResponse, StartMeetResponse } from '@yassmine/shared';
 import { formatTeacherDate, useTeacherDashboard } from '../../components/teacher-dashboard-provider';
 import { JoinLessonButton } from '../../../../components/join-lesson-button';
 
@@ -17,6 +17,8 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
   const [saving, setSaving] = useState(false);
   const [startingMeet, setStartingMeet] = useState(false);
   const [linkDraft, setLinkDraft] = useState<string | null>(null);
+  const [google, setGoogle] = useState<GoogleConnectionStatus | null>(null);
+  useEffect(() => { void apiFetch(`${apiBaseUrl}/v1/teacher/google`).then(async (r) => r.ok ? setGoogle(await r.json() as GoogleConnectionStatus) : undefined).catch(() => undefined); }, [apiBaseUrl]);
   const [outcome, setOutcome] = useState<'pending' | 'completed' | 'no_show'>('pending');
   const [sharedNotes, setSharedNotes] = useState('');
   const [privateNotes, setPrivateNotes] = useState('');
@@ -25,6 +27,8 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
 
   const load = () => void apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}`, { credentials: 'include' }).then(async (r) => { const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Lesson could not be loaded.'); return p as LessonDetailResponse; }).then((result) => { setLesson(result); setOutcome(result.status === 'completed' || result.status === 'no_show' ? result.status : 'pending'); setSharedNotes(result.sharedNotes ?? ''); setPrivateNotes(result.privateNotes ?? ''); }).catch((e: unknown) => setMessage(e instanceof Error ? e.message : 'Lesson could not be loaded.'));
   useEffect(load, [apiBaseUrl, lessonId]);
+  // While the Google Meet is being created, only the link is refreshed (notes being typed stay untouched).
+  const refreshLink = useCallback(() => { void apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}`).then(async (r) => r.ok ? await r.json() as LessonDetailResponse : null).then((fresh) => { if (fresh) setLesson((current) => current ? { ...current, videoUrl: fresh.videoUrl } : current); }).catch(() => undefined); }, [apiBaseUrl, lessonId]);
 
   async function startMeet() {
     setStartingMeet(true);
@@ -78,11 +82,14 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
         <p className="dashboard-card-label">Online classroom</p>
         <h2>Start the lesson</h2>
         <JoinLessonButton startsAt={lesson.startsAt} endsAt={lesson.endsAt} status={lesson.status} url={lesson.videoUrl} timeZone={viewerTimeZone}
+          onWindowOpen={google?.connected ? refreshLink : undefined}
           onStart={() => void startMeet()} starting={startingMeet}
-          missingLinkHint={lesson.classId ? 'Add the meeting link in the class settings first.' : 'Add a meeting link below first.'} />
+          missingLinkHint={google?.connected ? undefined : 'Connect your Google account on the Classes page, or add a fixed link, to start the lesson.'} />
         <div className="meeting-link">
           <p className="dashboard-card-label">Meeting link</p>
-          {lesson.videoUrl ? <p><a href={lesson.videoUrl} target="_blank" rel="noopener noreferrer">{lesson.videoUrl}</a></p> : <p className="teacher-muted">No meeting link yet.</p>}
+          {lesson.videoUrl ? <p><a href={lesson.videoUrl} target="_blank" rel="noopener noreferrer">{lesson.videoUrl}</a></p>
+            : google?.connected ? <p className="teacher-muted">A Google Meet will be created automatically 5 minutes before the start (account {google.email ?? 'connected'}).</p>
+            : <p className="teacher-muted">No meeting link yet. <a href="/teacher/dashboard/classes">Connect your Google account</a> to create links automatically.</p>}
           {lesson.classId
             ? <p className="teacher-muted">This session uses the link of its class. <a href={`/teacher/dashboard/classes/${lesson.classId}#settings`}>Change it in the class settings</a>.</p>
             : linkDraft === null

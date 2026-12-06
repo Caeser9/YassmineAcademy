@@ -3,7 +3,7 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { use, useEffect, useState, type FormEvent } from 'react';
-import type { ClassCandidatesResponse, ClassSession, CourseUnitView, TeacherClassDetailResponse } from '@yassmine/shared';
+import type { ClassCandidatesResponse, ClassSession, CourseUnitView, GoogleConnectionStatus, TeacherClassDetailResponse } from '@yassmine/shared';
 import { formatTeacherDate, useTeacherDashboard } from '../../components/teacher-dashboard-provider';
 import { formatLabels, stageLabels } from '../../../../components/track-fields';
 import { classKind, errorText, slotLabel } from '../class-labels';
@@ -91,6 +91,8 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   const [schedule, setSchedule] = useState<ScheduleValue | null>(null);
   const [showPast, setShowPast] = useState(false);
   const [meetingDraft, setMeetingDraft] = useState<string | null>(null);
+  const [google, setGoogle] = useState<GoogleConnectionStatus | null>(null);
+  useEffect(() => { void apiFetch(`${apiBaseUrl}/v1/teacher/google`).then(async (r) => r.ok ? setGoogle(await r.json() as GoogleConnectionStatus) : undefined).catch(() => undefined); }, [apiBaseUrl]);
   const [tab, setTab] = useState<Tab>('course');
   const base = `${apiBaseUrl}/v1/teacher`;
 
@@ -202,7 +204,7 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
         {upcoming[0] && upcoming[0].status === 'scheduled' ? <a href={`/teacher/dashboard/lessons/${upcoming[0].id}`}>Open session</a> : null}</div>
     </div>
 
-    {!info.archived && !info.meetingUrl ? <p className="class-notice class-notice-warning">No meeting link yet: students will not be able to join the sessions. <button className="link-button" type="button" onClick={() => selectTab('settings')}>Add it in Settings</button></p> : null}
+    {!info.archived && !info.meetingUrl && google && !google.connected ? <p className="class-notice class-notice-warning">No meeting link: students cannot join yet. <a href="/teacher/dashboard/classes">Connect your Google account</a> to create a Google Meet automatically for each session, or <button className="link-button" type="button" onClick={() => selectTab('settings')}>add a fixed link</button>.</p> : null}
 
     <nav className="class-tabs" aria-label="Class sections">
       {tabs.map(([value, label]) => <button key={value} type="button" className={tab === value ? 'class-tab-active' : ''} aria-current={tab === value ? 'page' : undefined} onClick={() => selectTab(value)}>
@@ -262,11 +264,17 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
 
     {tab === 'settings' ? <section className="dashboard-section class-tab-panel" aria-label="Settings">
       <h3>Meeting link</h3>
-      <p className="teacher-muted">Create one reusable meeting for this class (in Google Meet: <strong>New meeting → Create a meeting for later</strong>) and paste its link here. Every session uses it; students get the link 5 minutes before each session.</p>
+      <p className="teacher-muted">{google?.connected
+        ? <>Leave this empty: a new Google Meet is created automatically for each session, 5 minutes before it starts (account {google.email ?? 'connected'}). Add a fixed link only if you prefer to reuse the same room.</>
+        : <>Connect your Google account on the Classes page to create a Google Meet automatically for each session. Or paste one reusable link here (Google Meet: <strong>New meeting → Create a meeting for later</strong>).</>}
+        {' '}Students get the link 5 minutes before each session.</p>
       {meetingDraft === null
         ? <div className="meeting-link">
-            {info.meetingUrl ? <p><a href={info.meetingUrl} target="_blank" rel="noopener noreferrer">{info.meetingUrl}</a></p> : <p className="teacher-muted">No meeting link yet.</p>}
-            {!info.archived ? <button className="text-button" type="button" onClick={() => setMeetingDraft(info.meetingUrl ?? '')}>{info.meetingUrl ? 'Change link' : 'Add meeting link'}</button> : null}
+            {info.meetingUrl ? <p><a href={info.meetingUrl} target="_blank" rel="noopener noreferrer">{info.meetingUrl}</a></p> : <p className="teacher-muted">{google?.connected ? 'Automatic Google Meet for each session.' : 'No meeting link yet.'}</p>}
+            {!info.archived ? <div className="course-unit-buttons">
+              <button className="text-button" type="button" onClick={() => setMeetingDraft(info.meetingUrl ?? '')}>{info.meetingUrl ? 'Change link' : 'Use a fixed link'}</button>
+              {info.meetingUrl && google?.connected ? <button className="link-button" type="button" disabled={busy} onClick={() => void request(`${base}/classes/${classId}/meeting`, json('PUT', { meetingUrl: null }), 'Fixed link removed: each session now gets its own Google Meet.')}>Use automatic links instead</button> : null}
+            </div> : null}
           </div>
         : <form className="meeting-link-form" onSubmit={(event) => void saveMeeting(event)}>
             <input type="url" placeholder="https://meet.google.com/abc-defg-hij" value={meetingDraft} onChange={(event) => setMeetingDraft(event.target.value)} />

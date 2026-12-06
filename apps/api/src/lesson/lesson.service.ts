@@ -4,6 +4,7 @@ import { Database } from '../db/database';
 import { EmailService } from '../auth/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { GuardianService } from '../guardian/guardian.service';
+import { GoogleMeetService } from '../google/google-meet.service';
 import { LESSON_CONTACT_EMAIL, LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, lessonAudienceIncludes } from './lesson.queries';
 
 type Account = { id: string; role: 'student' | 'teacher' | 'admin' | 'guardian' };
@@ -25,6 +26,7 @@ export class LessonService {
     @Inject(EmailService) private readonly email: EmailService,
     @Inject(NotificationsService) private readonly notifications: NotificationsService,
     @Inject(GuardianService) private readonly guardians: GuardianService,
+    @Inject(GoogleMeetService) private readonly google: GoogleMeetService,
   ) {}
 
   private async lessonRow(lessonId: string): Promise<LessonRow> {
@@ -118,7 +120,11 @@ export class LessonService {
   }
 
   async detail(lessonId: string, account: Account): Promise<LessonDetailResponse> {
-    const lesson = await this.lessonRow(lessonId);
+    let lesson = await this.lessonRow(lessonId);
+    // From 5 minutes before the start, make sure the Google Meet exists (created on demand if the background job has not run yet).
+    if (!lesson.video_url && lesson.status === 'scheduled' && lessonJoinWindow(lesson.starts_at, lesson.ends_at).open && await this.google.ensureLessonLink(lessonId)) {
+      lesson = await this.lessonRow(lessonId);
+    }
     await this.assertAccess(lesson, account);
     const isTeacher = account.role === 'teacher';
     const isGuardian = account.role === 'guardian';
@@ -176,9 +182,9 @@ export class LessonService {
     if (!lessonJoinWindow(lesson.starts_at, lesson.ends_at).open) {
       throw new ConflictException({ error: { code: 'LESSON_NOT_OPEN', message: `You can start the lesson from ${LESSON_JOIN_LEAD_MINUTES} minutes before it begins.` } });
     }
-    const meetUrl = lesson.video_url;
+    const meetUrl = lesson.video_url ?? await this.google.ensureLessonLink(lessonId);
     if (!meetUrl) {
-      throw new ConflictException({ error: { code: 'MEETING_LINK_MISSING', message: lesson.class_id ? 'Add the meeting link in the class settings first.' : 'Add a meeting link to this lesson first.' } });
+      throw new ConflictException({ error: { code: 'MEETING_LINK_MISSING', message: 'No meeting link: connect your Google account (Classes page) to create Google Meet links automatically, or add a fixed link in the class settings.' } });
     }
 
     const teacherProfileResult = await this.db.pool.query<{ display_name: string }>(

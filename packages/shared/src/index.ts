@@ -541,3 +541,15 @@ export type TeacherClassDetailResponse = {
 export type ClassCandidatesResponse = { students: ClassCandidate[] };
 export type StudentCourseResponse = { class: ClassSummary | null; units: CourseUnitView[] };
 export type ClassScheduleConflict = { startsAt: string; endsAt: string; reason: 'lesson' | 'unavailable' };
+
+/** The teacher's Google account, used to create Google Meet links automatically. */
+export type GoogleConnectionStatus = {
+  /** The server has Google OAuth credentials. */
+  configured: boolean;
+  connected: boolean;
+  email: string | null;
+  connectedAt: string | null;
+  /** Last failure when creating a Meet (e.g. access revoked), cleared on the next success. */
+  lastError: string | null;
+  lastErrorAt: string | null;
+};

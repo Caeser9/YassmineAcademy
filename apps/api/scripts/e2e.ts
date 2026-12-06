@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import * as argon2 from 'argon2';
@@ -47,6 +48,46 @@ const childEnv = {
   AUTH_COOKIE_PATH: '/v1/auth',
 };
 
+// ---------- fake Google (OAuth + Calendar) ----------
+const fakeGoogle = { inserts: 0, revokes: 0, port: 0, server: undefined as Server | undefined };
+const fakeMeetUrl = 'https://meet.google.com/fak-eabc-xyz';
+async function startFakeGoogle() {
+  fakeGoogle.server = createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk) => { body += chunk; });
+    request.on('end', () => {
+      const send = (status: number, payload: unknown) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(payload)); };
+      const url = new URL(request.url ?? '/', 'http://fake');
+      if (url.pathname === '/token') {
+        const form = new URLSearchParams(body);
+        if (form.get('grant_type') === 'authorization_code' && form.get('code') === 'good') {
+          const idToken = ['e30', Buffer.from(JSON.stringify({ email: 'teacher.google@gmail.com' })).toString('base64url'), 'sig'].join('.');
+          return send(200, { access_token: 'at-1', refresh_token: 'rt-1', expires_in: 3600, scope: 'openid email https://www.googleapis.com/auth/calendar.events', id_token: idToken });
+        }
+        if (form.get('grant_type') === 'refresh_token' && form.get('refresh_token') === 'rt-1') return send(200, { access_token: 'at-1', expires_in: 3600 });
+        return send(400, { error: 'invalid_grant' });
+      }
+      if (url.pathname === '/calendar/v3/calendars/primary/events' && request.method === 'POST') {
+        if (request.headers.authorization !== 'Bearer at-1' || url.searchParams.get('conferenceDataVersion') !== '1') return send(401, { error: 'unauthorized' });
+        const event = JSON.parse(body) as { conferenceData?: { createRequest?: { conferenceSolutionKey?: { type?: string } } } };
+        if (event.conferenceData?.createRequest?.conferenceSolutionKey?.type !== 'hangoutsMeet') return send(400, { error: 'no meet requested' });
+        fakeGoogle.inserts += 1;
+        return send(200, { id: `evt-${fakeGoogle.inserts}`, hangoutLink: fakeMeetUrl, conferenceData: { createRequest: { status: { statusCode: 'success' } } } });
+      }
+      if (url.pathname === '/revoke') { fakeGoogle.revokes += 1; return send(200, {}); }
+      return send(404, { error: 'not found' });
+    });
+  });
+  await new Promise<void>((done) => fakeGoogle.server!.listen(0, '127.0.0.1', done));
+  fakeGoogle.port = (fakeGoogle.server.address() as { port: number }).port;
+  const fake = `http://127.0.0.1:${fakeGoogle.port}`;
+  Object.assign(childEnv, {
+    GOOGLE_CLIENT_ID: 'e2e-client', GOOGLE_CLIENT_SECRET: 'e2e-secret', GOOGLE_REDIRECT_URI: `http://127.0.0.1:${port}/v1/teacher/google/callback`,
+    GOOGLE_AUTH_URL: `${fake}/auth`, GOOGLE_TOKEN_URL: `${fake}/token`, GOOGLE_REVOKE_URL: `${fake}/revoke`,
+    GOOGLE_CALENDAR_API: `${fake}/calendar/v3`, GOOGLE_MEET_TICK_MS: '1000',
+  });
+}
+
 // ---------- tiny test harness ----------
 const results: { name: string; ok: boolean; detail?: string }[] = [];
 async function step(name: string, fn: () => Promise<void>) {
@@ -67,6 +108,11 @@ class Actor {
     let json: any = null;
     try { json = text ? JSON.parse(text) : null; } catch { json = text; }
     return { status: response.status, body: json };
+  }
+
+  async redirect(path: string) {
+    const response = await fetch(`${base}${path}`, { headers: { Cookie: this.cookieHeader() }, redirect: 'manual' });
+    return { status: response.status, location: response.headers.get('location') ?? '' };
   }
 
   async download(path: string) {
@@ -411,6 +457,56 @@ async function run() {
     assert.ok(!readdirSync(outbox).some((file) => readFileSync(join(outbox, file), 'utf8').includes('yassmine.invalid')), 'nothing sent to a synthetic address');
   });
 
+  await step('Google Meet links are created automatically 5 minutes before', async () => {
+    const before = await teacher.call('GET', '/teacher/google');
+    assert.equal(before.body.configured, true); assert.equal(before.body.connected, false);
+    const connect = await teacher.redirect('/teacher/google/connect');
+    expectStatus({ status: connect.status, body: connect.location }, 302, 'connect redirect');
+    const consent = new URL(connect.location);
+    assert.equal(consent.searchParams.get('client_id'), 'e2e-client');
+    assert.match(consent.searchParams.get('scope') ?? '', /calendar\.events/);
+    assert.equal(consent.searchParams.get('access_type'), 'offline');
+    const state = consent.searchParams.get('state')!;
+    const forged = await studentA.redirect(`/teacher/google/callback?code=good&state=${encodeURIComponent(state)}`);
+    assert.match(forged.location, /google=failed/, 'student cannot complete the teacher connection');
+    assert.equal((await teacher.call('GET', '/teacher/google')).body.connected, false);
+    const badState = await teacher.redirect('/teacher/google/callback?code=good&state=forged');
+    assert.match(badState.location, /google=failed/);
+    const done = await teacher.redirect(`/teacher/google/callback?code=good&state=${encodeURIComponent(state)}`);
+    assert.match(done.location, /\/teacher\/dashboard\/classes\?google=connected$/);
+    const after = await teacher.call('GET', '/teacher/google');
+    assert.equal(after.body.connected, true); assert.equal(after.body.email, 'teacher.google@gmail.com');
+
+    // A class without a fixed link: its sessions get a Meet automatically.
+    await db.query("UPDATE lessons SET starts_at = now() + interval '300 days', ends_at = now() + interval '300 days 90 minutes' WHERE class_id = $1 AND starts_at < now() + interval '1 day'", [supportClass.class.id]);
+    const created = await teacher.call('POST', '/teacher/classes', { name: 'Auto Meet', track: 'training', format: 'group', startsOn: civilDate(0), endsOn: civilDate(20), slots: [{ weekday: day, startTime: '20:00', durationMinutes: 60 }] });
+    expectStatus(created, 201, 'class without link');
+    expectStatus(await teacher.call('POST', `/teacher/classes/${created.body.class.id}/members`, { studentId: ids.studentB }), 201, 'add B');
+    await db.query("UPDATE class_members SET joined_at = now() - interval '1 day' WHERE student_id = $1 AND left_at IS NULL", [ids.studentB]);
+    const [soon, later] = created.body.sessions as { id: string }[];
+    assert.equal((await studentB.call('GET', `/lessons/${soon!.id}`)).body.videoUrl, null, 'nothing before the window');
+    assert.equal(fakeGoogle.inserts, 0, 'no meeting created early');
+    await db.query("UPDATE lessons SET starts_at = now() + interval '3 minutes', ends_at = now() + interval '63 minutes' WHERE id = $1", [soon!.id]);
+    // The background job (every second in this test) creates the Meet.
+    let link: string | null = null;
+    for (let attempt = 0; attempt < 20 && !link; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      link = (await db.query<{ video_url: string | null }>('SELECT video_url FROM lessons WHERE id = $1', [soon!.id])).rows[0]?.video_url ?? null;
+    }
+    assert.equal(link, fakeMeetUrl, 'Meet created by the background job');
+    const studentView = await studentB.call('GET', `/lessons/${soon!.id}`);
+    assert.equal(studentView.body.videoUrl, fakeMeetUrl, 'student can join');
+    await Promise.all([studentB.call('GET', `/lessons/${soon!.id}`), teacher.call('GET', `/lessons/${soon!.id}`), studentB.call('GET', '/dashboard/student')]);
+    assert.equal(fakeGoogle.inserts, 1, 'exactly one meeting per session');
+    assert.equal((await studentB.call('GET', `/lessons/${later!.id}`)).body.videoUrl, null, 'later sessions stay closed');
+    expectStatus(await teacher.call('POST', `/lessons/${soon!.id}/start-meet`), 200, 'teacher starts');
+    const disconnected = await teacher.call('DELETE', '/teacher/google');
+    expectStatus(disconnected, 200, 'disconnect'); assert.equal(disconnected.body.connected, false);
+    assert.equal(fakeGoogle.revokes, 1, 'access revoked at Google');
+    await db.query("UPDATE lessons SET starts_at = now() + interval '320 days', ends_at = now() + interval '320 days 1 hour' WHERE id = $1", [soon!.id]);
+    expectStatus(await teacher.call('DELETE', `/teacher/classes/${created.body.class.id}/members/${ids.studentB}`), 200, 'B leaves the class');
+  });
+
   await step('a student is in one class at a time; leaving frees the seat', async () => {
     expectStatus(await teacher.call('POST', `/teacher/classes/${supportClass.class.id}/members`, { studentId: ids.studentC }), 201, 'add C');
     const another = await teacher.call('POST', '/teacher/classes', { name: 'Middle group', track: 'support', format: 'group', schoolStage: 'middle', startsOn: civilDate(0), endsOn: civilDate(20), slots: [{ weekday: day, startTime: '17:00', durationMinutes: 60 }] });
@@ -468,10 +564,12 @@ async function main() {
   let api: ChildProcess | undefined;
   try {
     await resetDatabase();
+    await startFakeGoogle();
     api = await startApi();
     await run();
   } finally {
     api?.kill();
+    fakeGoogle.server?.close();
     await withAdmin((client) => client.query(`DROP DATABASE IF EXISTS ${testDbName} WITH (FORCE)`)).catch(() => undefined);
     rmSync(outbox, { recursive: true, force: true });
     rmSync(`${outbox}-course-files`, { recursive: true, force: true });

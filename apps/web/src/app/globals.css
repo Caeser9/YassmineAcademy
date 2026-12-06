@@ -3243,3 +3243,23 @@ textarea:focus-visible {
 .next-lesson-join p { margin: var(--space-2) 0 0; color: var(--color-muted); }
 .next-lesson-join .join-lesson { margin-top: 0; }
 .class-stat-next a { font-size: var(--font-size-small); font-weight: var(--weight-semibold); }
+
+/* ---------- Google Meet connection ---------- */
+.google-card {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-4); align-items: start;
+  margin-bottom: var(--space-6); padding: var(--space-5);
+  border: var(--control-border-width) solid var(--color-control-border); border-radius: var(--home-card-radius); background: var(--color-white);
+}
+.google-card-connected { border-color: var(--color-success); background: linear-gradient(135deg, #eef8f1, var(--color-white) 60%); }
+.google-card-icon { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; background: var(--color-navy-surface); color: var(--color-navy); }
+.google-card-connected .google-card-icon { background: #dff2e6; color: var(--color-success); }
+.google-card h2 { margin: 0 0 var(--space-2); color: var(--color-navy); font-size: 1.35rem; }
+.google-card-text p { margin: 0 0 var(--space-2); color: var(--color-muted); line-height: var(--line-body); }
+.google-card-text p strong { color: var(--color-ink); }
+.google-card-actions { display: grid; gap: var(--space-2); justify-items: end; }
+.join-lesson-spinner { width: 0.9rem; height: 0.9rem; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: verification-spin 0.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .join-lesson-spinner { animation: none; } }
+@media (max-width: 720px) {
+  .google-card { grid-template-columns: auto minmax(0, 1fr); }
+  .google-card-actions { grid-column: 1 / -1; justify-items: start; grid-auto-flow: column; }
+}

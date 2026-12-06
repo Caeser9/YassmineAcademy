@@ -9,6 +9,7 @@ import { stageLabels } from '../../../components/track-fields';
 import { classKind, errorText, slotLabel } from './class-labels';
 import { previewSchedule, ScheduleEditor, type ScheduleValue } from './schedule-editor';
 import { Meter } from '../../../components/meter';
+import { GoogleConnectionCard } from './google-connection';
 
 function today(offsetDays = 0) {
   const date = new Date(Date.now() + offsetDays * 86_400_000);
@@ -87,6 +88,8 @@ export default function TeacherClassesPage() {
       {classes && !formOpen ? <button className="register-button" type="button" onClick={() => setFormOpen(true)}>+ New class</button> : null}
     </section>
 
+    <GoogleConnectionCard apiBaseUrl={apiBaseUrl} />
+
     {formOpen ? <section className="dashboard-section class-panel" aria-labelledby="new-class-title">
       <div className="class-panel-heading">
         <div><p className="dashboard-card-label">New class</p><h2 id="new-class-title">Create a class</h2></div>
@@ -113,7 +116,7 @@ export default function TeacherClassesPage() {
             : <label>Format<select value={format} onChange={(event) => setFormat(event.target.value as ClassFormat)}><option value="group">Small group</option><option value="individual">One-to-one</option></select></label>}
           {max > 1 ? <label>Maximum students<input type="number" min={1} max={max} value={capacity} onChange={(event) => setCapacity(Number(event.target.value))} /></label> : <p className="teacher-muted class-form-note">One student only.</p>}
         </div>
-        <label>Meeting link <small>Optional now — a reusable Google Meet (or other https://) link for every session. Students get it 5 minutes before each session.</small>
+        <label>Fixed meeting link <small>Optional. Leave empty to get a new Google Meet automatically for each session (Google account connected above). Students get the link 5 minutes before each session.</small>
           <input type="url" value={meetingUrl} onChange={(event) => setMeetingUrl(event.target.value)} placeholder="https://meet.google.com/abc-defg-hij" />
         </label>
         <fieldset className="class-choice">

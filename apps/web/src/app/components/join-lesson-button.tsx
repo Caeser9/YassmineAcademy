@@ -53,9 +53,12 @@ export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, 
     return () => { clearInterval(interval); timers.forEach(clearTimeout); };
   }, [startsAt, endsAt]);
 
+  // Once the window opens, reload until the meeting link exists (it is created at that moment).
   useEffect(() => {
-    if (window.open && !url && onWindowOpen && !notified.current) { notified.current = true; onWindowOpen(); }
-    if (!window.open) notified.current = false;
+    if (!window.open || url || !onWindowOpen) { notified.current = false; return; }
+    if (!notified.current) { notified.current = true; onWindowOpen(); }
+    const poll = setInterval(onWindowOpen, 10_000);
+    return () => clearInterval(poll);
   }, [window.open, url, onWindowOpen]);
 
   const className = `join-lesson${compact ? ' join-lesson-compact' : ''}`;
@@ -73,17 +76,17 @@ export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, 
 
   if (onStart) {
     return <div className={className}>
-      <button className="join-lesson-button join-lesson-live" type="button" disabled={starting || !url} onClick={onStart}>
+      <button className="join-lesson-button join-lesson-live" type="button" disabled={starting} onClick={onStart}>
         <span className="join-lesson-pulse" aria-hidden="true" />{starting ? 'Opening…' : 'Start lesson'}
       </button>
-      <span className="join-lesson-state">{url ? 'Opens the meeting and notifies your students.' : missingLinkHint ?? 'Add a meeting link first.'}</span>
+      <span className="join-lesson-state">{url ? 'Opens the meeting and notifies your students.' : missingLinkHint ?? 'Creates the Google Meet, opens it and notifies your students.'}</span>
     </div>;
   }
 
   return <div className={className}>
     {url
       ? <a className="join-lesson-button join-lesson-live" href={url} target="_blank" rel="noopener noreferrer"><span className="join-lesson-pulse" aria-hidden="true" />Join lesson</a>
-      : <button className="join-lesson-button" type="button" disabled>Join lesson</button>}
-    <span className="join-lesson-state">{url ? `Open until ${clock(window.closesAt, timeZone)}.` : missingLinkHint ?? 'Your teacher has not added the meeting link yet. Refresh the page in a moment.'}</span>
+      : <button className="join-lesson-button" type="button" disabled><span className="join-lesson-spinner" aria-hidden="true" />Preparing the meeting…</button>}
+    <span className="join-lesson-state" role="status">{url ? `Open until ${clock(window.closesAt, timeZone)}.` : missingLinkHint ?? 'The Google Meet link is being created. The button turns green as soon as it is ready.'}</span>
   </div>;
 }

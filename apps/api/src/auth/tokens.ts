@@ -11,7 +11,7 @@ export const AUTH_COOKIE_PATH = process.env.AUTH_COOKIE_PATH ?? '/api/v1/auth';
 export const ACCESS_TOKEN_TTL_SECONDS = Number(process.env.ACCESS_TOKEN_TTL_MINUTES ?? 15) * 60;
 export const MFA_CHALLENGE_TTL_SECONDS = 5 * 60;
 
-type TokenAudience = 'ya-access' | 'ya-mfa';
+type TokenAudience = 'ya-access' | 'ya-mfa' | 'ya-google-oauth';
 export type AccessClaims = { sub: string; email: string; role: string; mfa: boolean; sid: string };
 export type MfaClaims = { sub: string };
 
@@ -67,6 +67,15 @@ export function verifyAccessToken(token: string | undefined): AccessClaims | nul
   const claims = decode(token, 'ya-access');
   if (!claims || typeof claims.email !== 'string' || typeof claims.role !== 'string' || typeof claims.mfa !== 'boolean' || typeof claims.sid !== 'string') return null;
   return { sub: claims.sub as string, email: claims.email, role: claims.role, mfa: claims.mfa, sid: claims.sid };
+}
+
+/** OAuth `state` for connecting a Google account: binds the callback to the teacher who started it (10 minutes). */
+export function signGoogleState(userId: string) {
+  return encode('ya-google-oauth', { sub: userId }, 600);
+}
+
+export function verifyGoogleState(token: string | undefined): string | null {
+  return (decode(token, 'ya-google-oauth')?.sub as string | undefined) ?? null;
 }
 
 export function signMfaChallenge(userId: string) {
