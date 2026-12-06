@@ -234,6 +234,8 @@ async function run() {
     expectStatus(await teacher.call('POST', '/teacher/classes', { name: 'Too big', track: 'support', format: 'group', schoolStage: 'middle', capacity: 11, ...schedule }), 400, 'support > 10');
     expectStatus(await teacher.call('POST', '/teacher/classes', { name: 'Too big', track: 'training', format: 'group', capacity: 5, ...schedule }), 400, 'training group > 4');
     expectStatus(await teacher.call('POST', '/teacher/classes', { name: 'Solo support', track: 'support', format: 'individual', schoolStage: 'middle', ...schedule }), 400, 'support one-to-one');
+    const noDay = await teacher.call('POST', '/teacher/classes', { name: 'No day', track: 'training', format: 'individual', startsOn: civilDate(10), endsOn: civilDate(10), slots: [{ weekday: (weekdayIn(10) + 1) % 7, startTime: '10:00', durationMinutes: 60 }] });
+    expectStatus(noDay, 400, 'no matching weekday'); assert.match(noDay.body.error.message, /There is no [A-Za-z]+day between/);
     expectStatus(await anonymous.call('GET', '/teacher/classes'), 401, 'anonymous');
     expectStatus(await studentA.call('GET', '/teacher/classes'), 401, 'student');
   });

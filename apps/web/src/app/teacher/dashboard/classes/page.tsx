@@ -7,7 +7,7 @@ import { maxClassCapacity, type ClassFormat, type ClassSummary, type SchoolStage
 import { formatTeacherDate, useTeacherDashboard } from '../components/teacher-dashboard-provider';
 import { stageLabels } from '../../../components/track-fields';
 import { classKind, errorText, slotLabel } from './class-labels';
-import { ScheduleEditor, type ScheduleValue } from './schedule-editor';
+import { previewSchedule, ScheduleEditor, type ScheduleValue } from './schedule-editor';
 import { Meter } from '../../../components/meter';
 
 function today(offsetDays = 0) {
@@ -117,7 +117,7 @@ export default function TeacherClassesPage() {
           <ScheduleEditor idPrefix="new-class" value={schedule} onChange={setSchedule} timeZone={dashboard.timeZone} />
         </fieldset>
         {formError ? <p className="signup-feedback form-error" role="alert">{formError}</p> : null}
-        <button className="register-button" type="submit" disabled={creating}>{creating ? 'Creating sessions…' : 'Create class and sessions'}</button>
+        <button className="register-button" type="submit" disabled={creating || !previewSchedule(schedule, dashboard.timeZone).count}>{creating ? 'Creating sessions…' : 'Create class and sessions'}</button>
       </form>
     </section> : null}
 

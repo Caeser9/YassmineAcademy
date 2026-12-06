@@ -187,12 +187,13 @@ export class ClassesService {
     const totalDays = Math.round((Date.parse(`${row.ends_on}T00:00:00Z`) - Date.parse(`${row.starts_on}T00:00:00Z`)) / 86_400_000);
     const conflicts: ClassScheduleConflict[] = [];
     let created = 0;
+    let past = 0;
     for (let offset = 0; offset <= totalDays; offset += 1) {
       const day = addCivilDays(startYear, startMonth, startDay, offset);
       for (const slot of slots.filter((candidate) => candidate.weekday === day.weekday)) {
         const time = timeParts(slot.startTime);
         const startsAt = zonedDate(day.year, day.month, day.day, time.hour, time.minute, row.time_zone);
-        if (startsAt.getTime() <= Date.now()) continue;
+        if (startsAt.getTime() <= Date.now()) { past += 1; continue; }
         const endsAt = new Date(startsAt.getTime() + slot.durationMinutes * 60_000);
         const blocked = await client.query(
           'SELECT 1 FROM teacher_unavailabilities WHERE teacher_id = $1 AND starts_at < $3 AND ends_at > $2 LIMIT 1',
@@ -222,7 +223,11 @@ export class ClassesService {
       } });
     }
     if (!created) {
-      throw new BadRequestException({ error: { code: 'NO_SESSIONS', message: 'These dates and weekly times produce no future session.' } });
+      const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const chosen = [...new Set(slots.map((slot) => names[slot.weekday]))].join(' or ');
+      throw new BadRequestException({ error: { code: 'NO_SESSIONS', message: past
+        ? `Every ${chosen} between ${row.starts_on} and ${row.ends_on} is already past. Choose a later last day.`
+        : `There is no ${chosen} between ${row.starts_on} and ${row.ends_on}. Choose a longer period or another day.` } });
     }
   }
 

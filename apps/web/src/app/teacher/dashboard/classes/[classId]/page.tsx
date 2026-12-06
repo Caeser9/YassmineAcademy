@@ -8,7 +8,7 @@ import { formatTeacherDate, useTeacherDashboard } from '../../components/teacher
 import { formatLabels, stageLabels } from '../../../../components/track-fields';
 import { classKind, errorText, slotLabel } from '../class-labels';
 import { Meter } from '../../../../components/meter';
-import { ScheduleEditor, type ScheduleValue } from '../schedule-editor';
+import { previewSchedule, ScheduleEditor, type ScheduleValue } from '../schedule-editor';
 
 type Tab = 'course' | 'students' | 'sessions' | 'settings';
 const tabs: [Tab, string][] = [['course', 'Course plan'], ['students', 'Students'], ['sessions', 'Sessions'], ['settings', 'Settings']];
@@ -258,7 +258,7 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
       {!info.archived ? (schedule
         ? <form className="class-form" onSubmit={(event) => void saveSchedule(event)}>
             <ScheduleEditor idPrefix="edit-class" value={schedule} onChange={setSchedule} timeZone={info.timeZone} />
-            <div className="course-unit-buttons"><button className="register-button compact" type="submit" disabled={busy}>Save timetable</button><button className="text-button" type="button" onClick={() => setSchedule(null)}>Cancel</button></div>
+            <div className="course-unit-buttons"><button className="register-button compact" type="submit" disabled={busy || !previewSchedule(schedule, info.timeZone).count}>Save timetable</button><button className="text-button" type="button" onClick={() => setSchedule(null)}>Cancel</button></div>
           </form>
         : <button className="text-button" type="button" onClick={() => setSchedule({ startsOn: info.startsOn, endsOn: info.endsOn, slots: info.slots })}>Change timetable</button>) : null}
       {!info.archived ? <div className="class-danger-zone">

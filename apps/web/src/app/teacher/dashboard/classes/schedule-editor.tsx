@@ -4,14 +4,61 @@ import type { ClassScheduleSlot } from '@yassmine/shared';
 import { weekdays } from './class-labels';
 
 export type ScheduleValue = { startsOn: string; endsOn: string; slots: ClassScheduleSlot[] };
+export type SchedulePreview = { count: number; past: number; first: string | null; last: string | null; problem: string | null };
+
+const shortDate = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+function formatCivil(date: string) { return shortDate.format(new Date(`${date}T00:00:00Z`)); }
+
+/** Current date and time on the teacher's wall clock, as sortable strings. */
+function nowIn(timeZone: string) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+    const value = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+    return `${value('year')}-${value('month')}-${value('day')} ${value('hour')}:${value('minute')}`;
+  } catch {
+    return new Date().toISOString().slice(0, 16).replace('T', ' ');
+  }
+}
+
+/**
+ * Mirrors the server: one session per weekly time on every matching day between the first
+ * and last day (inclusive); sessions whose start is already past are skipped.
+ */
+export function previewSchedule(value: ScheduleValue, timeZone: string): SchedulePreview {
+  const empty = (problem: string): SchedulePreview => ({ count: 0, past: 0, first: null, last: null, problem });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value.startsOn) || !/^\d{4}-\d{2}-\d{2}$/.test(value.endsOn)) return empty('Choose the first and the last day.');
+  if (!value.slots.length) return empty('Add at least one weekly time.');
+  const start = Date.parse(`${value.startsOn}T00:00:00Z`);
+  const end = Date.parse(`${value.endsOn}T00:00:00Z`);
+  const days = Math.round((end - start) / 86_400_000);
+  if (days < 0) return empty('The last day is before the first day.');
+  if (days > 400) return empty('A class can last at most 400 days.');
+  const now = nowIn(timeZone);
+  let count = 0; let past = 0; let first: string | null = null; let last: string | null = null;
+  for (let offset = 0; offset <= days; offset += 1) {
+    const date = new Date(start + offset * 86_400_000);
+    const civil = date.toISOString().slice(0, 10);
+    for (const slot of value.slots) {
+      if (slot.weekday !== date.getUTCDay()) continue;
+      if (`${civil} ${slot.startTime}` <= now) { past += 1; continue; }
+      count += 1; first ??= civil; last = civil;
+    }
+  }
+  if (count) return { count, past, first, last, problem: null };
+  const chosenDays = [...new Set(value.slots.map((slot) => weekdays[slot.weekday]))].join(' or ');
+  return past
+    ? { count, past, first, last, problem: `Every ${chosenDays} between these dates is already past. Choose a later last day.` }
+    : { count, past, first, last, problem: `There is no ${chosenDays} between ${formatCivil(value.startsOn)} and ${formatCivil(value.endsOn)}. Choose a longer period or another day.` };
+}
 
 /** Dates of the term and the weekly times; one session is created for every weekly time in the term. */
 export function ScheduleEditor({ idPrefix, value, onChange, timeZone }: { idPrefix: string; value: ScheduleValue; onChange: (next: ScheduleValue) => void; timeZone: string }) {
   const setSlot = (index: number, patch: Partial<ClassScheduleSlot>) => onChange({ ...value, slots: value.slots.map((slot, position) => position === index ? { ...slot, ...patch } : slot) });
+  const preview = previewSchedule(value, timeZone);
   return <div className="class-schedule-editor">
     <div className="class-form-row">
       <label>First day<input type="date" required value={value.startsOn} onChange={(event) => onChange({ ...value, startsOn: event.target.value })} /></label>
-      <label>Last day<input type="date" required value={value.endsOn} onChange={(event) => onChange({ ...value, endsOn: event.target.value })} /></label>
+      <label>Last day<input type="date" required min={value.startsOn || undefined} value={value.endsOn} onChange={(event) => onChange({ ...value, endsOn: event.target.value })} /></label>
     </div>
     <p className="teacher-muted">Weekly times, in your time zone ({timeZone}).</p>
     {value.slots.map((slot, index) => <div className="class-form-row class-slot-row" key={index}>
@@ -25,5 +72,11 @@ export function ScheduleEditor({ idPrefix, value, onChange, timeZone }: { idPref
       {value.slots.length > 1 ? <button className="text-button" type="button" onClick={() => onChange({ ...value, slots: value.slots.filter((_, position) => position !== index) })}>Remove</button> : <span />}
     </div>)}
     <button className="text-button" type="button" onClick={() => onChange({ ...value, slots: [...value.slots, { weekday: 1, startTime: '17:00', durationMinutes: 60 }] })}>+ Add a weekly time</button>
+    {preview.count
+      ? <p className="class-notice class-notice-success" role="status">
+          This timetable creates <strong>{preview.count} session{preview.count > 1 ? 's' : ''}</strong>, from {formatCivil(preview.first!)} to {formatCivil(preview.last!)}.
+          {preview.past ? ` ${preview.past} time${preview.past > 1 ? 's are' : ' is'} already past and will be skipped.` : ''}
+        </p>
+      : <p className="class-notice class-notice-warning" role="status">No session would be created. {preview.problem}</p>}
   </div>;
 }
