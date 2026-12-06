@@ -3,10 +3,8 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { isLessonDay, type ApiError, type AvailabilityResponse, type GuardianStudentLessonsResponse, type NotificationsResponse, type StudentDashboardLesson, type StudentDashboardProfile, type StudentProfileInput, type TrialBookingResponse } from '@yassmine/shared';
+import { isLessonDay, type ApiError, type GuardianStudentLessonsResponse, type NotificationsResponse, type StudentDashboardLesson, type StudentProfileInput } from '@yassmine/shared';
 import { ageCategoryLabel, formatGuardianDate, guardianStudentName, useGuardianDashboard } from './components/guardian-dashboard-provider';
-
-const levels = ['beginner', 'elementary', 'intermediate', 'upper_intermediate', 'advanced', 'unsure'] as const;
 
 function LessonRow({ lesson, viewerTimeZone, canAct, onCancel }: { lesson: StudentDashboardLesson; viewerTimeZone: string; canAct: boolean; onCancel: (id: string) => void }) {
   const today = isLessonDay(lesson.startsAt, lesson.endsAt, viewerTimeZone);
@@ -25,14 +23,12 @@ export default function GuardianDashboardPage() {
   const [lessons, setLessons] = useState<GuardianStudentLessonsResponse | null>(null);
   const [notifications, setNotifications] = useState<NotificationsResponse | null>(null);
   const [message, setMessage] = useState('');
-  const [booking, setBooking] = useState({ startsAt: '', level: 'unsure' as (typeof levels)[number], goal: '' });
-  const [availability, setAvailability] = useState<AvailabilityResponse | null>(null);
   const [profile, setProfile] = useState<StudentProfileInput | null>(null);
   const student = selectedStudent;
   const manageable = Boolean(student && !student.hasLogin);
 
   useEffect(() => {
-    setLessons(null); setNotifications(null); setMessage(''); setProfile(null); setAvailability(null); setBooking({ startsAt: '', level: 'unsure', goal: '' });
+    setLessons(null); setNotifications(null); setMessage(''); setProfile(null);
     if (!student || student.status !== 'active') return;
     void apiFetch(`${apiBaseUrl}/v1/guardian/students/${student.id}/lessons`, { credentials: 'include' })
       .then(async (r) => { const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Lessons could not be loaded.'); return p as GuardianStudentLessonsResponse; })
@@ -41,9 +37,6 @@ export default function GuardianDashboardPage() {
       .then(async (r) => { const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Notifications could not be loaded.'); return p as NotificationsResponse; })
       .then(setNotifications).catch(() => setNotifications({ notifications: [], unreadCount: 0 }));
     if (manageable) {
-      void apiFetch(`${apiBaseUrl}/v1/booking/availability?days=14`, { credentials: 'include' })
-        .then(async (r) => r.ok ? await r.json() as AvailabilityResponse : null)
-        .then(setAvailability).catch(() => setAvailability(null));
       void apiFetch(`${apiBaseUrl}/v1/guardian/students/${student.id}/profile`, { credentials: 'include' })
         .then(async (r) => { const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error(); return p as { profile: { displayName: string | null; timeZone: string; locale: 'fr' | 'en'; learningGoal: string | null } }; })
         .then((result) => setProfile({
@@ -63,20 +56,6 @@ export default function GuardianDashboardPage() {
     if (r.ok) { setMessage((p as { message: string }).message); setLessons(null); }
     else setMessage((p as ApiError | null)?.error?.message ?? 'Lesson could not be cancelled.');
     if (student) void apiFetch(`${apiBaseUrl}/v1/guardian/students/${student.id}/lessons`, { credentials: 'include' }).then(async (r2) => r2.ok ? await r2.json() as GuardianStudentLessonsResponse : null).then((l) => l && setLessons(l));
-  }
-
-  async function book(event: FormEvent) {
-    event.preventDefault();
-    if (!student) return;
-    const r = await apiFetch(`${apiBaseUrl}/v1/guardian/students/${student.id}/bookings`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-      body: JSON.stringify({ level: booking.level, goal: booking.goal, startsAt: booking.startsAt }),
-    });
-    const p: unknown = await r.json().catch(() => null);
-    if (!r.ok) { setMessage((p as ApiError | null)?.error?.message ?? 'The lesson could not be booked.'); return; }
-    setMessage((p as TrialBookingResponse).message);
-    setBooking({ startsAt: '', level: 'unsure', goal: '' });
-    refreshStudents();
   }
 
   async function saveProfile(event: FormEvent) {
@@ -120,7 +99,7 @@ export default function GuardianDashboardPage() {
     {student?.status === 'active' && lessons ? (
       <section className="dashboard-section">
         <div className="dashboard-section-heading"><div><p className="dashboard-card-label">Schedule</p><h2>Upcoming lessons</h2></div></div>
-        {lessons.upcomingLessons.length ? <ul className="teacher-lesson-list">{lessons.upcomingLessons.map((lesson) => <LessonRow key={lesson.id} lesson={lesson} viewerTimeZone={viewerTimeZone} canAct={manageable} onCancel={(id) => void cancelLesson(id)} />)}</ul> : <article className="dashboard-empty"><h3>No upcoming lessons</h3><p>{manageable ? 'Book a trial lesson below.' : 'The student manages their own bookings.'}</p></article>}
+        {lessons.upcomingLessons.length ? <ul className="teacher-lesson-list">{lessons.upcomingLessons.map((lesson) => <LessonRow key={lesson.id} lesson={lesson} viewerTimeZone={viewerTimeZone} canAct={manageable} onCancel={(id) => void cancelLesson(id)} />)}</ul> : <article className="dashboard-empty"><h3>No upcoming lessons</h3><p>Sessions appear here once the teacher adds the student to a class.</p></article>}
       </section>
     ) : null}
 
@@ -135,33 +114,6 @@ export default function GuardianDashboardPage() {
       <section className="dashboard-section">
         <div className="dashboard-section-heading"><div><p className="dashboard-card-label">Alerts</p><h2>Notifications</h2></div></div>
         {notifications.notifications.length ? <ul className="teacher-lesson-list">{notifications.notifications.map((item) => <li key={item.id}><div><strong>{item.title}</strong><span>{formatGuardianDate(item.createdAt, viewerTimeZone)}{item.readAt ? '' : ' · unread'}</span><p>{item.message}</p></div>{item.linkUrl ? <a className="text-button" href={item.linkUrl} target="_blank" rel="noopener noreferrer">Open</a> : null}</li>)}</ul> : <article className="dashboard-empty"><h3>No notifications</h3><p>Class alerts and invitations will appear here.</p></article>}
-      </section>
-    ) : null}
-
-    {student?.status === 'active' && manageable ? (
-      <section className="dashboard-section">
-        <div className="dashboard-section-heading"><div><p className="dashboard-card-label">Booking</p><h2>Book a lesson</h2></div></div>
-        {availability ? (
-          availability.slots.length ? (
-            <form className="signup-form" onSubmit={(e) => void book(e)}>
-              <div className="form-field"><label htmlFor="guardian-slot">Time slot</label>
-                <select id="guardian-slot" required value={booking.startsAt} onChange={(e) => setBooking({ ...booking, startsAt: e.target.value })}>
-                  <option value="">Choose a time…</option>
-                  {availability.slots.map((slot) => <option key={slot.startsAt} value={slot.startsAt}>{formatGuardianDate(slot.startsAt, availability.timeZone)}</option>)}
-                </select>
-              </div>
-              <div className="form-field"><label htmlFor="guardian-level">Level</label>
-                <select id="guardian-level" value={booking.level} onChange={(e) => setBooking({ ...booking, level: e.target.value as typeof booking.level })}>
-                  {levels.map((level) => <option key={level} value={level}>{level.replace('_', ' ')}</option>)}
-                </select>
-              </div>
-              <div className="form-field"><label htmlFor="guardian-goal">Learning goal</label>
-                <input id="guardian-goal" required minLength={2} maxLength={500} value={booking.goal} onChange={(e) => setBooking({ ...booking, goal: e.target.value })} placeholder="e.g. Improve everyday conversation" />
-              </div>
-              <button className="register-button" type="submit">Book trial lesson</button>
-            </form>
-          ) : <article className="dashboard-empty"><h3>No slots available</h3><p>Try again later or contact the academy.</p></article>
-        ) : <p className="teacher-muted">Loading availability…</p>}
       </section>
     ) : null}
 

@@ -8,7 +8,7 @@ const audience = [
 
 const steps = [
   ['1', 'Choose a time', 'See available lessons in your own time zone.'],
-  ['2', 'Meet your teacher', 'Start with a personal trial lesson online.'],
+  ['2', 'Choose your path', 'School support in a small group, or an English course in a group or one-to-one.'],
   ['3', 'Keep progressing', 'Find your notes, homework and vocabulary in one place.'],
 ];
 
@@ -32,7 +32,7 @@ export default function Home() {
           <h1 id="home-title">English that moves with your life.</h1>
           <p className="home-lead">Personal lessons for teenagers and adults, shaped around your goals, your pace and your schedule.</p>
           <div className="home-actions">
-            <a className="home-primary-action" href="/book-trial">Book a free trial lesson</a>
+            <a className="home-primary-action" href="/signup">Create your account</a>
             <a className="home-secondary-action" href="#lessons">Explore lessons</a>
           </div>
         </div>
@@ -53,7 +53,7 @@ export default function Home() {
               <p className="audience-number" aria-hidden="true">{title === 'Teenagers' ? '01' : '02'}</p>
               <h3>{title}</h3>
               <p>{description}</p>
-              <a href="/book-trial">Start learning <span aria-hidden="true">→</span></a>
+              <a href="/signup">Start learning <span aria-hidden="true">→</span></a>
             </article>
           ))}
         </div>

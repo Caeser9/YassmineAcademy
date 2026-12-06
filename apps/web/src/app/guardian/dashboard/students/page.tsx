@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api-fetch';
 import { useState, type FormEvent } from 'react';
 import type { ApiError, GuardianStudent, StudentAgeCategory } from '@yassmine/shared';
 import { ageCategoryLabel, formatGuardianDate, guardianStudentName, useGuardianDashboard } from '../components/guardian-dashboard-provider';
+import { TrackFields, type TrackValue } from '../../../components/track-fields';
 
 const months = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -17,6 +18,7 @@ const emptyLinkForm: LinkForm = { email: '', relationship: '', firstName: '', la
 export default function GuardianStudentsPage() {
   const { dashboard, apiBaseUrl, viewerTimeZone, refreshStudents } = useGuardianDashboard();
   const [form, setForm] = useState<LinkForm>(emptyLinkForm);
+  const [childTrack, setChildTrack] = useState<TrackValue>({ track: 'support' });
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -30,6 +32,7 @@ export default function GuardianStudentsPage() {
           dateOfBirth: [form.birthYear.padStart(4, '0'), form.birthMonth.padStart(2, '0'), form.birthDay.padStart(2, '0')].join('-'),
           relationship: form.relationship || undefined,
           learningGoal: form.learningGoal || null,
+          ...childTrack,
         };
     try {
       const r = await apiFetch(`${apiBaseUrl}/v1/guardian/students`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(body) });
@@ -106,6 +109,7 @@ export default function GuardianStudentsPage() {
             </div>
           </fieldset>
           <label>Relationship (optional)<input maxLength={60} value={form.relationship} onChange={(e) => setForm({ ...form, relationship: e.target.value })} placeholder="e.g. mother, father" /></label>
+          <TrackFields idPrefix="child" value={childTrack} onChange={setChildTrack} />
           <label>Learning goal (optional)<input maxLength={500} value={form.learningGoal} onChange={(e) => setForm({ ...form, learningGoal: e.target.value })} placeholder="e.g. School support" /></label>
           <button className="text-button" type="submit" disabled={submitting}>Create child profile</button>
         </form>

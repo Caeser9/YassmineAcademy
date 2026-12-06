@@ -59,9 +59,9 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
   return <>
     <a className="teacher-back-link" href="/teacher/dashboard/lessons">← All lessons</a>
     <section className="dashboard-hero">
-      <p className="home-eyebrow">Lesson with {lesson.student?.name}</p>
+      <p className="home-eyebrow">{lesson.className ? `Class session · ${lesson.className}` : `Lesson with ${lesson.student?.name ?? 'student'}`}</p>
       <h1>{formatTeacherDate(lesson.startsAt, viewerTimeZone)}</h1>
-      <p>{lesson.student?.email} <span className={`lesson-status lesson-status-${lesson.status}`}>{lesson.status}</span></p>
+      <p>{lesson.className ? null : lesson.student?.email} <span className={`lesson-status lesson-status-${lesson.status}`}>{lesson.status}</span></p>
     </section>
 
     <section className="teacher-detail-grid">

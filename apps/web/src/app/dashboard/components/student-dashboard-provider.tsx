@@ -28,6 +28,7 @@ function DashboardSidebar({ dashboard, apiBaseUrl }: Pick<DashboardContextValue,
   const navigation: Array<[string, string, number | undefined]> = [
     ['Overview', '/dashboard', undefined],
     ['Notifications', '/dashboard/notifications', dashboard.unreadNotificationsCount],
+    ['My course', '/dashboard/course', undefined],
     ['My lessons', '/dashboard/lessons', undefined],
     ['Homework', '/dashboard/homework', undefined],
     ['Vocabulary', '/dashboard/vocabulary', undefined],
@@ -110,4 +111,8 @@ export function formatDateTime(value: string, timeZone: string) {
 
 export function levelLabel(level: StudentDashboardResponse['upcomingLessons'][number]['level']) {
   return level === 'unsure' ? 'To be confirmed' : level.replace('_', '-').replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+export function lessonLabel(lesson: StudentDashboardResponse['upcomingLessons'][number]) {
+  return lesson.className ?? (lesson.kind === 'trial' ? 'Trial lesson' : 'Lesson');
 }
