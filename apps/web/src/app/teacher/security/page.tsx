@@ -15,6 +15,7 @@ export default function TeacherSecurityPage() {
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     void apiFetch(`${apiBaseUrl}/v1/auth/session`)
@@ -80,26 +81,46 @@ export default function TeacherSecurityPage() {
             <button className="register-button" type="button" disabled={busy} onClick={() => void startSetup()}>{busy ? 'Preparing…' : 'Set up two-step verification'}</button>
           </>}
 
-          {stage === 'scan' && setup && <form className="login-form" onSubmit={confirm} noValidate>
-            <p className="login-intro">1. In your authenticator app, choose <strong>Add account → Enter a setup key</strong> and type this key (time-based):</p>
-            <p className="verification-message"><code style={{ fontSize: '1.05rem', letterSpacing: '0.03em' }}>{groupedSecret}</code></p>
-            <p className="login-help">On this phone? <a href={setup.otpauthUri}>Open in your authenticator app</a>.</p>
-            <div className="form-field">
-              <label htmlFor="totp-code">2. Enter the 6-digit code the app shows</label>
-              <input id="totp-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={code} onChange={(event) => setCode(event.target.value)} />
-            </div>
+          {stage === 'scan' && setup && <form className="login-form totp-setup" onSubmit={confirm} noValidate>
+            <ol className="totp-steps">
+              <li>
+                <span className="totp-step-number" aria-hidden="true">1</span>
+                <div>
+                  <strong>Scan this QR code</strong>
+                  <p>Open your authenticator app, tap <strong>+</strong> or <strong>Add account</strong>, then <strong>Scan a QR code</strong>.</p>
+                  <img className="totp-qr" src={setup.qrCodeDataUrl} alt="QR code to add YasmineAcademy to your authenticator app" width={208} height={208} />
+                  <details className="totp-manual">
+                    <summary>Can&apos;t scan the code?</summary>
+                    <p>Choose <strong>Enter a setup key</strong> in the app, select <strong>Time-based</strong>, and type:</p>
+                    <code className="totp-key">{groupedSecret}</code>
+                    <p>On the phone itself? <a href={setup.otpauthUri}>Open in your authenticator app</a>.</p>
+                  </details>
+                </div>
+              </li>
+              <li>
+                <span className="totp-step-number" aria-hidden="true">2</span>
+                <div className="form-field">
+                  <label htmlFor="totp-code"><strong>Enter the 6-digit code</strong> shown in the app</label>
+                  <input id="totp-code" className="totp-code-input" inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required placeholder="123456"
+                    value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} />
+                </div>
+              </li>
+            </ol>
             {message && <p className="signup-feedback form-error" role="alert">{message}</p>}
-            <button className="register-button" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Turn on two-step verification'}</button>
+            <button className="register-button" type="submit" disabled={busy || code.length !== 6}>{busy ? 'Verifying…' : 'Turn on two-step verification'}</button>
           </form>}
 
           {stage === 'codes' && <>
             <p className="signup-feedback success-message" role="status">Two-step verification is on.</p>
             <p className="login-intro">Save these recovery codes somewhere safe (printed or in a password manager). Each one lets you sign in once if you lose your phone. They will not be shown again.</p>
-            <ul style={{ fontFamily: 'monospace', fontSize: '1.1rem', columns: 2, listStyle: 'none', padding: 0 }}>
+            <ul className="totp-recovery-codes">
               {recoveryCodes.map((recoveryCode) => <li key={recoveryCode}>{recoveryCode}</li>)}
             </ul>
-            <button className="register-button" type="button" onClick={() => void navigator.clipboard?.writeText(recoveryCodes.join('\n'))}>Copy codes</button>
-            <a className="verification-button" href="/teacher/dashboard">I saved them — go to my dashboard</a>
+            <div className="totp-recovery-actions">
+              <button className="text-button" type="button" onClick={() => { void navigator.clipboard?.writeText(recoveryCodes.join('\n')).then(() => setCopied(true)); }}>{copied ? 'Copied ✓' : 'Copy codes'}</button>
+              <a className="text-button" download="yasmineacademy-recovery-codes.txt" href={`data:text/plain;charset=utf-8,${encodeURIComponent(`YasmineAcademy recovery codes\n\n${recoveryCodes.join('\n')}\n`)}`}>Download .txt</a>
+            </div>
+            <a className="register-button" href="/teacher/dashboard">I saved them — go to my dashboard</a>
           </>}
 
           {stage === 'done' && <>

@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import * as argon2 from 'argon2';
+import * as QRCode from 'qrcode';
 import type { Request } from 'express';
 import type { PoolClient } from 'pg';
 import { LoginInput, LoginMfaInput, SessionUser, SignupInput, GuardianSignupInput, TotpSetupResponse } from '@yassmine/shared';
@@ -420,7 +421,10 @@ export class AuthService {
        WHERE user_totp.enabled_at IS NULL`,
       [account.id, encryptSecret(secret)],
     );
-    return { secret, otpauthUri: otpauthUri(secret, account.email) };
+    const uri = otpauthUri(secret, account.email);
+    // Generated on the server so the secret never goes to a third-party QR service.
+    const svg = await QRCode.toString(uri, { type: 'svg', errorCorrectionLevel: 'M', margin: 2, color: { dark: '#111111', light: '#ffffff' } });
+    return { secret, otpauthUri: uri, qrCodeDataUrl: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}` };
   }
 
   /** Confirms the authenticator app, issues recovery codes and replaces every existing session. */

@@ -58,7 +58,8 @@ export const loginMfaSchema = z.union([
   z.object({ recoveryCode: z.string().trim().min(12).max(20) }).strict(),
 ]);
 export type LoginMfaInput = z.input<typeof loginMfaSchema>;
-export type TotpSetupResponse = { secret: string; otpauthUri: string };
+/** `qrCodeDataUrl` is an SVG image of `otpauthUri`, to scan with an authenticator app. */
+export type TotpSetupResponse = { secret: string; otpauthUri: string; qrCodeDataUrl: string };
 export type TotpEnableResponse = { message: string; recoveryCodes: string[] };
 
 

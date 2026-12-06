@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import type { ApiError, StudentCourseResponse } from '@yassmine/shared';
 import { formatDateTime, useStudentDashboard } from '../components/student-dashboard-provider';
 import { formatLabels, stageLabels, trackLabels } from '../../components/track-fields';
+import { Meter } from '../../components/meter';
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -37,24 +38,33 @@ export default function StudentCoursePage() {
     return <><section className="dashboard-hero"><p className="home-eyebrow">My course</p><h1>Your class is being prepared.</h1><p>Your teacher will add you to a class soon. Your timetable and course plan will appear here.</p></section></>;
   }
   const opened = course.units.filter((unit) => unit.unlocked).length;
+  const latest = [...course.units].reverse().find((unit) => unit.unlocked);
+  const nextUnit = course.units.find((unit) => !unit.unlocked);
   return <>
     <section className="dashboard-hero">
       <p className="home-eyebrow">{trackLabels[info.track]} · {info.track === 'support' && info.schoolStage ? stageLabels[info.schoolStage] : formatLabels[info.format]}</p>
       <h1>{info.name}</h1>
-      <p>{info.slots.map((slot) => `${weekdays[slot.weekday]} at ${slot.startTime} (${slot.durationMinutes} min)`).join(' · ')} · time zone {info.timeZone}
-        {info.nextSessionAt ? ` · Next session: ${formatDateTime(info.nextSessionAt, viewerTimeZone)}` : ''}</p>
+      <ul className="class-slot-chips" aria-label="Weekly timetable">{info.slots.map((slot) => <li key={`${slot.weekday}-${slot.startTime}`}>{weekdays[slot.weekday]} {slot.startTime} · {slot.durationMinutes} min</li>)}</ul>
     </section>
+
+    <div className="class-stats course-stats">
+      <div className="class-stat"><Meter value={opened} max={course.units.length} label="Units open" /></div>
+      <div className="class-stat"><Meter value={info.sessionsDone} max={info.sessionsTotal} label="Sessions done" /></div>
+      <div className="class-stat class-stat-next"><span>Next session</span><strong>{info.nextSessionAt ? formatDateTime(info.nextSessionAt, viewerTimeZone) : '—'}</strong>{nextUnit ? <small>Opens unit {nextUnit.position} after it</small> : null}</div>
+    </div>
+
+    {latest ? <a className="course-latest" href={`#unit-${latest.position}`}><span>Latest unit</span><strong>{latest.position}. {latest.title}</strong></a> : null}
 
     <section className="dashboard-section">
       <p className="dashboard-card-label">Course plan</p>
-      <h2>{opened} of {course.units.length} units open</h2>
-      <p className="teacher-muted">A new unit opens after each session.</p>
-      {course.units.length ? <ol className="course-unit-list">{course.units.map((unit) => <li key={unit.id} className={`course-unit${unit.unlocked ? '' : ' course-unit-is-locked'}`}>
+      <h2>Your units</h2>
+      <p className="teacher-muted">Times are shown in your time zone ({viewerTimeZone}). A new unit opens after each session.</p>
+      {course.units.length ? <ol className="course-unit-list">{course.units.map((unit) => <li key={unit.id} id={`unit-${unit.position}`} className={`course-unit${unit.unlocked ? '' : ' course-unit-is-locked'}`}>
         <div className="course-unit-heading">
           <span className="course-unit-number">{unit.position}</span>
           <div>
             <strong>{unit.title}</strong>
-            <span className={unit.unlocked ? 'course-unit-open' : 'course-unit-locked'}>{unit.unlocked ? '🔓 Open' : unit.unlocksAt ? `🔒 Opens after your session of ${formatDateTime(unit.unlocksAt, viewerTimeZone)}` : '🔒 Opens after a future session'}</span>
+            <span className={unit.unlocked ? 'course-unit-open' : 'course-unit-locked'}>{unit.unlocked ? 'Open' : unit.unlocksAt ? `Locked · opens after your session of ${formatDateTime(unit.unlocksAt, viewerTimeZone)}` : 'Locked · opens after a future session'}</span>
           </div>
         </div>
         {unit.unlocked ? <div className="course-unit-body">

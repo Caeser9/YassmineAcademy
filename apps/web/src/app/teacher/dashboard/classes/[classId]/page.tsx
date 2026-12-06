@@ -3,53 +3,77 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { use, useEffect, useState, type FormEvent } from 'react';
-import type { ClassCandidatesResponse, CourseUnitView, TeacherClassDetailResponse } from '@yassmine/shared';
+import type { ClassCandidatesResponse, ClassSession, CourseUnitView, TeacherClassDetailResponse } from '@yassmine/shared';
 import { formatTeacherDate, useTeacherDashboard } from '../../components/teacher-dashboard-provider';
 import { formatLabels, stageLabels } from '../../../../components/track-fields';
 import { classKind, errorText, slotLabel } from '../class-labels';
+import { Meter } from '../../../../components/meter';
 import { ScheduleEditor, type ScheduleValue } from '../schedule-editor';
 
-const statusLabels: Record<string, string> = { scheduled: 'Scheduled', cancelled: 'Cancelled', completed: 'Done', no_show: 'Student absent' };
+type Tab = 'course' | 'students' | 'sessions' | 'settings';
+const tabs: [Tab, string][] = [['course', 'Course plan'], ['students', 'Students'], ['sessions', 'Sessions'], ['settings', 'Settings']];
+const statusLabels: Record<ClassSession['status'], string> = { scheduled: 'Scheduled', cancelled: 'Cancelled', completed: 'Done', no_show: 'Absent' };
 
 function fileSize(bytes: number) {
   return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+function initials(name: string) {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('') || '?';
+}
+
 function UnitEditor({ unit, total, busy, onSave, onDelete, onMove, onUpload, onDeleteFile, apiBaseUrl, viewerTimeZone }: {
   unit: CourseUnitView; total: number; busy: boolean; apiBaseUrl: string; viewerTimeZone: string;
-  onSave: (title: string, body: string) => void; onDelete: () => void; onMove: (direction: -1 | 1) => void;
+  onSave: (title: string, body: string) => Promise<boolean>; onDelete: () => void; onMove: (direction: -1 | 1) => void;
   onUpload: (file: File) => void; onDeleteFile: (fileId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState(unit.title);
   const [body, setBody] = useState(unit.body ?? '');
   useEffect(() => { setTitle(unit.title); setBody(unit.body ?? ''); }, [unit.title, unit.body]);
-  const opens = unit.unlocked ? 'Open to students' : unit.unlocksAt ? `Opens after the session of ${formatTeacherDate(unit.unlocksAt, viewerTimeZone)}` : 'Opens after a future session (not scheduled yet)';
-  return <li className="course-unit">
+  const empty = !unit.body && !unit.files?.length;
+  const dirty = title !== unit.title || body !== (unit.body ?? '');
+  const state = unit.unlocked ? 'Open to students'
+    : unit.unlocksAt ? `Locked · opens after the session of ${formatTeacherDate(unit.unlocksAt, viewerTimeZone)}`
+    : 'Locked · no session scheduled for it yet';
+  return <li className={`course-unit${unit.unlocked ? '' : ' course-unit-is-locked'}${open ? ' course-unit-is-open' : ''}`}>
     <div className="course-unit-heading">
       <span className="course-unit-number">{unit.position}</span>
-      <div><strong>{unit.title}</strong><span className={unit.unlocked ? 'course-unit-open' : 'course-unit-locked'}>{unit.unlocked ? '🔓' : '🔒'} {opens}</span><span>{unit.files?.length ?? 0} file{unit.files?.length === 1 ? '' : 's'}</span></div>
+      <button className="course-unit-title" type="button" onClick={() => setOpen((current) => !current)} aria-expanded={open}>
+        <strong>{unit.title}</strong>
+        <span className={unit.unlocked ? 'course-unit-open' : 'course-unit-locked'}>{state}</span>
+        <span className="course-unit-meta">
+          {unit.files?.length ? `${unit.files.length} file${unit.files.length === 1 ? '' : 's'}` : null}
+          {empty ? <em className="course-unit-empty">No content yet</em> : null}
+        </span>
+      </button>
       <div className="course-unit-actions">
-        <button className="text-button" type="button" disabled={busy || unit.position === 1} onClick={() => onMove(-1)} aria-label={`Move ${unit.title} up`}>↑</button>
-        <button className="text-button" type="button" disabled={busy || unit.position === total} onClick={() => onMove(1)} aria-label={`Move ${unit.title} down`}>↓</button>
-        <button className="text-button" type="button" onClick={() => setOpen((current) => !current)}>{open ? 'Close' : 'Edit'}</button>
+        <button className="icon-button" type="button" disabled={busy || unit.position === 1} onClick={() => onMove(-1)} aria-label={`Move “${unit.title}” up`} title="Move up">↑</button>
+        <button className="icon-button" type="button" disabled={busy || unit.position === total} onClick={() => onMove(1)} aria-label={`Move “${unit.title}” down`} title="Move down">↓</button>
       </div>
     </div>
     {open ? <div className="course-unit-body">
       <label>Title<input required minLength={2} maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
-      <label>Content (text, links, instructions)<textarea rows={8} maxLength={20000} value={body} onChange={(event) => setBody(event.target.value)} /></label>
-      <div className="course-unit-buttons">
-        <button className="register-button" type="button" disabled={busy || title.trim().length < 2} onClick={() => onSave(title, body)}>Save</button>
-        <button className="text-button" type="button" disabled={busy} onClick={() => { if (window.confirm(`Delete “${unit.title}” and its files?`)) onDelete(); }}>Delete unit</button>
-      </div>
-      <p className="dashboard-card-label">Files</p>
-      {unit.files?.length ? <ul className="course-file-list">{unit.files.map((file) => <li key={file.id}>
-        <a href={`${apiBaseUrl}/v1/course/files/${file.id}`}>{file.name}</a><span>{fileSize(file.sizeBytes)}</span>
-        <button className="text-button" type="button" disabled={busy} onClick={() => { if (window.confirm(`Delete ${file.name}?`)) onDeleteFile(file.id); }}>Remove</button>
-      </li>)}</ul> : <p className="teacher-muted">No file yet.</p>}
-      <label className="course-file-upload">Add a file (PDF, image, Word, PowerPoint, Excel, MP3, text — 20 MB max)
-        <input type="file" disabled={busy} accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.ppt,.pptx,.xlsx,.mp3,.m4a,.txt" onChange={(event) => { const file = event.target.files?.[0]; if (file) onUpload(file); event.target.value = ''; }} />
+      <label>Content <small>Text, instructions and https:// links, shown to students when the unit opens.</small>
+        <textarea rows={8} maxLength={20000} value={body} onChange={(event) => setBody(event.target.value)} />
       </label>
+      <div className="course-files">
+        <p className="dashboard-card-label">Files</p>
+        {unit.files?.length ? <ul className="course-file-list">{unit.files.map((file) => <li key={file.id}>
+          <a href={`${apiBaseUrl}/v1/course/files/${file.id}`}>{file.name}</a><span>{fileSize(file.sizeBytes)}</span>
+          <button className="link-button danger" type="button" disabled={busy} onClick={() => { if (window.confirm(`Delete ${file.name}?`)) onDeleteFile(file.id); }}>Remove</button>
+        </li>)}</ul> : null}
+        <label className="course-file-drop">
+          <span><strong>+ Add a file</strong><small>PDF, image, Word, PowerPoint, Excel, MP3 or text · 20 MB max</small></span>
+          <input className="visually-hidden" type="file" disabled={busy} accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.ppt,.pptx,.xlsx,.mp3,.m4a,.txt"
+            onChange={(event) => { const file = event.target.files?.[0]; if (file) onUpload(file); event.target.value = ''; }} />
+        </label>
+      </div>
+      <div className="course-unit-buttons">
+        <button className="register-button compact" type="button" disabled={busy || title.trim().length < 2 || !dirty} onClick={() => void onSave(title, body)}>Save changes</button>
+        <button className="text-button" type="button" onClick={() => setOpen(false)}>Close</button>
+        <button className="link-button danger" type="button" disabled={busy} onClick={() => { if (window.confirm(`Delete “${unit.title}” and its files?`)) onDelete(); }}>Delete unit</button>
+      </div>
     </div> : null}
   </li>;
 }
@@ -60,25 +84,32 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   const [detail, setDetail] = useState<TeacherClassDetailResponse | null>(null);
   const [candidates, setCandidates] = useState<ClassCandidatesResponse['students'] | null>(null);
   const [selected, setSelected] = useState('');
-  const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [unitTitle, setUnitTitle] = useState('');
   const [unitBody, setUnitBody] = useState('');
   const [schedule, setSchedule] = useState<ScheduleValue | null>(null);
   const [showPast, setShowPast] = useState(false);
+  const [tab, setTab] = useState<Tab>('course');
   const base = `${apiBaseUrl}/v1/teacher`;
 
+  useEffect(() => {
+    const fromHash = window.location.hash.slice(1) as Tab;
+    if (tabs.some(([value]) => value === fromHash)) setTab(fromHash);
+  }, []);
+  function selectTab(next: Tab) { setTab(next); setNotice(null); window.history.replaceState(null, '', `#${next}`); }
+
   async function request(url: string, init: RequestInit, success: string) {
-    setBusy(true); setMessage('');
+    setBusy(true); setNotice(null);
     try {
       const response = await apiFetch(url, init);
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) throw new Error(errorText(payload, 'The change could not be saved.', dashboard.timeZone));
       setDetail(payload as TeacherClassDetailResponse);
-      setMessage(success);
+      setNotice({ kind: 'success', text: success });
       return true;
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'The change could not be saved.');
+      setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'The change could not be saved.' });
       return false;
     } finally { setBusy(false); }
   }
@@ -88,16 +119,21 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   useEffect(() => {
     void apiFetch(`${base}/classes/${classId}`)
       .then(async (response) => { const payload: unknown = await response.json().catch(() => null); if (!response.ok) throw new Error(errorText(payload, 'This class could not be loaded.', viewerTimeZone)); return payload as TeacherClassDetailResponse; })
-      .then(setDetail).catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'This class could not be loaded.'));
+      .then(setDetail).catch((error: unknown) => setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'This class could not be loaded.' }));
     loadCandidates();
   }, [base, classId]);
 
-  if (!detail) return <p className="signup-feedback form-error" role="status">{message || 'Loading class…'}</p>;
+  if (!detail) return <p className="signup-feedback form-error" role="status">{notice?.text ?? 'Loading class…'}</p>;
   const info = detail.class;
   const units = detail.units;
+  const opened = units.filter((unit) => unit.unlocked).length;
   const now = Date.now();
+  // The n-th non-cancelled session opens unit n.
+  const unlocks = new Map<string, number>();
+  detail.sessions.filter((session) => session.status !== 'cancelled').forEach((session, index) => { if (index < units.length) unlocks.set(session.id, index + 1); });
   const upcoming = detail.sessions.filter((session) => new Date(session.endsAt).getTime() > now);
   const past = detail.sessions.filter((session) => new Date(session.endsAt).getTime() <= now).reverse();
+  const full = info.memberCount >= info.capacity;
 
   async function addMember(event: FormEvent) {
     event.preventDefault();
@@ -106,11 +142,11 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   }
   async function removeMember(studentId: string, name: string) {
     if (!window.confirm(`Remove ${name} from this class? Their past lessons stay in their history.`)) return;
-    if (await request(`${base}/classes/${classId}/members/${studentId}`, { method: 'DELETE' }, 'Student removed from the class.')) loadCandidates();
+    if (await request(`${base}/classes/${classId}/members/${studentId}`, { method: 'DELETE' }, `${name} removed from the class.`)) loadCandidates();
   }
   async function addUnit(event: FormEvent) {
     event.preventDefault();
-    if (await request(`${base}/classes/${classId}/units`, json('POST', { title: unitTitle, body: unitBody || null }), 'Course unit added.')) { setUnitTitle(''); setUnitBody(''); }
+    if (await request(`${base}/classes/${classId}/units`, json('POST', { title: unitTitle, body: unitBody || null }), `Unit ${units.length + 1} added. Open it to attach files.`)) { setUnitTitle(''); setUnitBody(''); }
   }
   function move(unit: CourseUnitView, direction: -1 | 1) {
     const order = units.map((item) => item.id);
@@ -119,7 +155,7 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
     void request(`${base}/classes/${classId}/units/order`, json('PUT', { unitIds: order }), 'Order updated.');
   }
   function upload(unitId: string, file: File) {
-    if (file.size > 20 * 1024 * 1024) { setMessage('Files must be 20 MB or less.'); return; }
+    if (file.size > 20 * 1024 * 1024) { setNotice({ kind: 'error', text: 'Files must be 20 MB or less.' }); return; }
     const form = new FormData(); form.append('file', file);
     void request(`${base}/units/${unitId}/files`, { method: 'POST', body: form }, `${file.name} uploaded.`);
   }
@@ -134,79 +170,102 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
     await request(`${base}/classes/${classId}/archive`, { method: 'POST' }, 'Class archived.');
   }
 
+  const sessionRow = (session: ClassSession) => <li key={session.id} className={`session-row session-row-${session.status}`}>
+    <div>
+      <strong>{formatTeacherDate(session.startsAt, viewerTimeZone)}</strong>
+      <span>
+        <span className={`lesson-status lesson-status-${session.status}`}>{statusLabels[session.status]}</span>
+        {unlocks.has(session.id) ? <span className="session-unlocks">Opens unit {unlocks.get(session.id)} · {units[unlocks.get(session.id)! - 1]?.title}</span> : null}
+      </span>
+    </div>
+    <a className="teacher-profile-link" href={`/teacher/dashboard/lessons/${session.id}`}>Open</a>
+  </li>;
+
   return <>
     <a className="teacher-back-link" href="/teacher/dashboard/classes">← All classes</a>
-    <section className="dashboard-hero">
+    <section className="dashboard-hero class-detail-hero">
       <p className="home-eyebrow">{classKind(info)}{info.archived ? ' · Archived' : ''}</p>
       <h1>{info.name}</h1>
-      <p>{info.memberCount}/{info.capacity} student{info.capacity > 1 ? 's' : ''} · {info.slots.map(slotLabel).join(' · ')} · {info.sessionsDone}/{info.sessionsTotal} sessions done</p>
-    </section>
-    {message ? <p className="signup-feedback" role="status">{message}</p> : null}
-
-    <section className="dashboard-section">
-      <p className="dashboard-card-label">Students</p><h2>Members</h2>
-      {detail.members.length ? <ul className="teacher-lesson-list">{detail.members.map((member) => <li key={member.id}>
-        <div><strong>{member.name}</strong><span>{member.email ?? 'Child profile (managed by a parent)'} · joined {formatTeacherDate(member.joinedAt, viewerTimeZone)}</span></div>
-        {!info.archived ? <button className="text-button" type="button" disabled={busy} onClick={() => void removeMember(member.id, member.name)}>Remove</button> : null}
-      </li>)}</ul> : <p className="teacher-muted">No student in this class yet.</p>}
-      {!info.archived && info.memberCount < info.capacity ? <form className="class-form-row class-member-form" onSubmit={(event) => void addMember(event)}>
-        <label>Add a student<select value={selected} onChange={(event) => setSelected(event.target.value)}>
-          <option value="">{candidates === null ? 'Loading…' : candidates.length ? 'Choose a student…' : 'No available student in this track'}</option>
-          {candidates?.map((student) => <option key={student.id} value={student.id}>{student.name}{student.schoolStage ? ` · ${stageLabels[student.schoolStage]}` : ''}{student.preferredFormat ? ` · prefers ${formatLabels[student.preferredFormat].toLowerCase()}` : ''}</option>)}
-        </select></label>
-        <button className="register-button" type="submit" disabled={busy || !selected}>Add</button>
-      </form> : null}
-      {!info.archived && info.memberCount >= info.capacity ? <p className="teacher-muted">This class is full.</p> : null}
+      <ul className="class-slot-chips" aria-label="Weekly timetable">{info.slots.map((slot) => <li key={`${slot.weekday}-${slot.startTime}`}>{slotLabel(slot)}</li>)}</ul>
     </section>
 
-    <section className="dashboard-section">
-      <p className="dashboard-card-label">Course plan</p><h2>Course units</h2>
-      <p className="teacher-muted">Students see every title from the start. Unit 1 opens after the first session, unit 2 after the second, and so on.</p>
+    <div className="class-stats">
+      <div className="class-stat"><Meter value={info.memberCount} max={info.capacity} label="Students" /></div>
+      <div className="class-stat"><Meter value={info.sessionsDone} max={info.sessionsTotal} label="Sessions done" /></div>
+      <div className="class-stat"><Meter value={opened} max={units.length} label="Units open" /></div>
+      <div className="class-stat class-stat-next"><span>Next session</span><strong>{info.nextSessionAt ? formatTeacherDate(info.nextSessionAt, viewerTimeZone) : '—'}</strong></div>
+    </div>
+
+    <nav className="class-tabs" aria-label="Class sections">
+      {tabs.map(([value, label]) => <button key={value} type="button" className={tab === value ? 'class-tab-active' : ''} aria-current={tab === value ? 'page' : undefined} onClick={() => selectTab(value)}>
+        {label}{value === 'students' ? ` (${info.memberCount})` : value === 'course' ? ` (${units.length})` : ''}
+      </button>)}
+    </nav>
+
+    {notice ? <p className={`class-notice class-notice-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.text}</p> : null}
+
+    {tab === 'course' ? <section className="dashboard-section class-tab-panel" aria-label="Course plan">
+      <p className="teacher-muted">Students see every title from the start. Unit 1 opens after the first session, unit 2 after the second, and so on. Click a unit to edit it and attach files.</p>
       {units.length ? <ol className="course-unit-list">{units.map((unit) => <UnitEditor key={unit.id} unit={unit} total={units.length} busy={busy} apiBaseUrl={apiBaseUrl} viewerTimeZone={viewerTimeZone}
-        onSave={(title, body) => void request(`${base}/units/${unit.id}`, json('PUT', { title, body: body || null }), 'Unit saved.')}
+        onSave={(title, body) => request(`${base}/units/${unit.id}`, json('PUT', { title, body: body || null }), 'Unit saved.')}
         onDelete={() => void request(`${base}/units/${unit.id}`, { method: 'DELETE' }, 'Unit deleted.')}
         onMove={(direction) => move(unit, direction)}
         onUpload={(file) => upload(unit.id, file)}
-        onDeleteFile={(fileId) => void request(`${base}/course-files/${fileId}`, { method: 'DELETE' }, 'File removed.')} />)}</ol> : <p className="teacher-muted">No course unit yet.</p>}
-      {!info.archived ? <form className="class-form" onSubmit={(event) => void addUnit(event)}>
+        onDeleteFile={(fileId) => void request(`${base}/course-files/${fileId}`, { method: 'DELETE' }, 'File removed.')} />)}</ol>
+        : <div className="class-empty"><h3>No course unit yet</h3><p>Add the units of your course in order. You can upload the material of every unit now; students only see it after the matching session.</p></div>}
+      {units.length > info.sessionsTotal ? <p className="class-notice class-notice-warning">There are more units ({units.length}) than sessions ({info.sessionsTotal}). The last units will only open if you extend the timetable.</p> : null}
+      {!info.archived ? <form className="class-form class-add-unit" onSubmit={(event) => void addUnit(event)}>
         <h3>Add unit {units.length + 1}</h3>
         <label>Title<input required minLength={2} maxLength={160} value={unitTitle} onChange={(event) => setUnitTitle(event.target.value)} placeholder="e.g. Present simple and daily routines" /></label>
-        <label>Content (optional — you can add files after)<textarea rows={4} maxLength={20000} value={unitBody} onChange={(event) => setUnitBody(event.target.value)} /></label>
-        <button className="register-button" type="submit" disabled={busy}>Add unit</button>
+        <label>Content <small>Optional — you can also attach files once the unit is created.</small><textarea rows={3} maxLength={20000} value={unitBody} onChange={(event) => setUnitBody(event.target.value)} /></label>
+        <div><button className="register-button compact" type="submit" disabled={busy || unitTitle.trim().length < 2}>Add unit</button></div>
       </form> : null}
-      {units.length > info.sessionsTotal ? <p className="teacher-muted">There are more units ({units.length}) than scheduled sessions ({info.sessionsTotal}): the last ones will only open if you extend the timetable.</p> : null}
-    </section>
+    </section> : null}
 
-    <section className="dashboard-section">
-      <p className="dashboard-card-label">Timetable</p><h2>Weekly schedule</h2>
+    {tab === 'students' ? <section className="dashboard-section class-tab-panel" aria-label="Students">
+      {detail.members.length ? <ul className="member-list">{detail.members.map((member) => <li key={member.id}>
+        <span className="member-avatar" aria-hidden="true">{initials(member.name)}</span>
+        <div><strong>{member.name}</strong><span>{member.email ?? 'Child profile, managed by a parent'} · joined {formatTeacherDate(member.joinedAt, viewerTimeZone)}</span></div>
+        {!info.archived ? <button className="link-button danger" type="button" disabled={busy} onClick={() => void removeMember(member.id, member.name)}>Remove</button> : null}
+      </li>)}</ul> : <div className="class-empty"><h3>No student yet</h3><p>Add students who chose this track.</p></div>}
+      {!info.archived ? (full
+        ? <p className="class-notice class-notice-warning">This class is full ({info.capacity} student{info.capacity > 1 ? 's' : ''}).</p>
+        : <form className="class-member-form" onSubmit={(event) => void addMember(event)}>
+            <label>Add a student
+              <select value={selected} onChange={(event) => setSelected(event.target.value)} disabled={!candidates?.length}>
+                <option value="">{candidates === null ? 'Loading…' : candidates.length ? 'Choose a student…' : 'No available student in this track'}</option>
+                {candidates?.map((student) => <option key={student.id} value={student.id}>{student.name}{student.schoolStage ? ` · ${stageLabels[student.schoolStage]}` : ''}{student.preferredFormat ? ` · prefers ${formatLabels[student.preferredFormat].toLowerCase()}` : ''}</option>)}
+              </select>
+            </label>
+            <button className="register-button compact" type="submit" disabled={busy || !selected}>Add to class</button>
+          </form>) : null}
+      <p className="teacher-muted">Only students who chose {info.track === 'support' ? 'school support' : 'an English course'} and are not in another class are listed.</p>
+    </section> : null}
+
+    {tab === 'sessions' ? <section className="dashboard-section class-tab-panel" aria-label="Sessions">
+      <h3>Upcoming ({upcoming.length})</h3>
+      {upcoming.length ? <ul className="session-list">{upcoming.slice(0, 10).map(sessionRow)}</ul> : <p className="teacher-muted">No upcoming session.</p>}
+      {upcoming.length > 10 ? <p className="teacher-muted">…and {upcoming.length - 10} more until {info.endsOn}.</p> : null}
+      {past.length ? <>
+        <button className="text-button" type="button" onClick={() => setShowPast((current) => !current)}>{showPast ? 'Hide' : 'Show'} past sessions ({past.length})</button>
+        {showPast ? <ul className="session-list">{past.map(sessionRow)}</ul> : null}
+      </> : null}
+    </section> : null}
+
+    {tab === 'settings' ? <section className="dashboard-section class-tab-panel" aria-label="Settings">
+      <h3>Timetable</h3>
       <p>{info.slots.map(slotLabel).join(' · ')} · from {info.startsOn} to {info.endsOn} ({info.timeZone})</p>
       {!info.archived ? (schedule
         ? <form className="class-form" onSubmit={(event) => void saveSchedule(event)}>
             <ScheduleEditor idPrefix="edit-class" value={schedule} onChange={setSchedule} timeZone={info.timeZone} />
-            <div className="course-unit-buttons"><button className="register-button" type="submit" disabled={busy}>Save timetable</button><button className="text-button" type="button" onClick={() => setSchedule(null)}>Cancel</button></div>
+            <div className="course-unit-buttons"><button className="register-button compact" type="submit" disabled={busy}>Save timetable</button><button className="text-button" type="button" onClick={() => setSchedule(null)}>Cancel</button></div>
           </form>
         : <button className="text-button" type="button" onClick={() => setSchedule({ startsOn: info.startsOn, endsOn: info.endsOn, slots: info.slots })}>Change timetable</button>) : null}
-    </section>
-
-    <section className="dashboard-section">
-      <p className="dashboard-card-label">Sessions</p><h2>Upcoming sessions ({upcoming.length})</h2>
-      {upcoming.length ? <ul className="teacher-lesson-list">{upcoming.slice(0, 8).map((session) => <li key={session.id}>
-        <div><strong>{formatTeacherDate(session.startsAt, viewerTimeZone)}</strong><span>{statusLabels[session.status]}</span></div>
-        <a className="teacher-profile-link" href={`/teacher/dashboard/lessons/${session.id}`}>Open</a>
-      </li>)}</ul> : <p className="teacher-muted">No upcoming session.</p>}
-      {upcoming.length > 8 ? <p className="teacher-muted">…and {upcoming.length - 8} more until {info.endsOn}.</p> : null}
-      {past.length ? <>
-        <button className="text-button" type="button" onClick={() => setShowPast((current) => !current)}>{showPast ? 'Hide' : 'Show'} past sessions ({past.length})</button>
-        {showPast ? <ul className="teacher-lesson-list">{past.map((session) => <li key={session.id}>
-          <div><strong>{formatTeacherDate(session.startsAt, viewerTimeZone)}</strong><span>{statusLabels[session.status]}</span></div>
-          <a className="teacher-profile-link" href={`/teacher/dashboard/lessons/${session.id}`}>Open</a>
-        </li>)}</ul> : null}
-      </> : null}
-    </section>
-
-    {!info.archived ? <section className="dashboard-section">
-      <p className="dashboard-card-label">End of the class</p>
-      <button className="text-button" type="button" disabled={busy} onClick={() => void archive()}>Archive this class</button>
+      {!info.archived ? <div className="class-danger-zone">
+        <h3>Archive the class</h3>
+        <p>Future sessions are cancelled and students leave the class. Past sessions, notes and materials are kept.</p>
+        <button className="text-button danger" type="button" disabled={busy} onClick={() => void archive()}>Archive this class</button>
+      </div> : <p className="teacher-muted">This class is archived.</p>}
     </section> : null}
   </>;
 }
