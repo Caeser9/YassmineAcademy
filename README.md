@@ -52,12 +52,14 @@ Le script crée une base jetable `yassmine_e2e` sur le serveur de `DATABASE_URL`
 
 `EMAIL_TRANSPORT=outbox` et `EMAIL_OUTBOX_DIR` fonctionnent aussi en développement pour travailler sans Gmail.
 
-## Réservation d'une leçon d'essai
+## Parcours, classes et programmes de cours
 
-- Le calendrier par défaut utilise `Africa/Tunis`, du lundi au samedi, de 10:00 à 18:00, avec des créneaux de 60 minutes. Une réservation doit être faite au moins 24 heures avant et peut être annulée jusqu'à 12 heures avant le début.
-- `GET /v1/booking/availability` ne retourne que les créneaux libres. `POST /v1/booking/trial` valide de nouveau le créneau côté serveur et une contrainte PostgreSQL empêche tout chevauchement, y compris en cas de requêtes simultanées.
-- Une annulation met la réservation à l'état `cancelled`, ce qui rend aussitôt le créneau disponible. Le lien d'annulation utilise un jeton aléatoire de 256 bits, uniquement stocké sous forme de hash SHA-256, et transmis dans le fragment `#` de l'URL.
-- La migration crée un profil calendrier professeur par défaut, sans identifiants de connexion inventés. Le compte enseignant réel devra être activé avec l'adresse e-mail du professeur et un parcours de définition de mot de passe sécurisé avant l'écran de gestion des disponibilités.
+- **Plus d'essai gratuit** : un nouvel élève crée son compte, puis choisit à l'onboarding son parcours — **soutien scolaire** (primaire, collège ou secondaire) ou **formation d'anglais** (petit groupe ou individuel). Un parent fait ce choix en créant le profil d'un enfant. Les essais passés restent dans l'historique.
+- **Classes** (`/teacher/dashboard/classes`) : l'enseignante crée une classe avec ses dates et ses horaires hebdomadaires ; une séance est générée pour chaque créneau. La base impose les formats : soutien = groupe de 10 au maximum, formation = groupe de 4 au maximum ou individuel (1). Un élève n'appartient qu'à une classe active, du même parcours. Les conflits avec une autre séance ou une indisponibilité sont refusés et listés.
+- **Changer l'horaire** remplace les séances futures et garde les séances passées. **Archiver** une classe annule ses séances futures et en retire les élèves.
+- **Programme de cours** : l'enseignante dépose dès le départ les cours (titre, texte, fichiers). Les élèves voient tous les titres sur `/dashboard/course` ; le cours n°N s'ouvre quand la N-ième séance non annulée de la classe est terminée. Le calcul se fait à la lecture, sans tâche planifiée.
+- **Fichiers privés** : PDF, images, Word, PowerPoint, Excel, MP3/M4A ou texte, 20 Mo maximum. Le type est vérifié par l'extension *et* le contenu du fichier. Ils sont stockés hors du dossier public (`COURSE_FILES_DIR`, par défaut `apps/api/private-files/course-files`, ignoré par git) et servis par `/v1/course/files/:id` uniquement à l'enseignante et aux membres, une fois le cours ouvert.
+- Les séances de classe ne sont annulables que par l'enseignante. Devoirs et vocabulaire d'une séance sont copiés pour chaque élève présent. L'invitation Google Meet part vers chaque élève, ou vers ses parents pour un enfant (jamais vers une adresse synthétique).
 
 ## Dashboard élève
 
@@ -81,9 +83,9 @@ Le script crée une base jetable `yassmine_e2e` sur le serveur de `DATABASE_URL`
 ## Disponibilités et gestion des leçons
 
 - Le professeur configure son fuseau horaire et ses créneaux hebdomadaires dans `/teacher/dashboard/availability`. Il peut aussi déclarer des indisponibilités ponctuelles. Une indisponibilité qui chevauche une leçon confirmée est refusée ; modifier les règles ne déplace ni ne supprime jamais une réservation existante.
-- Le moteur de réservation exclut les créneaux marqués indisponibles, et vérifie à nouveau cette règle avant toute création de réservation.
+- La génération des séances de classe saute les créneaux déclarés indisponibles et les signale comme conflits.
 - `/teacher/dashboard/lessons` sépare les leçons à venir des leçons passées. Chaque détail de leçon permet au professeur d’ajouter un lien HTTPS de visioconférence ; après la fin de la leçon, il peut enregistrer la présence, les notes, des devoirs et du vocabulaire.
-- L’élève consulte le détail depuis `/dashboard/lessons`, peut rejoindre le lien vidéo fourni, ou annuler dans le délai applicable. Les devoirs, le vocabulaire et les notes sont disponibles dans leurs pages dédiées ; l’élève peut marquer un devoir comme terminé et un mot comme révisé.
+- L’élève consulte le détail depuis `/dashboard/lessons`, peut rejoindre le lien vidéo fourni ; seules ses anciennes leçons individuelles peuvent être annulées dans le délai applicable. Les devoirs, le vocabulaire et les notes sont disponibles dans leurs pages dédiées ; l’élève peut marquer un devoir comme terminé et un mot comme révisé.
 - Les routes contrôlent la session et le rôle. Un élève ne peut consulter ou modifier que ses propres données ; un professeur ne peut accéder qu’aux leçons qui lui appartiennent. Les liens de visioconférence sont limités à HTTPS.
 
 ## Visioconférence Google Meet et Notifications
