@@ -3207,3 +3207,39 @@ textarea:focus-visible {
   .course-unit-heading { flex-wrap: nowrap; align-items: flex-start; gap: var(--space-3); }
   .course-unit-actions { width: auto; flex-direction: column; }
 }
+
+/* ---------- Join lesson button and meeting links ---------- */
+.join-lesson { display: grid; gap: var(--space-2); justify-items: start; margin-top: var(--space-4); }
+.join-lesson-compact { margin-top: var(--space-2); }
+.join-lesson-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-3);
+  min-height: var(--register-height); padding: var(--space-2) var(--space-6); border: 0; border-radius: var(--radius-button);
+  background: var(--color-soft-ink); color: var(--color-muted); font: inherit; font-size: var(--font-size-button); font-weight: var(--weight-bold);
+  text-decoration: none; cursor: not-allowed;
+}
+.join-lesson-compact .join-lesson-button { min-height: var(--control-height); padding: var(--space-2) var(--space-4); font-size: var(--font-size-body); }
+.join-lesson-button.join-lesson-live { background: var(--color-success); color: var(--color-white); cursor: pointer; box-shadow: 0 0.5rem 1.25rem rgba(23, 107, 58, 0.25); }
+.join-lesson-button.join-lesson-live:hover { filter: brightness(1.08); }
+.join-lesson-button.join-lesson-live:disabled { opacity: 0.6; cursor: not-allowed; }
+.join-lesson-pulse { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--color-white); animation: join-pulse 1.4s ease-in-out infinite; }
+@keyframes join-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.7); } }
+@media (prefers-reduced-motion: reduce) { .join-lesson-pulse { animation: none; } }
+.join-lesson-state { color: var(--color-muted); font-size: var(--font-size-small); }
+.meeting-link { display: grid; gap: var(--space-2); justify-items: start; margin-top: var(--space-5); }
+.meeting-link p { margin: 0; overflow-wrap: anywhere; }
+.meeting-link .dashboard-card-label { margin: 0; }
+.meeting-link-form { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: var(--space-3) 0 var(--space-5); }
+.meeting-link-form input {
+  flex: 1 1 18rem; min-width: 0; min-height: var(--control-height); padding: var(--space-2) var(--space-3);
+  border: var(--control-border-width) solid var(--color-control-border); border-radius: var(--radius-control); font: inherit;
+}
+.meeting-link-form input:focus { border-color: var(--color-navy); box-shadow: 0 0 0 var(--focus-width) var(--color-navy-surface); outline: 0; }
+.next-lesson-join {
+  display: flex; flex-wrap: wrap; gap: var(--space-5); align-items: center; justify-content: space-between; padding: var(--space-5);
+  border: var(--control-border-width) solid var(--color-control-border); border-radius: var(--home-card-radius);
+  background: linear-gradient(135deg, var(--color-navy-surface), var(--color-white) 55%);
+}
+.next-lesson-join h2 { margin: 0; font-size: 1.6rem; }
+.next-lesson-join p { margin: var(--space-2) 0 0; color: var(--color-muted); }
+.next-lesson-join .join-lesson { margin-top: 0; }
+.class-stat-next a { font-size: var(--font-size-small); font-weight: var(--weight-semibold); }

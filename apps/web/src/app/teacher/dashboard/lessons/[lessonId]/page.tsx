@@ -3,8 +3,11 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { use, useEffect, useState } from 'react';
-import { isLessonDay, isLessonFutureDay, type ApiError, type LessonDetailResponse, type StartMeetResponse } from '@yassmine/shared';
+import type { ApiError, LessonDetailResponse, StartMeetResponse } from '@yassmine/shared';
 import { formatTeacherDate, useTeacherDashboard } from '../../components/teacher-dashboard-provider';
+import { JoinLessonButton } from '../../../../components/join-lesson-button';
+
+const statusLabels: Record<LessonDetailResponse['status'], string> = { scheduled: 'Scheduled', cancelled: 'Cancelled', completed: 'Done', no_show: 'Absent' };
 
 export default function TeacherLessonDetailPage({ params }: { params: Promise<{ lessonId: string }> }) {
   const { lessonId } = use(params);
@@ -13,6 +16,7 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
   const [message, setMessage] = useState('Loading lesson…');
   const [saving, setSaving] = useState(false);
   const [startingMeet, setStartingMeet] = useState(false);
+  const [linkDraft, setLinkDraft] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<'pending' | 'completed' | 'no_show'>('pending');
   const [sharedNotes, setSharedNotes] = useState('');
   const [privateNotes, setPrivateNotes] = useState('');
@@ -22,27 +26,33 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
   const load = () => void apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}`, { credentials: 'include' }).then(async (r) => { const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Lesson could not be loaded.'); return p as LessonDetailResponse; }).then((result) => { setLesson(result); setOutcome(result.status === 'completed' || result.status === 'no_show' ? result.status : 'pending'); setSharedNotes(result.sharedNotes ?? ''); setPrivateNotes(result.privateNotes ?? ''); }).catch((e: unknown) => setMessage(e instanceof Error ? e.message : 'Lesson could not be loaded.'));
   useEffect(load, [apiBaseUrl, lessonId]);
 
-  async function startMeet(autoOpen = true) {
+  async function startMeet() {
     setStartingMeet(true);
+    const tab = window.open('', '_blank');
     try {
-      const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/start-meet`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-      });
+      const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/start-meet`, { method: 'POST', credentials: 'include' });
       const p: unknown = await r.json().catch(() => null);
-      if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Impossible de démarrer la réunion Google Meet.');
-      const responseData = p as StartMeetResponse;
-      if (lesson) setLesson({ ...lesson, videoUrl: responseData.meetUrl });
-      setMessage(responseData.message);
-      if (autoOpen && responseData.meetUrl) {
-        window.open(responseData.meetUrl, '_blank', 'noopener,noreferrer');
-      }
+      if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'The lesson could not be started.');
+      const result = p as StartMeetResponse;
+      if (tab) { tab.opener = null; tab.location.href = result.meetUrl; } else window.open(result.meetUrl, '_blank', 'noopener,noreferrer');
+      setMessage(result.emailSent ? 'Lesson started: your students were notified by email and on their dashboard.' : 'Lesson started: your students were notified on their dashboard.');
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : 'Erreur lors du démarrage de Google Meet.');
+      tab?.close();
+      setMessage(e instanceof Error ? e.message : 'The lesson could not be started.');
     } finally {
       setStartingMeet(false);
     }
+  }
+
+  async function saveLink(event: React.FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ videoUrl: linkDraft?.trim() || null }) });
+      const p: unknown = await r.json().catch(() => null);
+      if (!r.ok) throw new Error((p as ApiError | null)?.error?.fields?.videoUrl?.[0] ?? (p as ApiError | null)?.error?.message ?? 'The link could not be saved.');
+      setLesson(p as LessonDetailResponse); setLinkDraft(null); setMessage('Meeting link saved.');
+    } catch (e) { setMessage(e instanceof Error ? e.message : 'The link could not be saved.'); } finally { setSaving(false); }
   }
 
   async function save() { setSaving(true); try { const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ ...(outcome === 'pending' ? {} : { outcome }), sharedNotes: sharedNotes || null, privateNotes: privateNotes || null }) }); const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Lesson could not be saved.'); setLesson(p as LessonDetailResponse); setMessage('Lesson updated.'); } catch (e) { setMessage(e instanceof Error ? e.message : 'Lesson could not be saved.'); } finally { setSaving(false); } }
@@ -53,54 +63,36 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
 
   const finished = new Date(lesson.endsAt) <= new Date();
   const recordable = finished && lesson.status !== 'cancelled';
-  const isToday = isLessonDay(lesson.startsAt, lesson.endsAt, viewerTimeZone);
-  const isFuture = isLessonFutureDay(lesson.startsAt, viewerTimeZone);
+  const minutes = Math.round((new Date(lesson.endsAt).getTime() - new Date(lesson.startsAt).getTime()) / 60_000);
 
   return <>
     <a className="teacher-back-link" href="/teacher/dashboard/lessons">← All lessons</a>
     <section className="dashboard-hero">
       <p className="home-eyebrow">{lesson.className ? `Class session · ${lesson.className}` : `Lesson with ${lesson.student?.name ?? 'student'}`}</p>
       <h1>{formatTeacherDate(lesson.startsAt, viewerTimeZone)}</h1>
-      <p>{lesson.className ? null : lesson.student?.email} <span className={`lesson-status lesson-status-${lesson.status}`}>{lesson.status}</span></p>
+      <p>{minutes} min{lesson.className ? '' : ` · ${lesson.student?.email ?? ''}`} <span className={`lesson-status lesson-status-${lesson.status}`}>{statusLabels[lesson.status]}</span></p>
     </section>
 
     <section className="teacher-detail-grid">
       <article className="teacher-meet-panel">
-        <p className="dashboard-card-label">Google Meet</p>
-        <h2>Salle de cours</h2>
-
-        {isToday && !finished ? (
-          <div className="meet-today-box">
-            <div className="meet-live-badge-group">
-              <span className="meet-live-pulse" aria-hidden="true"></span>
-              <span className="meet-live-label">JOUR J DU COURS</span>
-            </div>
-            <p>La leçon a lieu aujourd&apos;hui. Cliquez sur le bouton ci-dessous pour ouvrir la salle Google Meet et prévenir l&apos;élève.</p>
-            <div className="meet-action-group">
-              <button
-                className="home-primary-action meet-start-btn"
-                type="button"
-                disabled={startingMeet || lesson.status !== 'scheduled'}
-                onClick={() => void startMeet(true)}
-              >
-                {startingMeet ? 'Ouverture de Google Meet…' : '🚀 Démarrer le cours sur Google Meet'}
-              </button>
-            </div>
-            <p className="teacher-muted meet-info-note">
-              💡 Un clic ouvre directement la réunion Google Meet dans un nouvel onglet et envoie instantanément un email ainsi qu&apos;une notification sur le tableau de bord de l&apos;élève.
-            </p>
-          </div>
-        ) : isFuture ? (
-          <div className="meet-future-box">
-            <p className="meet-room-badge">🔒 Salle programmée</p>
-            <p>Ce cours est programmé pour le <strong>{formatTeacherDate(lesson.startsAt, viewerTimeZone)}</strong>.</p>
-            <p className="teacher-muted">Le bouton pour démarrer et ouvrir la réunion Google Meet s&apos;activera automatiquement le jour J.</p>
-          </div>
-        ) : (
-          <div className="meet-past-box">
-            <p className="teacher-muted">Ce cours est terminé.</p>
-          </div>
-        )}
+        <p className="dashboard-card-label">Online classroom</p>
+        <h2>Start the lesson</h2>
+        <JoinLessonButton startsAt={lesson.startsAt} endsAt={lesson.endsAt} status={lesson.status} url={lesson.videoUrl} timeZone={viewerTimeZone}
+          onStart={() => void startMeet()} starting={startingMeet}
+          missingLinkHint={lesson.classId ? 'Add the meeting link in the class settings first.' : 'Add a meeting link below first.'} />
+        <div className="meeting-link">
+          <p className="dashboard-card-label">Meeting link</p>
+          {lesson.videoUrl ? <p><a href={lesson.videoUrl} target="_blank" rel="noopener noreferrer">{lesson.videoUrl}</a></p> : <p className="teacher-muted">No meeting link yet.</p>}
+          {lesson.classId
+            ? <p className="teacher-muted">This session uses the link of its class. <a href={`/teacher/dashboard/classes/${lesson.classId}#settings`}>Change it in the class settings</a>.</p>
+            : linkDraft === null
+              ? <button className="link-button" type="button" onClick={() => setLinkDraft(lesson.videoUrl ?? '')}>{lesson.videoUrl ? 'Change link' : 'Add a link'}</button>
+              : <form className="meeting-link-form" onSubmit={(event) => void saveLink(event)}>
+                  <input type="url" required placeholder="https://meet.google.com/…" value={linkDraft} onChange={(event) => setLinkDraft(event.target.value)} />
+                  <button className="register-button compact" type="submit" disabled={saving}>Save</button>
+                  <button className="text-button" type="button" onClick={() => setLinkDraft(null)}>Cancel</button>
+                </form>}
+        </div>
       </article>
 
       <article>

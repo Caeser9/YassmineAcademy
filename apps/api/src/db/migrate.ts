@@ -17,6 +17,7 @@ const migrations = [
   { version: '012_access_refresh_totp_audit', file: '012_access_refresh_totp_audit.sql' },
   { version: '013_lessons', file: '013_lessons.sql' },
   { version: '014_classes_and_courses', file: '014_classes_and_courses.sql' },
+  { version: '015_class_meeting_links', file: '015_class_meeting_links.sql' },
 ];
 
 async function migrate() {

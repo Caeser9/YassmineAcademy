@@ -93,6 +93,8 @@ export type StudentDashboardLesson = {
   kind: LessonKind;
   /** Name of the class for a class session. */
   className?: string | null;
+  /** When the join button opens; `videoUrl` stays null until then. */
+  joinOpensAt?: string;
   cancellationDeadline?: string;
   canCancel?: boolean;
   videoUrl?: string | null;
@@ -243,7 +245,7 @@ export type HomeworkCreateInput = z.input<typeof homeworkCreateSchema>;
 export type VocabularyCreateInput = z.input<typeof vocabularyCreateSchema>;
 export type LessonHomework = { id: string; title: string; instructions: string; dueAt: string | null; completedAt: string | null };
 export type LessonVocabulary = { id: string; term: string; definition: string; example: string | null; reviewedAt: string | null };
-export type LessonDetailResponse = { id: string; startsAt: string; endsAt: string; status: LessonStatus; kind: LessonKind; level: StudentDashboardLesson['level']; goal: string; teacherTimeZone: string; videoUrl: string | null; sharedNotes: string | null; privateNotes?: string | null; className?: string | null; student?: { id: string; name: string; email: string }; homework: LessonHomework[]; vocabulary: LessonVocabulary[]; canCancel: boolean };
+export type LessonDetailResponse = { id: string; startsAt: string; endsAt: string; status: LessonStatus; kind: LessonKind; level: StudentDashboardLesson['level']; goal: string; teacherTimeZone: string; videoUrl: string | null; sharedNotes: string | null; privateNotes?: string | null; className?: string | null; /** When the join button opens (5 minutes before the start). `videoUrl` is null for students before then. */ joinOpensAt: string; classId?: string | null; student?: { id: string; name: string; email: string }; homework: LessonHomework[]; vocabulary: LessonVocabulary[]; canCancel: boolean };
 export type StudentLearningResponse = { homework: LessonHomework[]; vocabulary: LessonVocabulary[]; notes: { lessonId: string; startsAt: string; notes: string }[] };
 
 export const notificationTypes = ['google_meet', 'lesson_update', 'general'] as const;
@@ -355,29 +357,14 @@ export type StartMeetResponse = {
   notificationId?: string;
 };
 
-export function generateDeterministicMeetCode(lessonId: string): string {
-  const clean = lessonId.replace(/[^0-9a-fA-F]/g, '').toLowerCase().padEnd(32, '0');
-  const alphabet = 'abcdefghijklmnopqrstuvwxyz';
-  let p1 = '';
-  for (let i = 0; i < 3; i++) {
-    const val = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
-    p1 += alphabet[val % 26];
-  }
-  let p2 = '';
-  for (let i = 0; i < 4; i++) {
-    const val = parseInt(clean.slice(6 + i * 2, 6 + i * 2 + 2), 16);
-    p2 += alphabet[val % 26];
-  }
-  let p3 = '';
-  for (let i = 0; i < 3; i++) {
-    const val = parseInt(clean.slice(14 + i * 2, 14 + i * 2 + 2), 16);
-    p3 += alphabet[val % 26];
-  }
-  return `${p1}-${p2}-${p3}`;
-}
+/** Students and the teacher can join a lesson from this many minutes before it starts. */
+export const LESSON_JOIN_LEAD_MINUTES = 5;
 
-export function getLessonMeetUrl(lessonId: string): string {
-  return `https://meet.google.com/${generateDeterministicMeetCode(lessonId)}`;
+/** When the "Join lesson" button opens, and whether it is open at `now` (until the lesson ends). */
+export function lessonJoinWindow(startsAt: string | Date, endsAt: string | Date, now: number = Date.now()) {
+  const opensAt = new Date(new Date(startsAt).getTime() - LESSON_JOIN_LEAD_MINUTES * 60_000);
+  const closesAt = new Date(endsAt);
+  return { opensAt, closesAt, open: now >= opensAt.getTime() && now < closesAt.getTime(), ended: now >= closesAt.getTime() };
 }
 
 export function isLessonDay(startsAt: string, endsAt: string, timeZone: string): boolean {
@@ -485,6 +472,7 @@ export const classCreateSchema = z.object({
   format: z.enum(classFormats),
   schoolStage: z.enum(schoolStages).nullable().optional(),
   capacity: z.number().int().min(1).max(10).optional(),
+  meetingUrl: z.string().trim().url().max(2000).refine((value) => value.startsWith('https://'), 'Use an https:// meeting link.').nullable().optional(),
   ...scheduleFields,
 }).strict().superRefine((value, context) => {
   refineSchedule(value, context);
@@ -496,6 +484,7 @@ export const classCreateSchema = z.object({
 });
 
 export const classMemberAddSchema = z.object({ studentId: uuidString }).strict();
+export const classMeetingSchema = z.object({ meetingUrl: z.string().trim().url().max(2000).refine((value) => value.startsWith('https://'), 'Use an https:// meeting link.').nullable() }).strict();
 export const courseUnitSchema = z.object({
   title: z.string().trim().min(2).max(160),
   body: z.string().max(20000).nullable().optional(),
@@ -520,6 +509,8 @@ export type ClassSummary = {
   archived: boolean;
   timeZone: string;
   slots: ClassScheduleSlot[];
+  /** The class's video meeting link. Only sent to the teacher. */
+  meetingUrl: string | null;
   nextSessionAt: string | null;
   sessionsDone: number;
   sessionsTotal: number;

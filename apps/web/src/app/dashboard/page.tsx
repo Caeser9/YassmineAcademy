@@ -1,5 +1,9 @@
 'use client';
 
+import { useCallback } from 'react';
+import type { StudentDashboardResponse } from '@yassmine/shared';
+import { apiFetch } from '@/lib/api-fetch';
+import { JoinLessonButton } from '../components/join-lesson-button';
 import { isLessonDay } from '@yassmine/shared';
 import { formatDateTime, lessonLabel, levelLabel, useStudentDashboard } from './components/student-dashboard-provider';
 import { GuardianRequests } from './components/guardian-requests';
@@ -10,7 +14,11 @@ function firstName(displayName: string | null, email: string) {
 }
 
 export default function DashboardOverviewPage() {
-  const { dashboard, viewerTimeZone } = useStudentDashboard();
+  const { dashboard, setDashboard, viewerTimeZone, apiBaseUrl } = useStudentDashboard();
+  // The meeting link is only sent once the join window opens: reload the dashboard at that moment.
+  const refreshDashboard = useCallback(() => {
+    void apiFetch(`${apiBaseUrl}/v1/dashboard/student`).then(async (response) => { if (response.ok) { const fresh = await response.json() as StudentDashboardResponse; setDashboard(() => fresh); } }).catch(() => undefined);
+  }, [apiBaseUrl, setDashboard]);
   const { profile, upcomingLessons, pastLessons } = dashboard;
   const nextLesson = upcomingLessons[0];
   const name = firstName(profile.displayName, profile.email);
@@ -24,26 +32,14 @@ export default function DashboardOverviewPage() {
       <p>Level: {nextLesson ? levelLabel(nextLesson.level) : 'To be confirmed'} · Goal: {profile.learningGoal ?? 'Set your learning goal in your profile.'}</p>
     </section>
 
-    {nextLesson?.videoUrl && isNextLessonToday ? (
-      <section className="dashboard-section meet-live-section" aria-label="Cours en direct">
-        <div className="meet-live-banner">
-          <div className="meet-live-badge-group">
-            <span className="meet-live-pulse" aria-hidden="true"></span>
-            <span className="meet-live-label">JOUR J - COURS EN DIRECT</span>
-          </div>
-          <div className="meet-live-info">
-            <h2>Votre réunion Google Meet est prête !</h2>
-            <p>Votre cours d&apos;anglais a lieu aujourd&apos;hui. Cliquez ci-dessous pour rejoindre directement votre professeur.</p>
-          </div>
-          <a
-            href={nextLesson.videoUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="home-primary-action meet-live-cta"
-          >
-            Rejoindre sur Google Meet →
-          </a>
+    {nextLesson && isNextLessonToday ? (
+      <section className="dashboard-section next-lesson-join" aria-labelledby="next-lesson-title">
+        <div>
+          <p className="dashboard-card-label">Today</p>
+          <h2 id="next-lesson-title">{lessonLabel(nextLesson)} at {new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: viewerTimeZone }).format(new Date(nextLesson.startsAt))}</h2>
+          <p>{Math.round((new Date(nextLesson.endsAt).getTime() - new Date(nextLesson.startsAt).getTime()) / 60_000)} min · <a href={`/dashboard/lessons/${nextLesson.id}`}>Lesson details</a></p>
         </div>
+        <JoinLessonButton startsAt={nextLesson.startsAt} endsAt={nextLesson.endsAt} status={nextLesson.status} url={nextLesson.videoUrl} timeZone={viewerTimeZone} onWindowOpen={refreshDashboard} />
       </section>
     ) : null}
 

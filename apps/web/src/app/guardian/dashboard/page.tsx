@@ -4,15 +4,16 @@ import { apiFetch } from '@/lib/api-fetch';
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { isLessonDay, type ApiError, type GuardianStudentLessonsResponse, type NotificationsResponse, type StudentDashboardLesson, type StudentProfileInput } from '@yassmine/shared';
+import { JoinLessonButton } from '../../components/join-lesson-button';
 import { ageCategoryLabel, formatGuardianDate, guardianStudentName, useGuardianDashboard } from './components/guardian-dashboard-provider';
 
-function LessonRow({ lesson, viewerTimeZone, canAct, onCancel }: { lesson: StudentDashboardLesson; viewerTimeZone: string; canAct: boolean; onCancel: (id: string) => void }) {
+function LessonRow({ lesson, viewerTimeZone, canAct, onCancel, onWindowOpen }: { lesson: StudentDashboardLesson; viewerTimeZone: string; canAct: boolean; onCancel: (id: string) => void; onWindowOpen?: () => void }) {
   const today = isLessonDay(lesson.startsAt, lesson.endsAt, viewerTimeZone);
   return <li>
     <div>
       <strong>{formatGuardianDate(lesson.startsAt, viewerTimeZone)}</strong>
-      <span>60 min{today ? ' · Today' : ''}</span>
-      {lesson.videoUrl && today ? <a href={lesson.videoUrl} target="_blank" rel="noopener noreferrer">Join Google Meet</a> : null}
+      <span>{lesson.className ? `${lesson.className} · ` : ''}{Math.round((new Date(lesson.endsAt).getTime() - new Date(lesson.startsAt).getTime()) / 60_000)} min{today ? ' · Today' : ''}</span>
+      {today && onWindowOpen ? <JoinLessonButton compact startsAt={lesson.startsAt} endsAt={lesson.endsAt} status={lesson.status} url={lesson.videoUrl} timeZone={viewerTimeZone} onWindowOpen={onWindowOpen} /> : null}
     </div>
     {canAct && lesson.canCancel ? <button className="text-button" type="button" onClick={() => onCancel(lesson.id)}>Cancel</button> : null}
   </li>;
@@ -48,6 +49,11 @@ export default function GuardianDashboardPage() {
         .catch(() => setProfile(null));
     }
   }, [apiBaseUrl, student?.id, student?.status, manageable]);
+
+  function reloadLessons() {
+    if (!student) return;
+    void apiFetch(`${apiBaseUrl}/v1/guardian/students/${student.id}/lessons`).then(async (r) => r.ok ? await r.json() as GuardianStudentLessonsResponse : null).then((l) => l && setLessons(l));
+  }
 
   async function cancelLesson(lessonId: string) {
     if (!window.confirm('Cancel this lesson?')) return;
@@ -99,7 +105,7 @@ export default function GuardianDashboardPage() {
     {student?.status === 'active' && lessons ? (
       <section className="dashboard-section">
         <div className="dashboard-section-heading"><div><p className="dashboard-card-label">Schedule</p><h2>Upcoming lessons</h2></div></div>
-        {lessons.upcomingLessons.length ? <ul className="teacher-lesson-list">{lessons.upcomingLessons.map((lesson) => <LessonRow key={lesson.id} lesson={lesson} viewerTimeZone={viewerTimeZone} canAct={manageable} onCancel={(id) => void cancelLesson(id)} />)}</ul> : <article className="dashboard-empty"><h3>No upcoming lessons</h3><p>Sessions appear here once the teacher adds the student to a class.</p></article>}
+        {lessons.upcomingLessons.length ? <ul className="teacher-lesson-list">{lessons.upcomingLessons.map((lesson) => <LessonRow key={lesson.id} lesson={lesson} viewerTimeZone={viewerTimeZone} canAct={manageable} onCancel={(id) => void cancelLesson(id)} onWindowOpen={reloadLessons} />)}</ul> : <article className="dashboard-empty"><h3>No upcoming lessons</h3><p>Sessions appear here once the teacher adds the student to a class.</p></article>}
       </section>
     ) : null}
 

@@ -90,6 +90,7 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   const [unitBody, setUnitBody] = useState('');
   const [schedule, setSchedule] = useState<ScheduleValue | null>(null);
   const [showPast, setShowPast] = useState(false);
+  const [meetingDraft, setMeetingDraft] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('course');
   const base = `${apiBaseUrl}/v1/teacher`;
 
@@ -165,6 +166,10 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
     if (!window.confirm('Future sessions will be replaced by the new timetable. Past sessions are kept. Continue?')) return;
     if (await request(`${base}/classes/${classId}/schedule`, json('PUT', schedule), 'Timetable updated and future sessions regenerated.')) setSchedule(null);
   }
+  async function saveMeeting(event: FormEvent) {
+    event.preventDefault();
+    if (await request(`${base}/classes/${classId}/meeting`, json('PUT', { meetingUrl: meetingDraft?.trim() || null }), 'Meeting link saved. Students get it 5 minutes before each session.')) setMeetingDraft(null);
+  }
   async function archive() {
     if (!window.confirm('Archive this class? Future sessions are cancelled and students leave the class. History is kept.')) return;
     await request(`${base}/classes/${classId}/archive`, { method: 'POST' }, 'Class archived.');
@@ -193,8 +198,11 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
       <div className="class-stat"><Meter value={info.memberCount} max={info.capacity} label="Students" /></div>
       <div className="class-stat"><Meter value={info.sessionsDone} max={info.sessionsTotal} label="Sessions done" /></div>
       <div className="class-stat"><Meter value={opened} max={units.length} label="Units open" /></div>
-      <div className="class-stat class-stat-next"><span>Next session</span><strong>{info.nextSessionAt ? formatTeacherDate(info.nextSessionAt, viewerTimeZone) : '—'}</strong></div>
+      <div className="class-stat class-stat-next"><span>Next session</span><strong>{info.nextSessionAt ? formatTeacherDate(info.nextSessionAt, viewerTimeZone) : '—'}</strong>
+        {upcoming[0] && upcoming[0].status === 'scheduled' ? <a href={`/teacher/dashboard/lessons/${upcoming[0].id}`}>Open session</a> : null}</div>
     </div>
+
+    {!info.archived && !info.meetingUrl ? <p className="class-notice class-notice-warning">No meeting link yet: students will not be able to join the sessions. <button className="link-button" type="button" onClick={() => selectTab('settings')}>Add it in Settings</button></p> : null}
 
     <nav className="class-tabs" aria-label="Class sections">
       {tabs.map(([value, label]) => <button key={value} type="button" className={tab === value ? 'class-tab-active' : ''} aria-current={tab === value ? 'page' : undefined} onClick={() => selectTab(value)}>
@@ -253,6 +261,18 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
     </section> : null}
 
     {tab === 'settings' ? <section className="dashboard-section class-tab-panel" aria-label="Settings">
+      <h3>Meeting link</h3>
+      <p className="teacher-muted">Create one reusable meeting for this class (in Google Meet: <strong>New meeting → Create a meeting for later</strong>) and paste its link here. Every session uses it; students get the link 5 minutes before each session.</p>
+      {meetingDraft === null
+        ? <div className="meeting-link">
+            {info.meetingUrl ? <p><a href={info.meetingUrl} target="_blank" rel="noopener noreferrer">{info.meetingUrl}</a></p> : <p className="teacher-muted">No meeting link yet.</p>}
+            {!info.archived ? <button className="text-button" type="button" onClick={() => setMeetingDraft(info.meetingUrl ?? '')}>{info.meetingUrl ? 'Change link' : 'Add meeting link'}</button> : null}
+          </div>
+        : <form className="meeting-link-form" onSubmit={(event) => void saveMeeting(event)}>
+            <input type="url" placeholder="https://meet.google.com/abc-defg-hij" value={meetingDraft} onChange={(event) => setMeetingDraft(event.target.value)} />
+            <button className="register-button compact" type="submit" disabled={busy}>Save</button>
+            <button className="text-button" type="button" onClick={() => setMeetingDraft(null)}>Cancel</button>
+          </form>}
       <h3>Timetable</h3>
       <p>{info.slots.map(slotLabel).join(' · ')} · from {info.startsOn} to {info.endsOn} ({info.timeZone})</p>
       {!info.archived ? (schedule

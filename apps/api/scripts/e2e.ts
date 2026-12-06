@@ -354,11 +354,36 @@ async function run() {
     assert.equal(teacherView.body.homework.length, 1, 'teacher sees each item once');
   });
 
+  await step('meeting link: hidden from students until 5 minutes before', async () => {
+    const tooEarly = await teacher.call('POST', `/lessons/${nextSession}/start-meet`);
+    expectStatus(tooEarly, 409, 'start days before');
+    expectStatus(await teacher.call('PUT', `/teacher/classes/${individual.class.id}/meeting`, { meetingUrl: 'http://insecure.example' }), 400, 'http link refused');
+    const saved = await teacher.call('PUT', `/teacher/classes/${individual.class.id}/meeting`, { meetingUrl: 'https://meet.google.com/abc-defg-hij' });
+    expectStatus(saved, 200, 'save meeting link');
+    assert.equal(saved.body.class.meetingUrl, 'https://meet.google.com/abc-defg-hij');
+    const early = await studentA.call('GET', `/lessons/${nextSession}`);
+    assert.equal(early.body.videoUrl, null, 'no link days before');
+    assert.ok(early.body.joinOpensAt, 'join time announced');
+    assert.equal((await teacher.call('GET', `/lessons/${nextSession}`)).body.videoUrl, 'https://meet.google.com/abc-defg-hij', 'teacher sees the link');
+    const course = await studentA.call('GET', '/course');
+    assert.equal(course.body.class.meetingUrl, null, 'course page never leaks the link');
+    // Six minutes before the start: still closed. Four minutes before: open.
+    await db.query("UPDATE lessons SET starts_at = now() + interval '6 minutes', ends_at = now() + interval '66 minutes' WHERE id = $1", [nextSession]);
+    assert.equal((await studentA.call('GET', `/lessons/${nextSession}`)).body.videoUrl, null, 'closed at T-6');
+    expectStatus(await teacher.call('POST', `/lessons/${nextSession}/start-meet`), 409, 'teacher start at T-6');
+    await db.query("UPDATE lessons SET starts_at = now() + interval '4 minutes', ends_at = now() + interval '64 minutes' WHERE id = $1", [nextSession]);
+    assert.equal((await studentA.call('GET', `/lessons/${nextSession}`)).body.videoUrl, 'https://meet.google.com/abc-defg-hij', 'open at T-4');
+    const dashboard = await studentA.call('GET', '/dashboard/student');
+    assert.equal(dashboard.body.upcomingLessons.find((lesson: { id: string }) => lesson.id === nextSession)?.videoUrl, 'https://meet.google.com/abc-defg-hij');
+  });
+
   await step('Google Meet notifies the class members', async () => {
     expectStatus(await teacher.call('POST', `/lessons/${nextSession}/start-meet`), 200, 'start meet');
     const notifications = await studentA.call('GET', '/notifications');
     assert.ok(notifications.body.notifications.some((item: { lessonId: string }) => item.lessonId === nextSession));
     assert.ok(latestEmailTo('student-a@e2e.test'), 'email to the student');
+    // Put the session back in the future so later steps can use the time slot.
+    await db.query("UPDATE lessons SET starts_at = now() + interval '200 days', ends_at = now() + interval '200 days 1 hour' WHERE id = $1", [nextSession]);
   });
 
   await step('guardian: child joins a support group; emails go to the guardian', async () => {
@@ -377,7 +402,11 @@ async function run() {
     assert.equal(session?.className, 'Primary group');
     expectStatus(await guardian.call('GET', `/lessons/${session.id}`), 200, 'guardian detail');
     expectStatus(await guardian.call('POST', `/lessons/${session.id}/cancel`), 403, 'guardian cannot cancel a class session');
+    expectStatus(await teacher.call('POST', `/lessons/${session.id}/start-meet`), 409, 'no meeting link yet');
+    expectStatus(await teacher.call('PUT', `/teacher/classes/${supportClass.class.id}/meeting`, { meetingUrl: 'https://meet.google.com/xyz-abcd-efg' }), 200, 'support class link');
+    await db.query("UPDATE lessons SET starts_at = now() + interval '3 minutes', ends_at = now() + interval '93 minutes' WHERE id = $1", [session.id]);
     expectStatus(await teacher.call('POST', `/lessons/${session.id}/start-meet`), 200, 'meet');
+    assert.equal((await guardian.call('GET', `/lessons/${session.id}`)).body.videoUrl, 'https://meet.google.com/xyz-abcd-efg', 'guardian can join for the child');
     assert.ok(latestEmailTo('guardian@e2e.test'), 'guardian receives the invitation');
     assert.ok(!readdirSync(outbox).some((file) => readFileSync(join(outbox, file), 'utf8').includes('yassmine.invalid')), 'nothing sent to a synthetic address');
   });

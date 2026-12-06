@@ -88,18 +88,13 @@ Le script crée une base jetable `yassmine_e2e` sur le serveur de `DATABASE_URL`
 - L’élève consulte le détail depuis `/dashboard/lessons`, peut rejoindre le lien vidéo fourni ; seules ses anciennes leçons individuelles peuvent être annulées dans le délai applicable. Les devoirs, le vocabulaire et les notes sont disponibles dans leurs pages dédiées ; l’élève peut marquer un devoir comme terminé et un mot comme révisé.
 - Les routes contrôlent la session et le rôle. Un élève ne peut consulter ou modifier que ses propres données ; un professeur ne peut accéder qu’aux leçons qui lui appartiennent. Les liens de visioconférence sont limités à HTTPS.
 
-## Visioconférence Google Meet et Notifications
+## Accès aux séances (bouton « Join lesson ») et notifications
 
-- Depuis le détail d'une leçon (`/teacher/dashboard/lessons/[lessonId]`), l'enseignant peut lancer directement une réunion Google Meet via un bouton d'action dédié.
-- Si aucun lien n'est renseigné, le système génère automatiquement une URL Google Meet unique au format standard (`https://meet.google.com/xxx-yyyy-zzz`). L'enseignant peut également saisir son propre lien ou le modifier.
-- Le déclenchement de la réunion effectue trois opérations coordonnées :
-  1. Ouvre la salle de visioconférence dans un nouvel onglet pour l'enseignant.
-  2. Envoie un e-mail d'invitation avec un bouton d'accès direct et les détails du cours à l'adresse e-mail de l'élève.
-  3. Enregistre une notification en base de données liée au compte de l'élève (`notifications`).
-- Côté élève :
-  - Un bandeau animé « COURS EN DIRECT » s'affiche sur le tableau de bord (`/dashboard`) pour rejoindre la salle de classe en un clic.
-  - La barre de navigation affiche un badge avec le nombre de notifications non lues.
-  - Une page dédiée `/dashboard/notifications` conserve l'historique complet des alertes et invitations, avec horodatage, statut de lecture et action pour marquer comme lu.
+- **Lien de réunion par classe** : l'enseignante crée une fois une réunion réutilisable (Google Meet → *Nouvelle réunion → Créer une réunion pour plus tard*) et colle son lien dans l'onglet *Settings* de la classe (ou à la création). Une séance individuelle peut avoir son propre lien, qui remplace celui de la classe. Seuls les liens  sont acceptés. L'application ne fabrique plus de faux codes Meet (migration ).
+- **Bouton « Join lesson »** (élève, parent d'un enfant) et **« Start lesson »** (enseignante) : actif de **5 minutes avant le début** jusqu'à la fin de la séance ; avant, il est grisé avec l'heure d'ouverture et un compte à rebours. Il apparaît sur la page de la séance, sur l'aperçu élève le jour de la séance et dans la liste du parent.
+- **Appliqué par l'API** : le lien n'est envoyé aux élèves et aux parents qu'à partir de 5 minutes avant le début ( dans le contrat partagé) ; avant,  vaut  et  indique l'heure d'ouverture. La page se recharge seule au moment où la fenêtre s'ouvre.  est refusé avant cette fenêtre ou sans lien.
+- **« Start lesson »** ouvre la réunion pour l'enseignante et prévient chaque élève : notification sur son tableau de bord et e-mail (aux parents pour un enfant).
+- La page  conserve l'historique des alertes, avec statut de lecture.
 
 ## Responsables (guardians) et élèves mineurs
 

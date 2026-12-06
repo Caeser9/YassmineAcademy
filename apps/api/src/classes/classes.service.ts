@@ -16,7 +16,7 @@ import { courseFileMaxBytes, courseFilesDirectory, detectCourseFileType, safeFil
 type Account = { id: string; role: string };
 type ClassRow = {
   id: string; teacher_id: string; name: string; track: StudentTrack; format: ClassFormat; school_stage: SchoolStage | null;
-  capacity: number; starts_on: string; ends_on: string; archived_at: Date | null; time_zone: string;
+  capacity: number; starts_on: string; ends_on: string; archived_at: Date | null; time_zone: string; meeting_url: string | null;
 };
 type UploadedCourseFile = { buffer: Buffer; size: number; originalname: string };
 
@@ -49,7 +49,7 @@ export class ClassesService {
     const result = await query.query<ClassRow>(
       `SELECT classes.id, classes.teacher_id, classes.name, classes.track::text AS track, classes.format::text AS format,
               classes.school_stage::text AS school_stage, classes.capacity, classes.starts_on::text AS starts_on,
-              classes.ends_on::text AS ends_on, classes.archived_at, teacher_profiles.time_zone
+              classes.ends_on::text AS ends_on, classes.archived_at, teacher_profiles.time_zone, classes.meeting_url
        FROM classes JOIN teacher_profiles ON teacher_profiles.id = classes.teacher_id
        WHERE classes.id = $1`,
       [classId],
@@ -92,7 +92,7 @@ export class ClassesService {
     return {
       id: row.id, name: row.name, track: row.track, format: row.format, schoolStage: row.school_stage, capacity: row.capacity,
       memberCount: count.members, startsOn: row.starts_on, endsOn: row.ends_on, archived: row.archived_at !== null,
-      timeZone: row.time_zone, slots, nextSessionAt: count.next_session?.toISOString() ?? null,
+      timeZone: row.time_zone, slots, meetingUrl: row.meeting_url, nextSessionAt: count.next_session?.toISOString() ?? null,
       sessionsDone: count.done, sessionsTotal: count.total, unitCount: count.units,
     };
   }
@@ -246,9 +246,9 @@ export class ClassesService {
     const capacity = input.capacity ?? maxClassCapacity(input.track, input.format);
     const classId = await this.db.transaction(async (client) => {
       const inserted = await client.query<{ id: string }>(
-        `INSERT INTO classes (teacher_id, name, track, format, school_stage, capacity, starts_on, ends_on)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-        [profile.id, input.name, input.track, input.format, input.track === 'support' ? input.schoolStage : null, capacity, input.startsOn, input.endsOn],
+        `INSERT INTO classes (teacher_id, name, track, format, school_stage, capacity, starts_on, ends_on, meeting_url)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+        [profile.id, input.name, input.track, input.format, input.track === 'support' ? input.schoolStage : null, capacity, input.startsOn, input.endsOn, input.meetingUrl ?? null],
       );
       const id = inserted.rows[0]!.id;
       await this.replaceSlots(client, id, input.slots);
@@ -268,6 +268,12 @@ export class ClassesService {
       await this.replaceSlots(client, classId, input.slots);
       await this.generateSessions(client, await this.classRow(classId, client), input.slots);
     });
+    return this.detail(teacherUserId, classId);
+  }
+
+  async updateMeeting(teacherUserId: string, classId: string, meetingUrl: string | null): Promise<TeacherClassDetailResponse> {
+    await this.ownedClass(teacherUserId, classId);
+    await this.db.pool.query('UPDATE classes SET meeting_url = $2 WHERE id = $1', [classId, meetingUrl]);
     return this.detail(teacherUserId, classId);
   }
 
@@ -433,6 +439,7 @@ export class ClassesService {
     const classId = membership.rows[0]?.class_id;
     if (!classId) return { class: null, units: [] };
     const [summary, units] = await Promise.all([this.summary(await this.classRow(classId)), this.units(classId, false)]);
-    return { class: summary, units };
+    // The meeting link reaches students only through a lesson, once its join window is open.
+    return { class: { ...summary, meetingUrl: null }, units };
   }
 }

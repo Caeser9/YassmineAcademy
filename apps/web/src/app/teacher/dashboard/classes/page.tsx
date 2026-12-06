@@ -44,6 +44,7 @@ export default function TeacherClassesPage() {
   const [format, setFormat] = useState<ClassFormat>('group');
   const [stage, setStage] = useState<SchoolStage>('primary');
   const [capacity, setCapacity] = useState(10);
+  const [meetingUrl, setMeetingUrl] = useState('');
   const [schedule, setSchedule] = useState<ScheduleValue>({ startsOn: today(), endsOn: today(90), slots: [{ weekday: 2, startTime: '17:00', durationMinutes: 60 }] });
   const effectiveFormat: ClassFormat = track === 'support' ? 'group' : format;
   const max = maxClassCapacity(track, effectiveFormat);
@@ -62,7 +63,7 @@ export default function TeacherClassesPage() {
     try {
       const response = await apiFetch(`${apiBaseUrl}/v1/teacher/classes`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, track, format: effectiveFormat, schoolStage: track === 'support' ? stage : null, capacity: Math.min(capacity, max), ...schedule }),
+        body: JSON.stringify({ name, track, format: effectiveFormat, schoolStage: track === 'support' ? stage : null, capacity: Math.min(capacity, max), meetingUrl: meetingUrl.trim() || null, ...schedule }),
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) throw new Error(errorText(payload, 'The class could not be created.', dashboard.timeZone));
@@ -112,6 +113,9 @@ export default function TeacherClassesPage() {
             : <label>Format<select value={format} onChange={(event) => setFormat(event.target.value as ClassFormat)}><option value="group">Small group</option><option value="individual">One-to-one</option></select></label>}
           {max > 1 ? <label>Maximum students<input type="number" min={1} max={max} value={capacity} onChange={(event) => setCapacity(Number(event.target.value))} /></label> : <p className="teacher-muted class-form-note">One student only.</p>}
         </div>
+        <label>Meeting link <small>Optional now — a reusable Google Meet (or other https://) link for every session. Students get it 5 minutes before each session.</small>
+          <input type="url" value={meetingUrl} onChange={(event) => setMeetingUrl(event.target.value)} placeholder="https://meet.google.com/abc-defg-hij" />
+        </label>
         <fieldset className="class-choice">
           <legend>Dates and weekly times</legend>
           <ScheduleEditor idPrefix="new-class" value={schedule} onChange={setSchedule} timeZone={dashboard.timeZone} />

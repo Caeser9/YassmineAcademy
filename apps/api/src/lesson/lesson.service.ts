@@ -1,5 +1,5 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { getLessonMeetUrl, type HomeworkCreateInput, type LessonDetailResponse, type LessonKind, type LessonStatus, type StartMeetResponse, type StudentLearningResponse, type TeacherLessonUpdateInput, type VocabularyCreateInput } from '@yassmine/shared';
+import { lessonJoinWindow, LESSON_JOIN_LEAD_MINUTES, type HomeworkCreateInput, type LessonDetailResponse, type LessonKind, type LessonStatus, type StartMeetResponse, type StudentLearningResponse, type TeacherLessonUpdateInput, type VocabularyCreateInput } from '@yassmine/shared';
 import { Database } from '../db/database';
 import { EmailService } from '../auth/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -31,7 +31,7 @@ export class LessonService {
     const result = await this.db.pool.query<LessonRow>(
       `SELECT lessons.id, lessons.teacher_id, lessons.starts_at, lessons.ends_at, lessons.status::text AS status, lessons.kind::text AS kind,
               ${LESSON_LEVEL} AS level, ${LESSON_GOAL} AS goal, teacher_profiles.time_zone, teacher_profiles.cancellation_notice_hours,
-              lessons.video_url, lessons.shared_notes, lessons.private_notes, lessons.student_id,
+              COALESCE(lessons.video_url, lesson_class.meeting_url) AS video_url, lessons.shared_notes, lessons.private_notes, lessons.student_id,
               lesson_student.display_name AS student_name, ${LESSON_CONTACT_EMAIL} AS contact_email,
               lessons.class_id, lesson_class.name AS class_name
        FROM lessons
@@ -43,10 +43,6 @@ export class LessonService {
     const lesson = result.rows[0];
     if (!lesson) throw new NotFoundException({ error: { code: 'LESSON_NOT_FOUND', message: 'Lesson not found.' } });
 
-    if (!lesson.video_url) {
-      lesson.video_url = getLessonMeetUrl(lesson.id);
-      await this.db.pool.query('UPDATE lessons SET video_url = $1 WHERE id = $2 AND video_url IS NULL', [lesson.video_url, lesson.id]);
-    }
     return lesson;
   }
 
@@ -130,9 +126,12 @@ export class LessonService {
     const materials = isGuardian ? { homework: [], vocabulary: [] } : await this.materials(lessonId, isTeacher ? null : account.id);
     // Class sessions affect the whole group: only the teacher cancels them.
     const canCancel = lesson.status === 'scheduled' && (isTeacher || (!lesson.class_id && Date.now() <= this.cancellationDeadline(lesson)));
+    // Students and guardians get the meeting link only from 5 minutes before the start until the end.
+    const join = lessonJoinWindow(lesson.starts_at, lesson.ends_at);
+    const videoUrl = isTeacher || (join.open && lesson.status === 'scheduled') ? lesson.video_url : null;
     return {
       id: lesson.id, startsAt: lesson.starts_at.toISOString(), endsAt: lesson.ends_at.toISOString(), status: lesson.status, kind: lesson.kind,
-      level: lesson.level, goal: lesson.goal, teacherTimeZone: lesson.time_zone, videoUrl: lesson.video_url,
+      level: lesson.level, goal: lesson.goal, teacherTimeZone: lesson.time_zone, videoUrl, joinOpensAt: join.opensAt.toISOString(), classId: lesson.class_id,
       sharedNotes: isGuardian ? null : lesson.shared_notes,
       className: lesson.class_name,
       ...(isTeacher ? { privateNotes: lesson.private_notes } : {}),
@@ -145,6 +144,7 @@ export class LessonService {
     await this.assertTeacherOwner(lessonId, account);
     const lesson = await this.lessonRow(lessonId);
     if (lesson.status === 'cancelled') throw new ConflictException(cancelledLesson);
+    const storedLink = await this.db.pool.query<{ video_url: string | null }>('SELECT video_url FROM lessons WHERE id = $1', [lessonId]);
     const recording = input.outcome !== undefined || input.sharedNotes !== undefined || input.privateNotes !== undefined;
     if (recording && lesson.ends_at > new Date()) throw new ConflictException(notFinished);
 
@@ -156,7 +156,8 @@ export class LessonService {
        WHERE id = $1`,
       [
         lessonId,
-        input.videoUrl === undefined ? lesson.video_url : input.videoUrl,
+        // Only the lesson's own link is stored here; the class link stays on the class.
+        input.videoUrl === undefined ? storedLink.rows[0]?.video_url ?? null : input.videoUrl,
         status,
         input.sharedNotes === undefined ? lesson.shared_notes : input.sharedNotes,
         input.privateNotes === undefined ? lesson.private_notes : input.privateNotes,
@@ -172,8 +173,13 @@ export class LessonService {
       throw new ConflictException({ error: { code: 'LESSON_NOT_SCHEDULED', message: 'Google Meet can only be started for a scheduled lesson.' } });
     }
 
-    const meetUrl = lesson.video_url || getLessonMeetUrl(lessonId);
-    await this.db.pool.query('UPDATE lessons SET video_url = $1 WHERE id = $2', [meetUrl, lessonId]);
+    if (!lessonJoinWindow(lesson.starts_at, lesson.ends_at).open) {
+      throw new ConflictException({ error: { code: 'LESSON_NOT_OPEN', message: `You can start the lesson from ${LESSON_JOIN_LEAD_MINUTES} minutes before it begins.` } });
+    }
+    const meetUrl = lesson.video_url;
+    if (!meetUrl) {
+      throw new ConflictException({ error: { code: 'MEETING_LINK_MISSING', message: lesson.class_id ? 'Add the meeting link in the class settings first.' : 'Add a meeting link to this lesson first.' } });
+    }
 
     const teacherProfileResult = await this.db.pool.query<{ display_name: string }>(
       'SELECT display_name FROM teacher_profiles WHERE user_id = $1 LIMIT 1',

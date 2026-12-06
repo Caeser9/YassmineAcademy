@@ -4,7 +4,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import type { ZodTypeAny } from 'zod';
 import {
-  classCreateSchema, classMemberAddSchema, classScheduleSchema, courseUnitOrderSchema, courseUnitSchema,
+  classCreateSchema, classMeetingSchema, classMemberAddSchema, classScheduleSchema, courseUnitOrderSchema, courseUnitSchema,
   type ApiError, type ClassCandidatesResponse, type StudentCourseResponse, type TeacherClassDetailResponse, type TeacherClassesResponse,
 } from '@yassmine/shared';
 import { AuthService } from '../auth/auth.service';
@@ -56,6 +56,12 @@ export class TeacherClassesController {
   @Put('classes/:classId/schedule')
   async schedule(@Req() request: Request, @Param('classId') classId: string, @Body() body: unknown): Promise<TeacherClassDetailResponse> {
     return this.classes.updateSchedule(this.teacher(request), id(classId), parse(classScheduleSchema, body, 'Check the dates and weekly times.'));
+  }
+
+  @Put('classes/:classId/meeting')
+  async meeting(@Req() request: Request, @Param('classId') classId: string, @Body() body: unknown): Promise<TeacherClassDetailResponse> {
+    const { meetingUrl } = parse(classMeetingSchema, body, 'Paste an https:// meeting link.');
+    return this.classes.updateMeeting(this.teacher(request), id(classId), meetingUrl);
   }
 
   @Post('classes/:classId/archive')

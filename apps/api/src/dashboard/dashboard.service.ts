@@ -2,7 +2,7 @@ import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
-import type { LessonKind, LessonStatus, StudentDashboardLesson, StudentDashboardProfile, StudentDashboardResponse, StudentProfileInput, TeacherDashboardResponse, TeacherLessonOverview, TeacherLessonsResponse, TeacherStudentDetailResponse, TeacherStudentOverview } from '@yassmine/shared';
+import { lessonJoinWindow, type LessonKind, type LessonStatus, type StudentDashboardLesson, StudentDashboardProfile, StudentDashboardResponse, StudentProfileInput, TeacherDashboardResponse, TeacherLessonOverview, TeacherLessonsResponse, TeacherStudentDetailResponse, TeacherStudentOverview } from '@yassmine/shared';
 import { Database } from '../db/database';
 import { avatarDirectory, avatarPublicPrefix } from './avatar-storage';
 import { LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, lessonAudienceIncludes } from '../lesson/lesson.queries';
@@ -55,7 +55,7 @@ export class DashboardService {
     const direction = relation === 'upcoming' ? 'ASC' : 'DESC';
     const result = await this.db.pool.query<LessonRow>(
       `SELECT lessons.id, lessons.starts_at, lessons.ends_at, lessons.status::text AS status, lessons.kind::text AS kind,
-              ${LESSON_LEVEL} AS level, ${LESSON_GOAL} AS goal, lessons.video_url, lesson_class.name AS class_name,
+              ${LESSON_LEVEL} AS level, ${LESSON_GOAL} AS goal, COALESCE(lessons.video_url, lesson_class.meeting_url) AS video_url, lesson_class.name AS class_name,
               teacher_profiles.time_zone, teacher_profiles.cancellation_notice_hours
        FROM lessons
        JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
@@ -77,7 +77,9 @@ export class DashboardService {
         status: lesson.status,
         kind: lesson.kind,
         className: lesson.class_name,
-        videoUrl: lesson.video_url,
+        // The link is only sent from 5 minutes before the start until the end of the lesson.
+        videoUrl: lesson.status === 'scheduled' && lessonJoinWindow(lesson.starts_at, lesson.ends_at).open ? lesson.video_url : null,
+        joinOpensAt: lessonJoinWindow(lesson.starts_at, lesson.ends_at).opensAt.toISOString(),
         ...(relation === 'upcoming' ? {
           cancellationDeadline: cancellationDeadline.toISOString(),
           // Class sessions are cancelled by the teacher only.
