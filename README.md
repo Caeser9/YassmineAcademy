@@ -90,11 +90,11 @@ Le script crée une base jetable `yassmine_e2e` sur le serveur de `DATABASE_URL`
 
 ## Accès aux séances (bouton « Join lesson ») et notifications
 
-- **Lien de réunion par classe** : l'enseignante crée une fois une réunion réutilisable (Google Meet → *Nouvelle réunion → Créer une réunion pour plus tard*) et colle son lien dans l'onglet *Settings* de la classe (ou à la création). Une séance individuelle peut avoir son propre lien, qui remplace celui de la classe. Seuls les liens  sont acceptés. L'application ne fabrique plus de faux codes Meet (migration ).
+- **Lien de réunion par classe** : l'enseignante crée une fois une réunion réutilisable (Google Meet → *Nouvelle réunion → Créer une réunion pour plus tard*) et colle son lien dans l'onglet *Settings* de la classe (ou à la création). Une séance individuelle peut avoir son propre lien, qui remplace celui de la classe. Seuls les liens `https://` sont acceptés. L'application ne fabrique plus de faux codes Meet (migration `015`).
 - **Bouton « Join lesson »** (élève, parent d'un enfant) et **« Start lesson »** (enseignante) : actif de **5 minutes avant le début** jusqu'à la fin de la séance ; avant, il est grisé avec l'heure d'ouverture et un compte à rebours. Il apparaît sur la page de la séance, sur l'aperçu élève le jour de la séance et dans la liste du parent.
-- **Appliqué par l'API** : le lien n'est envoyé aux élèves et aux parents qu'à partir de 5 minutes avant le début ( dans le contrat partagé) ; avant,  vaut  et  indique l'heure d'ouverture. La page se recharge seule au moment où la fenêtre s'ouvre.  est refusé avant cette fenêtre ou sans lien.
+- **Appliqué par l'API** : le lien n'est envoyé aux élèves et aux parents qu'à partir de 5 minutes avant le début (`lessonJoinWindow` dans le contrat partagé) ; avant, `videoUrl` vaut `null` et `joinOpensAt` indique l'heure d'ouverture. La page se recharge seule au moment où la fenêtre s'ouvre. `start-meet` est refusé avant cette fenêtre ou sans lien.
 - **« Start lesson »** ouvre la réunion pour l'enseignante et prévient chaque élève : notification sur son tableau de bord et e-mail (aux parents pour un enfant).
-- La page  conserve l'historique des alertes, avec statut de lecture.
+- La page `/dashboard/notifications` conserve l'historique des alertes, avec statut de lecture.
 
 ## Responsables (guardians) et élèves mineurs
 
