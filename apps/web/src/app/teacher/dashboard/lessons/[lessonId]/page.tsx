@@ -3,9 +3,9 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { use, useCallback, useEffect, useState } from 'react';
-import type { ApiError, GoogleConnectionStatus, LessonDetailResponse, StartMeetResponse } from '@yassmine/shared';
+import type { ApiError, GoogleConnectionStatus, LessonDetailResponse } from '@yassmine/shared';
 import { formatTeacherDate, useTeacherDashboard } from '../../components/teacher-dashboard-provider';
-import { JoinLessonButton } from '../../../../components/join-lesson-button';
+import { StartLessonPanel } from '../../components/start-lesson-panel';
 
 const statusLabels: Record<LessonDetailResponse['status'], string> = { scheduled: 'Scheduled', cancelled: 'Cancelled', completed: 'Done', no_show: 'Absent' };
 
@@ -15,7 +15,6 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
   const [lesson, setLesson] = useState<LessonDetailResponse | null>(null);
   const [message, setMessage] = useState('Loading lesson…');
   const [saving, setSaving] = useState(false);
-  const [startingMeet, setStartingMeet] = useState(false);
   const [linkDraft, setLinkDraft] = useState<string | null>(null);
   const [google, setGoogle] = useState<GoogleConnectionStatus | null>(null);
   useEffect(() => { void apiFetch(`${apiBaseUrl}/v1/teacher/google`).then(async (r) => r.ok ? setGoogle(await r.json() as GoogleConnectionStatus) : undefined).catch(() => undefined); }, [apiBaseUrl]);
@@ -27,41 +26,7 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
 
   const load = () => void apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}`, { credentials: 'include' }).then(async (r) => { const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Lesson could not be loaded.'); return p as LessonDetailResponse; }).then((result) => { setLesson(result); setOutcome(result.status === 'completed' || result.status === 'no_show' ? result.status : 'pending'); setSharedNotes(result.sharedNotes ?? ''); setPrivateNotes(result.privateNotes ?? ''); }).catch((e: unknown) => setMessage(e instanceof Error ? e.message : 'Lesson could not be loaded.'));
   useEffect(load, [apiBaseUrl, lessonId]);
-  // While the Google Meet is being created, only the link is refreshed (notes being typed stay untouched).
-  const refreshLink = useCallback(() => { void apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}`).then(async (r) => r.ok ? await r.json() as LessonDetailResponse : null).then((fresh) => { if (fresh) setLesson((current) => current ? { ...current, videoUrl: fresh.videoUrl } : current); }).catch(() => undefined); }, [apiBaseUrl, lessonId]);
-
-  async function startMeet() {
-    setStartingMeet(true);
-    const tab = window.open('', '_blank');
-    try {
-      const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/start-meet`, { method: 'POST', credentials: 'include' });
-      const p: unknown = await r.json().catch(() => null);
-      if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'The lesson could not be started.');
-      const result = p as StartMeetResponse;
-      if (tab) { tab.opener = null; tab.location.href = result.meetUrl; } else window.open(result.meetUrl, '_blank', 'noopener,noreferrer');
-      setLesson((current) => current ? { ...current, videoUrl: result.meetUrl, studentsNotifiedAt: result.notifiedAt } : current);
-      setMessage(!result.notified ? 'Meeting reopened. Your students were already notified, so nothing was sent again.'
-        : result.emailSent ? 'Lesson started: your students were notified by email and on their dashboard.' : 'Lesson started: your students were notified on their dashboard.');
-    } catch (e) {
-      tab?.close();
-      setMessage(e instanceof Error ? e.message : 'The lesson could not be started.');
-    } finally {
-      setStartingMeet(false);
-    }
-  }
-
-  async function resendNotification() {
-    if (!window.confirm('Send the notification and email to your students again?')) return;
-    setStartingMeet(true);
-    try {
-      const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/resend-notification`, { method: 'POST' });
-      const p: unknown = await r.json().catch(() => null);
-      if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'The notification could not be sent.');
-      const result = p as StartMeetResponse;
-      setLesson((current) => current ? { ...current, studentsNotifiedAt: result.notifiedAt } : current);
-      setMessage('Your students were notified again.');
-    } catch (e) { setMessage(e instanceof Error ? e.message : 'The notification could not be sent.'); } finally { setStartingMeet(false); }
-  }
+  const patchLesson = useCallback((patch: Partial<LessonDetailResponse>) => setLesson((current) => current ? { ...current, ...patch } : current), []);
 
   async function saveLink(event: React.FormEvent) {
     event.preventDefault();
@@ -96,16 +61,7 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
       <article className="teacher-meet-panel">
         <p className="dashboard-card-label">Online classroom</p>
         <h2>Start the lesson</h2>
-        <JoinLessonButton startsAt={lesson.startsAt} endsAt={lesson.endsAt} status={lesson.status} url={lesson.videoUrl} timeZone={viewerTimeZone}
-          onWindowOpen={google?.connected && google.creationMode === 'automatic' ? refreshLink : undefined}
-          onStart={() => void startMeet()} starting={startingMeet}
-          missingLinkHint={google?.connected ? undefined : 'Connect your Google account on the Classes page, or add a fixed link, to start the lesson.'} />
-        {lesson.studentsNotifiedAt && lesson.status === 'scheduled' && !finished
-          ? <p className="meet-notified" role="status">
-              <span aria-hidden="true">✓</span> Students notified at {new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: viewerTimeZone }).format(new Date(lesson.studentsNotifiedAt))}. Clicking Start lesson again only reopens the meeting.
-              {' '}<button className="link-button" type="button" disabled={startingMeet} onClick={() => void resendNotification()}>Resend notification</button>
-            </p>
-          : null}
+        <StartLessonPanel lesson={lesson} google={google} apiBaseUrl={apiBaseUrl} timeZone={viewerTimeZone} onChange={patchLesson} onMessage={setMessage} />
         <div className="meeting-link">
           <p className="dashboard-card-label">Meeting link</p>
           {lesson.videoUrl ? <p><a href={lesson.videoUrl} target="_blank" rel="noopener noreferrer">{lesson.videoUrl}</a></p>

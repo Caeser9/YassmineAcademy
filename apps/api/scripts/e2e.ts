@@ -534,6 +534,10 @@ async function run() {
     await db.query("UPDATE lessons SET starts_at = now() + interval '320 days', ends_at = now() + interval '320 days 1 hour' WHERE id = $1", [soon!.id]);
     await db.query("UPDATE lessons SET starts_at = now() + interval '3 minutes', ends_at = now() + interval '63 minutes' WHERE id = $1", [later!.id]);
     await new Promise((resolve) => setTimeout(resolve, 2_500));
+    const overview = await teacher.call('GET', '/teacher/dashboard');
+    assert.equal(overview.body.nextLesson?.id, later!.id, 'overview shows the very next session');
+    await db.query("UPDATE lessons SET starts_at = now() - interval '2 minutes' WHERE id = $1", [later!.id]);
+    assert.equal((await teacher.call('GET', '/teacher/dashboard')).body.nextLesson?.id, later!.id, 'still shown once in progress');
     const waiting = await studentB.call('GET', `/lessons/${later!.id}`);
     assert.equal(waiting.body.videoUrl, null, 'no link before the teacher starts');
     assert.equal(waiting.body.waitsForTeacher, true, 'student waits for the teacher');
@@ -551,6 +555,45 @@ async function run() {
     assert.equal(fakeGoogle.revokes, 1, 'access revoked at Google');
     await db.query("UPDATE lessons SET starts_at = now() + interval '320 days', ends_at = now() + interval '320 days 1 hour' WHERE id = $1", [soon!.id]);
     expectStatus(await teacher.call('DELETE', `/teacher/classes/${created.body.class.id}/members/${ids.studentB}`), 200, 'B leaves the class');
+  });
+
+  await step('teacher overview: upcoming sessions are searchable, filterable and paged', async () => {
+    type Overview = { id: string; classId: string | null; studentName: string; startsAt: string };
+    const all = await teacher.call('GET', '/teacher/lessons/upcoming?pageSize=5');
+    expectStatus(all, 200, 'upcoming page');
+    assert.equal(all.body.total, (await teacher.call('GET', '/teacher/dashboard')).body.upcomingCount, 'same count as the overview');
+    assert.ok(all.body.total > 5, 'enough sessions to page');
+    assert.equal(all.body.lessons.length, 5);
+    const second = await teacher.call('GET', '/teacher/lessons/upcoming?pageSize=5&page=2');
+    const firstIds = new Set((all.body.lessons as Overview[]).map((lesson) => lesson.id));
+    assert.ok((second.body.lessons as Overview[]).every((lesson) => !firstIds.has(lesson.id)), 'pages do not overlap');
+    assert.ok(all.body.lessons[4].startsAt <= second.body.lessons[0].startsAt, 'start order across pages');
+    assert.ok((all.body.classes as { name: string }[]).some((item) => item.name === 'Primary group'), 'class filter options');
+
+    const classes = await teacher.call('GET', '/teacher/lessons/upcoming?type=class&pageSize=50');
+    assert.ok((classes.body.lessons as Overview[]).every((lesson) => lesson.classId), 'class sessions only');
+    const individual = await teacher.call('GET', '/teacher/lessons/upcoming?type=individual&pageSize=50');
+    assert.ok((individual.body.lessons as Overview[]).every((lesson) => !lesson.classId), 'individual lessons only');
+    assert.equal(classes.body.total + individual.body.total, all.body.total);
+
+    const oneClass = await teacher.call('GET', `/teacher/lessons/upcoming?classId=${supportClass.class.id}&pageSize=50`);
+    assert.ok(oneClass.body.total > 0 && (oneClass.body.lessons as Overview[]).every((lesson) => lesson.classId === supportClass.class.id), 'one class');
+    const byName = await teacher.call('GET', '/teacher/lessons/upcoming?q=primary&pageSize=50');
+    assert.equal(byName.body.total, oneClass.body.total, 'search by class name, case-insensitive');
+    const byMember = await teacher.call('GET', '/teacher/lessons/upcoming?q=Lina&pageSize=50');
+    assert.ok(byMember.body.total > 0 && (byMember.body.lessons as Overview[]).every((lesson) => lesson.classId === supportClass.class.id), 'search by class member');
+    assert.equal((await teacher.call('GET', '/teacher/lessons/upcoming?q=%25')).body.total, 0, '% is not a wildcard');
+    assert.equal((await teacher.call('GET', '/teacher/lessons/upcoming?q=nobody-matches-this')).body.total, 0);
+
+    const from = new Date(Date.now() + 100 * 86_400_000).toISOString();
+    const late = await teacher.call('GET', `/teacher/lessons/upcoming?from=${encodeURIComponent(from)}&pageSize=50`);
+    assert.ok((late.body.lessons as Overview[]).every((lesson) => lesson.startsAt >= from), 'period filter');
+    assert.ok(late.body.total < all.body.total);
+
+    expectStatus(await teacher.call('GET', '/teacher/lessons/upcoming?pageSize=500'), 400, 'page size capped');
+    expectStatus(await teacher.call('GET', '/teacher/lessons/upcoming?type=other'), 400, 'unknown type');
+    expectStatus(await teacher.call('GET', '/teacher/lessons/upcoming?classId=not-a-uuid'), 400, 'bad class id');
+    expectStatus(await studentA.call('GET', '/teacher/lessons/upcoming'), 401, 'teacher only');
   });
 
   await step('a student is in one class at a time; leaving frees the seat', async () => {

@@ -193,7 +193,31 @@ export type TeacherDashboardResponse = {
   activeStudents: number;
   completedAssessments: number;
   upcomingLessons: TeacherLessonOverview[];
+  /** Number of scheduled sessions not finished yet (the list holds at most 20). */
+  upcomingCount: number;
+  /** The very next scheduled session, including one already in progress. */
+  nextLesson: TeacherLessonOverview | null;
   recentStudents: TeacherStudentOverview[];
+};
+/** Search, filters and page of the teacher's upcoming sessions (GET /teacher/lessons/upcoming). */
+export const teacherUpcomingQuerySchema = z.object({
+  q: z.string().trim().max(80).optional().transform((value) => value || undefined),
+  type: z.enum(['all', 'class', 'individual']).default('all'),
+  classId: z.string().uuid().optional(),
+  /** Period boundaries computed by the browser in the viewer's time zone. */
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
+  page: z.coerce.number().int().min(1).max(1000).default(1),
+  pageSize: z.coerce.number().int().min(5).max(50).default(10),
+}).strict();
+export type TeacherUpcomingQuery = z.input<typeof teacherUpcomingQuerySchema>;
+export type TeacherUpcomingLessonsResponse = {
+  lessons: TeacherLessonOverview[];
+  total: number;
+  page: number;
+  pageSize: number;
+  /** Classes that have upcoming sessions, for the filter. */
+  classes: { id: string; name: string }[];
 };
 export type TeacherLessonsResponse = { upcomingLessons: TeacherLessonOverview[]; pastLessons: TeacherLessonOverview[] };
 

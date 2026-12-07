@@ -2,11 +2,12 @@ import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
-import { lessonJoinWindow, type LessonKind, type LessonStatus, type StudentDashboardLesson, StudentDashboardProfile, StudentDashboardResponse, StudentProfileInput, TeacherDashboardResponse, TeacherLessonOverview, TeacherLessonsResponse, TeacherStudentDetailResponse, TeacherStudentOverview } from '@yassmine/shared';
+import { lessonJoinWindow, type LessonKind, type LessonStatus, type StudentDashboardLesson, StudentDashboardProfile, StudentDashboardResponse, StudentProfileInput, TeacherDashboardResponse, TeacherLessonOverview, TeacherLessonsResponse, TeacherStudentDetailResponse, TeacherStudentOverview, TeacherUpcomingLessonsResponse, teacherUpcomingQuerySchema } from '@yassmine/shared';
 import { Database } from '../db/database';
 import { avatarDirectory, avatarPublicPrefix } from './avatar-storage';
 import { LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, lessonAudienceIncludes } from '../lesson/lesson.queries';
 
+type TeacherUpcomingQueryParsed = ReturnType<typeof teacherUpcomingQuerySchema.parse>;
 type StudentAccount = { id: string; email: string };
 type ProfileRow = StudentDashboardProfile;
 type LessonRow = {
@@ -224,11 +225,22 @@ export class DashboardService {
     }));
   }
 
-  private async teacherLessons(teacherId: string, relation: 'upcoming' | 'past', studentId?: string): Promise<TeacherLessonOverview[]> {
-    const filter = relation === 'upcoming'
+  /** The overviews of the given lessons, in start order. */
+  private teacherLessonsByIds(teacherId: string, ids: string[]) {
+    return this.teacherLessons(teacherId, 'ids', undefined, ids);
+  }
+
+  private async teacherLessons(teacherId: string, relation: 'upcoming' | 'past' | 'next' | 'ids', studentId?: string, ids?: string[]): Promise<TeacherLessonOverview[]> {
+    const filter = relation === 'ids'
+      ? 'lessons.id = ANY($3::uuid[])'
+      : relation === 'upcoming'
       ? "lessons.status = 'scheduled' AND lessons.starts_at > now()"
-      : "lessons.status <> 'cancelled' AND lessons.starts_at <= now()";
-    const direction = relation === 'upcoming' ? 'ASC' : 'DESC';
+      : relation === 'next'
+        // Not finished yet: a session in progress can still be started.
+        ? "lessons.status = 'scheduled' AND lessons.ends_at > now()"
+        : "lessons.status <> 'cancelled' AND lessons.starts_at <= now()";
+    const direction = relation === 'past' ? 'DESC' : 'ASC';
+    const limit = relation === 'next' ? 1 : relation === 'ids' ? 50 : 20;
     const result = await this.db.pool.query<{
       id: string; starts_at: Date; ends_at: Date; student_id: string | null; student_name: string | null; student_email: string | null;
       estimated_level: TeacherLessonOverview['estimatedLevel']; goal: string; status: LessonStatus; kind: LessonKind;
@@ -243,8 +255,8 @@ export class DashboardService {
        WHERE lessons.teacher_id = $1 AND (lessons.student_id IS NOT NULL OR lessons.class_id IS NOT NULL) AND ${filter}
          AND ($2::uuid IS NULL OR ${lessonAudienceIncludes('$2')})
        ORDER BY lessons.starts_at ${direction}
-       LIMIT 20`,
-      [teacherId, studentId ?? null],
+       LIMIT ${limit}`,
+      relation === 'ids' ? [teacherId, null, ids] : [teacherId, studentId ?? null],
     );
     return result.rows.map((lesson) => ({
       id: lesson.id,
@@ -261,12 +273,55 @@ export class DashboardService {
     }));
   }
 
+  /**
+   * One page of the teacher's upcoming sessions (not finished yet), with search and filters.
+   * The search matches the class name, the student of an individual lesson, and the current
+   * members of a class.
+   */
+  async teacherUpcomingPage(teacherUserId: string, query: TeacherUpcomingQueryParsed): Promise<TeacherUpcomingLessonsResponse | null> {
+    const profile = await this.teacherProfileId(teacherUserId);
+    if (!profile) return null;
+    const params: unknown[] = [profile.id];
+    const where = [`lessons.teacher_id = $1`, `lessons.status = 'scheduled'`, `lessons.ends_at > now()`, `(lessons.student_id IS NOT NULL OR lessons.class_id IS NOT NULL)`];
+    const add = (value: unknown) => { params.push(value); return `$${params.length}`; };
+    if (query.type === 'class') where.push('lessons.class_id IS NOT NULL');
+    if (query.type === 'individual') where.push('lessons.class_id IS NULL');
+    if (query.classId) where.push(`lessons.class_id = ${add(query.classId)}::uuid`);
+    if (query.from) where.push(`lessons.starts_at >= ${add(query.from)}::timestamptz`);
+    if (query.to) where.push(`lessons.starts_at < ${add(query.to)}::timestamptz`);
+    if (query.q) {
+      // Literal search: % and _ typed by the teacher are not wildcards.
+      const pattern = add(`%${query.q.replace(/[\\%_]/g, (character) => `\\${character}`)}%`);
+      const person = (alias: string) => `concat_ws(' ', ${alias}.display_name, ${alias}.first_name, ${alias}.last_name, ${alias}.email) ILIKE ${pattern}`;
+      where.push(`(lesson_class.name ILIKE ${pattern} OR ${person('lesson_student')} OR trial_details.email ILIKE ${pattern}
+        OR EXISTS (SELECT 1 FROM class_members JOIN users member ON member.id = class_members.student_id
+                   WHERE class_members.class_id = lessons.class_id AND class_members.left_at IS NULL AND ${person('member')}))`);
+    }
+    const filter = where.join(' AND ');
+    const offset = (query.page - 1) * query.pageSize;
+    const [rows, count, classes] = await Promise.all([
+      this.db.pool.query<{ id: string }>(
+        `SELECT lessons.id FROM lessons ${LESSON_CONTEXT_JOINS} WHERE ${filter} ORDER BY lessons.starts_at, lessons.id LIMIT ${query.pageSize} OFFSET ${offset}`, params),
+      this.db.pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM lessons ${LESSON_CONTEXT_JOINS} WHERE ${filter}`, params),
+      this.db.pool.query<{ id: string; name: string }>(
+        `SELECT DISTINCT classes.id, classes.name FROM classes JOIN lessons ON lessons.class_id = classes.id
+         WHERE classes.teacher_id = $1 AND lessons.status = 'scheduled' AND lessons.ends_at > now() ORDER BY classes.name`, [profile.id]),
+    ]);
+    const lessons = rows.rows.length ? await this.teacherLessonsByIds(profile.id, rows.rows.map((row) => row.id)) : [];
+    return { lessons, total: count.rows[0]?.total ?? 0, page: query.page, pageSize: query.pageSize, classes: classes.rows };
+  }
+
   async teacherDashboard(teacherUserId: string): Promise<TeacherDashboardResponse | null> {
     const profile = await this.teacherProfileId(teacherUserId);
     if (!profile) return null;
-    const [students, upcomingLessons] = await Promise.all([
+    const [students, upcomingLessons, [nextLesson], upcomingCount] = await Promise.all([
       this.teacherStudents(teacherUserId),
       this.teacherLessons(profile.id, 'upcoming'),
+      this.teacherLessons(profile.id, 'next'),
+      this.db.pool.query<{ total: number }>(
+        "SELECT count(*)::int AS total FROM lessons WHERE teacher_id = $1 AND status = 'scheduled' AND ends_at > now() AND (student_id IS NOT NULL OR class_id IS NOT NULL)",
+        [profile.id],
+      ),
     ]);
     return {
       teacherName: profile.display_name,
@@ -274,6 +329,8 @@ export class DashboardService {
       activeStudents: students.length,
       completedAssessments: students.filter((student) => student.assessmentCompletedAt !== null).length,
       upcomingLessons,
+      upcomingCount: upcomingCount.rows[0]?.total ?? 0,
+      nextLesson: nextLesson ?? null,
       recentStudents: students.slice(0, 5),
     };
   }
