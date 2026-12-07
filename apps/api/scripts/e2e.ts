@@ -155,6 +155,10 @@ function totpNow(secret: string, offset = 0) {
   return String((digest.readUInt32BE(index) & 0x7fffffff) % 1_000_000).padStart(6, '0');
 }
 
+function emailCountTo(address: string) {
+  return readdirSync(outbox).filter((file) => (JSON.parse(readFileSync(join(outbox, file), 'utf8')) as { to: string }).to === address).length;
+}
+
 function latestEmailTo(address: string) {
   const files = readdirSync(outbox).sort().reverse();
   for (const file of files) {
@@ -423,11 +427,30 @@ async function run() {
     assert.equal(dashboard.body.upcomingLessons.find((lesson: { id: string }) => lesson.id === nextSession)?.videoUrl, 'https://meet.google.com/abc-defg-hij');
   });
 
-  await step('Google Meet notifies the class members', async () => {
-    expectStatus(await teacher.call('POST', `/lessons/${nextSession}/start-meet`), 200, 'start meet');
-    const notifications = await studentA.call('GET', '/notifications');
-    assert.ok(notifications.body.notifications.some((item: { lessonId: string }) => item.lessonId === nextSession));
+  await step('Google Meet notifies the class members, once per session', async () => {
+    const meetNotifications = async () => (await studentA.call('GET', '/notifications')).body.notifications.filter((item: { lessonId: string }) => item.lessonId === nextSession).length;
+    expectStatus(await teacher.call('POST', `/lessons/${nextSession}/resend-notification`), 409, 'nothing to resend before the start');
+    const first = await teacher.call('POST', `/lessons/${nextSession}/start-meet`);
+    expectStatus(first, 200, 'start meet');
+    assert.equal(first.body.notified, true); assert.ok(first.body.notifiedAt);
+    assert.equal(await meetNotifications(), 1);
     assert.ok(latestEmailTo('student-a@e2e.test'), 'email to the student');
+    const emails = emailCountTo('student-a@e2e.test');
+    // Clicking "Start lesson" again (or twice at once) only reopens the meeting.
+    const again = await Promise.all([teacher.call('POST', `/lessons/${nextSession}/start-meet`), teacher.call('POST', `/lessons/${nextSession}/start-meet`)]);
+    for (const response of again) { expectStatus(response, 200, 'reopen'); assert.equal(response.body.notified, false); assert.equal(response.body.meetUrl, first.body.meetUrl); }
+    assert.equal(await meetNotifications(), 1, 'no second notification');
+    assert.equal(emailCountTo('student-a@e2e.test'), emails, 'no second email');
+    assert.equal((await teacher.call('GET', `/lessons/${nextSession}`)).body.studentsNotifiedAt, first.body.notifiedAt, 'teacher sees when');
+    assert.equal((await studentA.call('GET', `/lessons/${nextSession}`)).body.studentsNotifiedAt, undefined, 'teacher only');
+    // Resending on purpose: refused right after, allowed after 2 minutes, teacher only.
+    expectStatus(await teacher.call('POST', `/lessons/${nextSession}/resend-notification`), 409, 'too soon');
+    await db.query("UPDATE lessons SET students_notified_at = now() - interval '3 minutes' WHERE id = $1", [nextSession]);
+    expectStatus(await studentA.call('POST', `/lessons/${nextSession}/resend-notification`), 403, 'student cannot resend');
+    const resent = await teacher.call('POST', `/lessons/${nextSession}/resend-notification`);
+    expectStatus(resent, 200, 'resend'); assert.equal(resent.body.notified, true);
+    assert.equal(await meetNotifications(), 2, 'resent notification');
+    assert.equal(emailCountTo('student-a@e2e.test'), emails + 1, 'resent email');
     // Put the session back in the future so later steps can use the time slot.
     await db.query("UPDATE lessons SET starts_at = now() + interval '200 days', ends_at = now() + interval '200 days 1 hour' WHERE id = $1", [nextSession]);
   });
@@ -500,6 +523,29 @@ async function run() {
     assert.equal(fakeGoogle.inserts, 1, 'exactly one meeting per session');
     assert.equal((await studentB.call('GET', `/lessons/${later!.id}`)).body.videoUrl, null, 'later sessions stay closed');
     expectStatus(await teacher.call('POST', `/lessons/${soon!.id}/start-meet`), 200, 'teacher starts');
+    assert.equal(after.body.creationMode, 'automatic', 'automatic by default');
+
+    // Manual mode: nothing is created before the teacher clicks "Start lesson".
+    expectStatus(await studentB.call('PUT', '/teacher/google/mode', { creationMode: 'manual' }), 401, 'student cannot change the mode');
+    expectStatus(await teacher.call('PUT', '/teacher/google/mode', { creationMode: 'sometimes' }), 400, 'unknown mode');
+    const manual = await teacher.call('PUT', '/teacher/google/mode', { creationMode: 'manual' });
+    expectStatus(manual, 200, 'manual mode'); assert.equal(manual.body.creationMode, 'manual');
+    // Free the slot first (one teacher, one session at a time).
+    await db.query("UPDATE lessons SET starts_at = now() + interval '320 days', ends_at = now() + interval '320 days 1 hour' WHERE id = $1", [soon!.id]);
+    await db.query("UPDATE lessons SET starts_at = now() + interval '3 minutes', ends_at = now() + interval '63 minutes' WHERE id = $1", [later!.id]);
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    const waiting = await studentB.call('GET', `/lessons/${later!.id}`);
+    assert.equal(waiting.body.videoUrl, null, 'no link before the teacher starts');
+    assert.equal(waiting.body.waitsForTeacher, true, 'student waits for the teacher');
+    const dashboardWaiting = (await studentB.call('GET', '/dashboard/student')).body.upcomingLessons.find((lesson: { id: string }) => lesson.id === later!.id);
+    assert.equal(dashboardWaiting?.waitsForTeacher, true, 'dashboard also says waiting');
+    assert.equal(fakeGoogle.inserts, 1, 'background job does nothing in manual mode');
+    const started = await teacher.call('POST', `/lessons/${later!.id}/start-meet`);
+    expectStatus(started, 200, 'teacher starts in manual mode');
+    assert.equal(fakeGoogle.inserts, 2, 'Meet created on Start lesson');
+    const joined = await studentB.call('GET', `/lessons/${later!.id}`);
+    assert.equal(joined.body.videoUrl, fakeMeetUrl, 'student can join after the start'); assert.equal(joined.body.waitsForTeacher, false);
+    await db.query("UPDATE lessons SET starts_at = now() + interval '330 days', ends_at = now() + interval '330 days 1 hour' WHERE id = $1", [later!.id]);
     const disconnected = await teacher.call('DELETE', '/teacher/google');
     expectStatus(disconnected, 200, 'disconnect'); assert.equal(disconnected.body.connected, false);
     assert.equal(fakeGoogle.revokes, 1, 'access revoked at Google');

@@ -13,7 +13,7 @@ type LessonRow = {
   level: LessonDetailResponse['level']; goal: string; time_zone: string; cancellation_notice_hours: number;
   video_url: string | null; shared_notes: string | null; private_notes: string | null;
   student_id: string | null; student_name: string | null; contact_email: string | null;
-  class_id: string | null; class_name: string | null;
+  class_id: string | null; class_name: string | null; students_notified_at: Date | null;
 };
 
 const notFinished = { error: { code: 'LESSON_NOT_FINISHED', message: 'Attendance and lesson notes can be recorded after the lesson ends.' } };
@@ -35,7 +35,7 @@ export class LessonService {
               ${LESSON_LEVEL} AS level, ${LESSON_GOAL} AS goal, teacher_profiles.time_zone, teacher_profiles.cancellation_notice_hours,
               COALESCE(lessons.video_url, lesson_class.meeting_url) AS video_url, lessons.shared_notes, lessons.private_notes, lessons.student_id,
               lesson_student.display_name AS student_name, ${LESSON_CONTACT_EMAIL} AS contact_email,
-              lessons.class_id, lesson_class.name AS class_name
+              lessons.class_id, lesson_class.name AS class_name, lessons.students_notified_at
        FROM lessons
        JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
        ${LESSON_CONTEXT_JOINS}
@@ -121,7 +121,8 @@ export class LessonService {
 
   async detail(lessonId: string, account: Account): Promise<LessonDetailResponse> {
     let lesson = await this.lessonRow(lessonId);
-    // From 5 minutes before the start, make sure the Google Meet exists (created on demand if the background job has not run yet).
+    // From 5 minutes before the start, make sure the Google Meet exists (created on demand if the background job has not run yet;
+    // in manual mode this does nothing: the teacher creates it by starting the lesson).
     if (!lesson.video_url && lesson.status === 'scheduled' && lessonJoinWindow(lesson.starts_at, lesson.ends_at).open && await this.google.ensureLessonLink(lessonId)) {
       lesson = await this.lessonRow(lessonId);
     }
@@ -135,12 +136,13 @@ export class LessonService {
     // Students and guardians get the meeting link only from 5 minutes before the start until the end.
     const join = lessonJoinWindow(lesson.starts_at, lesson.ends_at);
     const videoUrl = isTeacher || (join.open && lesson.status === 'scheduled') ? lesson.video_url : null;
+    const waitsForTeacher = !lesson.video_url && lesson.status === 'scheduled' && await this.google.creationMode(lesson.teacher_id) === 'manual';
     return {
       id: lesson.id, startsAt: lesson.starts_at.toISOString(), endsAt: lesson.ends_at.toISOString(), status: lesson.status, kind: lesson.kind,
-      level: lesson.level, goal: lesson.goal, teacherTimeZone: lesson.time_zone, videoUrl, joinOpensAt: join.opensAt.toISOString(), classId: lesson.class_id,
+      level: lesson.level, goal: lesson.goal, teacherTimeZone: lesson.time_zone, videoUrl, joinOpensAt: join.opensAt.toISOString(), waitsForTeacher, classId: lesson.class_id,
       sharedNotes: isGuardian ? null : lesson.shared_notes,
       className: lesson.class_name,
-      ...(isTeacher ? { privateNotes: lesson.private_notes } : {}),
+      ...(isTeacher ? { privateNotes: lesson.private_notes, studentsNotifiedAt: lesson.students_notified_at?.toISOString() ?? null } : {}),
       ...(isTeacher && lesson.student_id ? { student: { id: lesson.student_id, name: lesson.student_name ?? lesson.contact_email ?? 'Student', email: lesson.contact_email ?? '' } } : {}),
       ...materials, canCancel,
     };
@@ -172,7 +174,50 @@ export class LessonService {
     return this.detail(lessonId, account);
   }
 
+  /**
+   * "Start lesson": makes sure the meeting exists and tells the students, once per session.
+   * Clicking again only returns the link; resendMeetNotification tells them again on purpose.
+   */
   async startMeet(lessonId: string, account: Account): Promise<StartMeetResponse> {
+    const { lesson, meetUrl } = await this.openMeeting(lessonId, account);
+    // Atomic claim: of two simultaneous clicks, only one sends the notifications.
+    const claimed = await this.db.pool.query<{ students_notified_at: Date }>(
+      'UPDATE lessons SET students_notified_at = now() WHERE id = $1 AND students_notified_at IS NULL RETURNING students_notified_at',
+      [lessonId],
+    );
+    if (!claimed.rowCount) {
+      return {
+        success: true, meetUrl, emailSent: false, notified: false, notifiedAt: lesson.students_notified_at?.toISOString() ?? null,
+        message: 'Meeting reopened. Your students were already notified.',
+      };
+    }
+    try {
+      return await this.notifyStudents(lesson, meetUrl, account, claimed.rows[0]!.students_notified_at);
+    } catch (error) {
+      // Nothing could be sent: the next click tries again.
+      await this.db.pool.query('UPDATE lessons SET students_notified_at = NULL WHERE id = $1', [lessonId]);
+      throw error;
+    }
+  }
+
+  /** Tells the students again (the teacher asked for it). At most once every 2 minutes. */
+  async resendMeetNotification(lessonId: string, account: Account): Promise<StartMeetResponse> {
+    const { lesson, meetUrl } = await this.openMeeting(lessonId, account, { createLink: false });
+    const claimed = await this.db.pool.query<{ students_notified_at: Date }>(
+      `UPDATE lessons SET students_notified_at = now()
+       WHERE id = $1 AND students_notified_at IS NOT NULL AND students_notified_at < now() - interval '2 minutes'
+       RETURNING students_notified_at`,
+      [lessonId],
+    );
+    if (!claimed.rowCount) {
+      throw new ConflictException({ error: { code: lesson.students_notified_at ? 'NOTIFICATION_TOO_RECENT' : 'LESSON_NOT_STARTED', message: lesson.students_notified_at
+        ? 'Your students were notified less than 2 minutes ago. Wait a moment before sending again.'
+        : 'Start the lesson first: your students are notified at that moment.' } });
+    }
+    return this.notifyStudents(lesson, meetUrl, account, claimed.rows[0]!.students_notified_at);
+  }
+
+  private async openMeeting(lessonId: string, account: Account, options: { createLink: boolean } = { createLink: true }) {
     await this.assertTeacherOwner(lessonId, account);
     const lesson = await this.lessonRow(lessonId);
     if (lesson.status !== 'scheduled') {
@@ -182,10 +227,15 @@ export class LessonService {
     if (!lessonJoinWindow(lesson.starts_at, lesson.ends_at).open) {
       throw new ConflictException({ error: { code: 'LESSON_NOT_OPEN', message: `You can start the lesson from ${LESSON_JOIN_LEAD_MINUTES} minutes before it begins.` } });
     }
-    const meetUrl = lesson.video_url ?? await this.google.ensureLessonLink(lessonId);
+    const meetUrl = lesson.video_url ?? (options.createLink ? await this.google.ensureLessonLink(lessonId, 'teacher') : null);
     if (!meetUrl) {
       throw new ConflictException({ error: { code: 'MEETING_LINK_MISSING', message: 'No meeting link: connect your Google account (Classes page) to create Google Meet links automatically, or add a fixed link in the class settings.' } });
     }
+    return { lesson, meetUrl };
+  }
+
+  private async notifyStudents(lesson: LessonRow, meetUrl: string, account: Account, notifiedAt: Date): Promise<StartMeetResponse> {
+    const lessonId = lesson.id;
 
     const teacherProfileResult = await this.db.pool.query<{ display_name: string }>(
       'SELECT display_name FROM teacher_profiles WHERE user_id = $1 LIMIT 1',
@@ -244,6 +294,8 @@ export class LessonService {
       meetUrl,
       emailSent,
       notificationId,
+      notified: true,
+      notifiedAt: notifiedAt.toISOString(),
       message: emailSent
         ? 'Réunion Google Meet lancée avec succès ! L\'élève a reçu un email et une notification.'
         : 'Réunion Google Meet lancée avec succès ! La notification a été enregistrée sur le tableau de bord.',

@@ -13,7 +13,7 @@ function LessonRow({ lesson, viewerTimeZone, canAct, onCancel, onWindowOpen }: {
     <div>
       <strong>{formatGuardianDate(lesson.startsAt, viewerTimeZone)}</strong>
       <span>{lesson.className ? `${lesson.className} · ` : ''}{Math.round((new Date(lesson.endsAt).getTime() - new Date(lesson.startsAt).getTime()) / 60_000)} min{today ? ' · Today' : ''}</span>
-      {today && onWindowOpen ? <JoinLessonButton compact startsAt={lesson.startsAt} endsAt={lesson.endsAt} status={lesson.status} url={lesson.videoUrl} timeZone={viewerTimeZone} onWindowOpen={onWindowOpen} /> : null}
+      {today && onWindowOpen ? <JoinLessonButton compact startsAt={lesson.startsAt} endsAt={lesson.endsAt} status={lesson.status} url={lesson.videoUrl} timeZone={viewerTimeZone} onWindowOpen={onWindowOpen} waitsForTeacher={lesson.waitsForTeacher} /> : null}
     </div>
     {canAct && lesson.canCancel ? <button className="text-button" type="button" onClick={() => onCancel(lesson.id)}>Cancel</button> : null}
   </li>;

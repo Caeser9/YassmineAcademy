@@ -19,6 +19,8 @@ const migrations = [
   { version: '014_classes_and_courses', file: '014_classes_and_courses.sql' },
   { version: '015_class_meeting_links', file: '015_class_meeting_links.sql' },
   { version: '016_google_meet_automation', file: '016_google_meet_automation.sql' },
+  { version: '017_google_meet_creation_mode', file: '017_google_meet_creation_mode.sql' },
+  { version: '018_lesson_students_notified', file: '018_lesson_students_notified.sql' },
 ];
 
 async function migrate() {

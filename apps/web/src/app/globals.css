@@ -3263,3 +3263,18 @@ textarea:focus-visible {
   .google-card { grid-template-columns: auto minmax(0, 1fr); }
   .google-card-actions { grid-column: 1 / -1; justify-items: start; grid-auto-flow: column; }
 }
+
+/* Google Meet creation mode */
+.google-mode { display: grid; gap: var(--space-2); margin: var(--space-3) 0 var(--space-2); padding: 0; border: 0; }
+.google-mode legend { margin-bottom: var(--space-2); padding: 0; color: var(--color-ink); font-weight: var(--weight-semibold); }
+.google-mode-option {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); align-items: start; cursor: pointer;
+  padding: var(--space-3); border: var(--control-border-width) solid var(--color-control-border); border-radius: 0.75rem; background: var(--color-white);
+}
+.google-mode-option input { margin-top: 0.2rem; accent-color: var(--color-navy); }
+.google-mode-option span { display: grid; gap: 0.15rem; color: var(--color-muted); font-size: var(--font-size-small); line-height: var(--line-body); }
+.google-mode-option strong { color: var(--color-ink); font-size: 1rem; }
+.google-mode-option-active { border-color: var(--color-navy); box-shadow: 0 0 0 1px var(--color-navy); }
+.google-mode:disabled .google-mode-option { cursor: progress; opacity: 0.7; }
+.meet-notified { margin: var(--space-2) 0 0; color: var(--color-muted); font-size: var(--font-size-small); line-height: var(--line-body); }
+.meet-notified > span { color: var(--color-success); font-weight: var(--weight-semibold); }

@@ -39,13 +39,28 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
       if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'The lesson could not be started.');
       const result = p as StartMeetResponse;
       if (tab) { tab.opener = null; tab.location.href = result.meetUrl; } else window.open(result.meetUrl, '_blank', 'noopener,noreferrer');
-      setMessage(result.emailSent ? 'Lesson started: your students were notified by email and on their dashboard.' : 'Lesson started: your students were notified on their dashboard.');
+      setLesson((current) => current ? { ...current, videoUrl: result.meetUrl, studentsNotifiedAt: result.notifiedAt } : current);
+      setMessage(!result.notified ? 'Meeting reopened. Your students were already notified, so nothing was sent again.'
+        : result.emailSent ? 'Lesson started: your students were notified by email and on their dashboard.' : 'Lesson started: your students were notified on their dashboard.');
     } catch (e) {
       tab?.close();
       setMessage(e instanceof Error ? e.message : 'The lesson could not be started.');
     } finally {
       setStartingMeet(false);
     }
+  }
+
+  async function resendNotification() {
+    if (!window.confirm('Send the notification and email to your students again?')) return;
+    setStartingMeet(true);
+    try {
+      const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/resend-notification`, { method: 'POST' });
+      const p: unknown = await r.json().catch(() => null);
+      if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'The notification could not be sent.');
+      const result = p as StartMeetResponse;
+      setLesson((current) => current ? { ...current, studentsNotifiedAt: result.notifiedAt } : current);
+      setMessage('Your students were notified again.');
+    } catch (e) { setMessage(e instanceof Error ? e.message : 'The notification could not be sent.'); } finally { setStartingMeet(false); }
   }
 
   async function saveLink(event: React.FormEvent) {
@@ -82,13 +97,21 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
         <p className="dashboard-card-label">Online classroom</p>
         <h2>Start the lesson</h2>
         <JoinLessonButton startsAt={lesson.startsAt} endsAt={lesson.endsAt} status={lesson.status} url={lesson.videoUrl} timeZone={viewerTimeZone}
-          onWindowOpen={google?.connected ? refreshLink : undefined}
+          onWindowOpen={google?.connected && google.creationMode === 'automatic' ? refreshLink : undefined}
           onStart={() => void startMeet()} starting={startingMeet}
           missingLinkHint={google?.connected ? undefined : 'Connect your Google account on the Classes page, or add a fixed link, to start the lesson.'} />
+        {lesson.studentsNotifiedAt && lesson.status === 'scheduled' && !finished
+          ? <p className="meet-notified" role="status">
+              <span aria-hidden="true">✓</span> Students notified at {new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: viewerTimeZone }).format(new Date(lesson.studentsNotifiedAt))}. Clicking Start lesson again only reopens the meeting.
+              {' '}<button className="link-button" type="button" disabled={startingMeet} onClick={() => void resendNotification()}>Resend notification</button>
+            </p>
+          : null}
         <div className="meeting-link">
           <p className="dashboard-card-label">Meeting link</p>
           {lesson.videoUrl ? <p><a href={lesson.videoUrl} target="_blank" rel="noopener noreferrer">{lesson.videoUrl}</a></p>
-            : google?.connected ? <p className="teacher-muted">A Google Meet will be created automatically 5 minutes before the start (account {google.email ?? 'connected'}).</p>
+            : google?.connected ? <p className="teacher-muted">{google.creationMode === 'manual'
+              ? <>The Google Meet will be created when you click <strong>Start lesson</strong> (from 5 minutes before the start). Students wait until then.</>
+              : <>A Google Meet will be created automatically 5 minutes before the start (account {google.email ?? 'connected'}).</>}</p>
             : <p className="teacher-muted">No meeting link yet. <a href="/teacher/dashboard/classes">Connect your Google account</a> to create links automatically.</p>}
           {lesson.classId
             ? <p className="teacher-muted">This session uses the link of its class. <a href={`/teacher/dashboard/classes/${lesson.classId}#settings`}>Change it in the class settings</a>.</p>

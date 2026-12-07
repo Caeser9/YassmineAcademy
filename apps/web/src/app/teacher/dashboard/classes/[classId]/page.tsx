@@ -265,12 +265,12 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
     {tab === 'settings' ? <section className="dashboard-section class-tab-panel" aria-label="Settings">
       <h3>Meeting link</h3>
       <p className="teacher-muted">{google?.connected
-        ? <>Leave this empty: a new Google Meet is created automatically for each session, 5 minutes before it starts (account {google.email ?? 'connected'}). Add a fixed link only if you prefer to reuse the same room.</>
+        ? <>Leave this empty: each session gets its own Google Meet, {google.creationMode === 'manual' ? 'created when you click “Start lesson”' : 'created automatically 5 minutes before it starts'} (account {google.email ?? 'connected'}). Add a fixed link only if you prefer to reuse the same room.</>
         : <>Connect your Google account on the Classes page to create a Google Meet automatically for each session. Or paste one reusable link here (Google Meet: <strong>New meeting → Create a meeting for later</strong>).</>}
         {' '}Students get the link 5 minutes before each session.</p>
       {meetingDraft === null
         ? <div className="meeting-link">
-            {info.meetingUrl ? <p><a href={info.meetingUrl} target="_blank" rel="noopener noreferrer">{info.meetingUrl}</a></p> : <p className="teacher-muted">{google?.connected ? 'Automatic Google Meet for each session.' : 'No meeting link yet.'}</p>}
+            {info.meetingUrl ? <p><a href={info.meetingUrl} target="_blank" rel="noopener noreferrer">{info.meetingUrl}</a></p> : <p className="teacher-muted">{google?.connected ? (google.creationMode === 'manual' ? 'A Google Meet is created when you start each session.' : 'Automatic Google Meet for each session.') : 'No meeting link yet.'}</p>}
             {!info.archived ? <div className="course-unit-buttons">
               <button className="text-button" type="button" onClick={() => setMeetingDraft(info.meetingUrl ?? '')}>{info.meetingUrl ? 'Change link' : 'Use a fixed link'}</button>
               {info.meetingUrl && google?.connected ? <button className="link-button" type="button" disabled={busy} onClick={() => void request(`${base}/classes/${classId}/meeting`, json('PUT', { meetingUrl: null }), 'Fixed link removed: each session now gets its own Google Meet.')}>Use automatic links instead</button> : null}

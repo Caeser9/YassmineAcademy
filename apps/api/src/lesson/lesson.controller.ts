@@ -25,6 +25,11 @@ export class LessonController {
   async startMeet(@Param('id') id: string, @Req() request: Request): Promise<StartMeetResponse> {
     return this.lessons.startMeet(this.id(id), await this.account(request));
   }
+  @Post(':id/resend-notification')
+  @HttpCode(200)
+  async resendNotification(@Param('id') id: string, @Req() request: Request): Promise<StartMeetResponse> {
+    return this.lessons.resendMeetNotification(this.id(id), await this.account(request));
+  }
 
   @Post(':id/cancel') @HttpCode(200)
   async cancel(@Param('id') id: string, @Req() request: Request) { return this.lessons.cancel(this.id(id), await this.account(request)); }

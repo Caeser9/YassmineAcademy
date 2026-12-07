@@ -15,6 +15,7 @@ type LessonRow = {
   ends_at: Date;
   level: StudentDashboardLesson['level'];
   goal: string;
+  waits_for_teacher: boolean | null;
   status: LessonStatus;
   kind: LessonKind;
   class_name: string | null;
@@ -56,9 +57,11 @@ export class DashboardService {
     const result = await this.db.pool.query<LessonRow>(
       `SELECT lessons.id, lessons.starts_at, lessons.ends_at, lessons.status::text AS status, lessons.kind::text AS kind,
               ${LESSON_LEVEL} AS level, ${LESSON_GOAL} AS goal, COALESCE(lessons.video_url, lesson_class.meeting_url) AS video_url, lesson_class.name AS class_name,
-              teacher_profiles.time_zone, teacher_profiles.cancellation_notice_hours
+              teacher_profiles.time_zone, teacher_profiles.cancellation_notice_hours,
+              (COALESCE(lessons.video_url, lesson_class.meeting_url) IS NULL AND google_connections.creation_mode = 'manual') AS waits_for_teacher
        FROM lessons
        JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
+       LEFT JOIN google_connections ON google_connections.teacher_id = lessons.teacher_id
        ${LESSON_CONTEXT_JOINS}
        WHERE ${lessonAudienceIncludes('$1')} AND ${filter}
        ORDER BY lessons.starts_at ${direction}
@@ -80,6 +83,7 @@ export class DashboardService {
         // The link is only sent from 5 minutes before the start until the end of the lesson.
         videoUrl: lesson.status === 'scheduled' && lessonJoinWindow(lesson.starts_at, lesson.ends_at).open ? lesson.video_url : null,
         joinOpensAt: lessonJoinWindow(lesson.starts_at, lesson.ends_at).opensAt.toISOString(),
+        waitsForTeacher: lesson.status === 'scheduled' && lesson.waits_for_teacher === true,
         ...(relation === 'upcoming' ? {
           cancellationDeadline: cancellationDeadline.toISOString(),
           // Class sessions are cancelled by the teacher only.

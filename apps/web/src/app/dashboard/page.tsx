@@ -39,7 +39,7 @@ export default function DashboardOverviewPage() {
           <h2 id="next-lesson-title">{lessonLabel(nextLesson)} at {new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: viewerTimeZone }).format(new Date(nextLesson.startsAt))}</h2>
           <p>{Math.round((new Date(nextLesson.endsAt).getTime() - new Date(nextLesson.startsAt).getTime()) / 60_000)} min · <a href={`/dashboard/lessons/${nextLesson.id}`}>Lesson details</a></p>
         </div>
-        <JoinLessonButton startsAt={nextLesson.startsAt} endsAt={nextLesson.endsAt} status={nextLesson.status} url={nextLesson.videoUrl} timeZone={viewerTimeZone} onWindowOpen={refreshDashboard} />
+        <JoinLessonButton startsAt={nextLesson.startsAt} endsAt={nextLesson.endsAt} status={nextLesson.status} url={nextLesson.videoUrl} timeZone={viewerTimeZone} onWindowOpen={refreshDashboard} waitsForTeacher={nextLesson.waitsForTeacher} />
       </section>
     ) : null}
 

@@ -95,6 +95,8 @@ export type StudentDashboardLesson = {
   className?: string | null;
   /** When the join button opens; `videoUrl` stays null until then. */
   joinOpensAt?: string;
+  /** No link yet and the teacher creates it by starting the lesson (manual mode): the student waits for her. */
+  waitsForTeacher?: boolean;
   cancellationDeadline?: string;
   canCancel?: boolean;
   videoUrl?: string | null;
@@ -245,7 +247,7 @@ export type HomeworkCreateInput = z.input<typeof homeworkCreateSchema>;
 export type VocabularyCreateInput = z.input<typeof vocabularyCreateSchema>;
 export type LessonHomework = { id: string; title: string; instructions: string; dueAt: string | null; completedAt: string | null };
 export type LessonVocabulary = { id: string; term: string; definition: string; example: string | null; reviewedAt: string | null };
-export type LessonDetailResponse = { id: string; startsAt: string; endsAt: string; status: LessonStatus; kind: LessonKind; level: StudentDashboardLesson['level']; goal: string; teacherTimeZone: string; videoUrl: string | null; sharedNotes: string | null; privateNotes?: string | null; className?: string | null; /** When the join button opens (5 minutes before the start). `videoUrl` is null for students before then. */ joinOpensAt: string; classId?: string | null; student?: { id: string; name: string; email: string }; homework: LessonHomework[]; vocabulary: LessonVocabulary[]; canCancel: boolean };
+export type LessonDetailResponse = { id: string; startsAt: string; endsAt: string; status: LessonStatus; kind: LessonKind; level: StudentDashboardLesson['level']; goal: string; teacherTimeZone: string; videoUrl: string | null; sharedNotes: string | null; privateNotes?: string | null; className?: string | null; /** When the join button opens (5 minutes before the start). `videoUrl` is null for students before then. */ joinOpensAt: string; /** Teacher only: when the students were told that the lesson started. */ studentsNotifiedAt?: string | null; /** The Meet is created when the teacher starts the lesson (manual mode) and does not exist yet. */ waitsForTeacher?: boolean; classId?: string | null; student?: { id: string; name: string; email: string }; homework: LessonHomework[]; vocabulary: LessonVocabulary[]; canCancel: boolean };
 export type StudentLearningResponse = { homework: LessonHomework[]; vocabulary: LessonVocabulary[]; notes: { lessonId: string; startsAt: string; notes: string }[] };
 
 export const notificationTypes = ['google_meet', 'lesson_update', 'general'] as const;
@@ -355,6 +357,10 @@ export type StartMeetResponse = {
   message: string;
   emailSent: boolean;
   notificationId?: string;
+  /** False when the students had already been told: the meeting is only reopened. */
+  notified: boolean;
+  /** When the students were (last) told that the lesson started. */
+  notifiedAt: string | null;
 };
 
 /** Students and the teacher can join a lesson from this many minutes before it starts. */
@@ -543,7 +549,13 @@ export type StudentCourseResponse = { class: ClassSummary | null; units: CourseU
 export type ClassScheduleConflict = { startsAt: string; endsAt: string; reason: 'lesson' | 'unavailable' };
 
 /** The teacher's Google account, used to create Google Meet links automatically. */
+/** automatic: the platform creates each session's Google Meet 5 minutes before it; manual: only when the teacher clicks "Start lesson". */
+export const googleMeetCreationModes = ['automatic', 'manual'] as const;
+export type GoogleMeetCreationMode = (typeof googleMeetCreationModes)[number];
+export const googleMeetCreationModeSchema = z.object({ creationMode: z.enum(['automatic', 'manual']) }).strict();
+
 export type GoogleConnectionStatus = {
+  creationMode: GoogleMeetCreationMode;
   /** The server has Google OAuth credentials. */
   configured: boolean;
   connected: boolean;

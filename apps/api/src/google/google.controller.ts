@@ -1,7 +1,7 @@
-import { Controller, Delete, Get, HttpCode, Inject, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, Put, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
-import type { ApiError, GoogleConnectionStatus } from '@yassmine/shared';
+import { googleMeetCreationModeSchema, type ApiError, type GoogleConnectionStatus } from '@yassmine/shared';
 import { AuthService } from '../auth/auth.service';
 import { GoogleMeetService } from './google-meet.service';
 
@@ -40,6 +40,16 @@ export class GoogleController {
     } catch {
       response.redirect(302, `${target}?google=failed`);
     }
+  }
+
+  /** Automatic links (5 minutes before) or only when the teacher starts the lesson. */
+  @Put('mode')
+  async setMode(@Req() request: Request, @Body() body: unknown): Promise<GoogleConnectionStatus> {
+    const teacherId = this.teacher(request);
+    const parsed = googleMeetCreationModeSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Choose automatic or manual.' } } satisfies ApiError);
+    await this.google.setCreationMode(teacherId, parsed.data.creationMode);
+    return this.google.status(teacherId);
   }
 
   @Delete()

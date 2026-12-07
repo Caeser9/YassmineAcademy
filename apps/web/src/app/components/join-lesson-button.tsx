@@ -26,7 +26,7 @@ function countdown(ms: number) {
  * lets the page reload the lesson at that moment. The teacher passes `onStart` instead of a link:
  * starting notifies the students, then opens the meeting.
  */
-export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, timeZone, onWindowOpen, onStart, starting, compact, missingLinkHint }: {
+export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, timeZone, onWindowOpen, onStart, starting, compact, missingLinkHint, waitsForTeacher }: {
   startsAt: string;
   endsAt: string;
   status?: string;
@@ -37,6 +37,8 @@ export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, 
   starting?: boolean;
   compact?: boolean;
   missingLinkHint?: string;
+  /** The meeting is created when the teacher starts the lesson (manual mode). */
+  waitsForTeacher?: boolean;
 }) {
   const [now, setNow] = useState(() => Date.now());
   const window = lessonJoinWindow(startsAt, endsAt, now);
@@ -86,7 +88,9 @@ export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, 
   return <div className={className}>
     {url
       ? <a className="join-lesson-button join-lesson-live" href={url} target="_blank" rel="noopener noreferrer"><span className="join-lesson-pulse" aria-hidden="true" />Join lesson</a>
-      : <button className="join-lesson-button" type="button" disabled><span className="join-lesson-spinner" aria-hidden="true" />Preparing the meeting…</button>}
-    <span className="join-lesson-state" role="status">{url ? `Open until ${clock(window.closesAt, timeZone)}.` : missingLinkHint ?? 'The Google Meet link is being created. The button turns green as soon as it is ready.'}</span>
+      : <button className="join-lesson-button" type="button" disabled><span className="join-lesson-spinner" aria-hidden="true" />{waitsForTeacher ? 'Waiting for your teacher…' : 'Preparing the meeting…'}</button>}
+    <span className="join-lesson-state" role="status">{url ? `Open until ${clock(window.closesAt, timeZone)}.` : missingLinkHint ?? (waitsForTeacher
+      ? 'Your teacher has not started the lesson yet. The button turns green as soon as she starts it.'
+      : 'The Google Meet link is being created. The button turns green as soon as it is ready.')}</span>
   </div>;
 }

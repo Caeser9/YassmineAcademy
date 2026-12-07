@@ -1,5 +1,5 @@
 import { BadRequestException, Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
-import { LESSON_JOIN_LEAD_MINUTES, type GoogleConnectionStatus } from '@yassmine/shared';
+import { LESSON_JOIN_LEAD_MINUTES, type GoogleConnectionStatus, type GoogleMeetCreationMode } from '@yassmine/shared';
 import { Database } from '../db/database';
 import { decryptSecret, encryptSecret } from '../auth/totp';
 import { signGoogleState, verifyGoogleState } from '../auth/tokens';
@@ -7,7 +7,8 @@ import { signGoogleState, verifyGoogleState } from '../auth/tokens';
 /**
  * Creates a real Google Meet for each session, from the teacher's own Google account:
  * a Google Calendar event with a Meet conference (Calendar API, scope calendar.events),
- * created automatically 5 minutes before the session starts.
+ * created automatically 5 minutes before the session starts ("automatic" mode), or only when the
+ * teacher clicks "Start lesson" ("manual" mode).
  *
  * Endpoints can be overridden (GOOGLE_*_URL) so the end-to-end test can use a fake Google.
  */
@@ -25,6 +26,7 @@ const config = () => ({
 type LessonForLink = {
   id: string; teacher_id: string; starts_at: Date; ends_at: Date; status: string; video_url: string | null;
   class_meeting_url: string | null; class_name: string | null; time_zone: string; refresh_token_ciphertext: string | null;
+  creation_mode: GoogleMeetCreationMode | null;
 };
 
 function errorText(error: unknown) {
@@ -65,7 +67,8 @@ export class GoogleMeetService implements OnModuleInit, OnModuleDestroy {
         `SELECT lessons.id FROM lessons
          JOIN google_connections ON google_connections.teacher_id = lessons.teacher_id
          LEFT JOIN classes ON classes.id = lessons.class_id
-         WHERE lessons.status = 'scheduled' AND lessons.video_url IS NULL AND classes.meeting_url IS NULL
+         WHERE google_connections.creation_mode = 'automatic'
+           AND lessons.status = 'scheduled' AND lessons.video_url IS NULL AND classes.meeting_url IS NULL
            AND lessons.starts_at <= now() + ($1::int * interval '1 minute') AND lessons.ends_at > now()
          ORDER BY lessons.starts_at LIMIT 20`,
         [LESSON_JOIN_LEAD_MINUTES],
@@ -80,16 +83,17 @@ export class GoogleMeetService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Makes sure the lesson has a Meet link once its join window is open. Returns the link, or
-   * null when it cannot be created (no Google connection, a fixed link is used, too early, error).
+   * null when it cannot be created (no Google connection, a fixed link is used, too early, error,
+   * or manual mode and the request does not come from the teacher starting the lesson).
    * The lesson row stays locked during the call so two requests never create two meetings.
    */
-  async ensureLessonLink(lessonId: string): Promise<string | null> {
+  async ensureLessonLink(lessonId: string, by: 'platform' | 'teacher' = 'platform'): Promise<string | null> {
     if (!this.isConfigured) return null;
     return this.db.transaction(async (client) => {
       const row = (await client.query<LessonForLink>(
         `SELECT lessons.id, lessons.teacher_id, lessons.starts_at, lessons.ends_at, lessons.status::text AS status, lessons.video_url,
                 classes.meeting_url AS class_meeting_url, classes.name AS class_name, teacher_profiles.time_zone,
-                google_connections.refresh_token_ciphertext
+                google_connections.refresh_token_ciphertext, google_connections.creation_mode
          FROM lessons
          JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
          LEFT JOIN classes ON classes.id = lessons.class_id
@@ -101,6 +105,7 @@ export class GoogleMeetService implements OnModuleInit, OnModuleDestroy {
       if (!row) return null;
       if (row.video_url) return row.video_url;
       if (row.class_meeting_url || !row.refresh_token_ciphertext || row.status !== 'scheduled') return null;
+      if (row.creation_mode === 'manual' && by !== 'teacher') return null;
       const opensAt = row.starts_at.getTime() - LESSON_JOIN_LEAD_MINUTES * 60_000;
       if (Date.now() < opensAt || Date.now() >= row.ends_at.getTime()) return null;
 
@@ -179,12 +184,25 @@ export class GoogleMeetService implements OnModuleInit, OnModuleDestroy {
     return result.rows[0]?.id ?? null;
   }
 
+  /** The creation mode of a teacher (by teacher profile id), or null without a Google connection. */
+  async creationMode(teacherProfileId: string): Promise<GoogleMeetCreationMode | null> {
+    const result = await this.db.pool.query<{ creation_mode: GoogleMeetCreationMode }>('SELECT creation_mode FROM google_connections WHERE teacher_id = $1', [teacherProfileId]);
+    return result.rows[0]?.creation_mode ?? null;
+  }
+
+  async setCreationMode(teacherUserId: string, mode: GoogleMeetCreationMode) {
+    const profileId = await this.teacherProfileId(teacherUserId);
+    const updated = profileId ? await this.db.pool.query('UPDATE google_connections SET creation_mode = $2 WHERE teacher_id = $1', [profileId, mode]) : null;
+    if (!updated?.rowCount) throw new BadRequestException({ error: { code: 'GOOGLE_NOT_CONNECTED', message: 'Connect your Google account first.' } });
+  }
+
   async status(teacherUserId: string): Promise<GoogleConnectionStatus> {
     const profileId = await this.teacherProfileId(teacherUserId);
-    const row = profileId ? (await this.db.pool.query<{ google_email: string | null; connected_at: Date; last_error: string | null; last_error_at: Date | null }>(
-      'SELECT google_email, connected_at, last_error, last_error_at FROM google_connections WHERE teacher_id = $1', [profileId],
+    const row = profileId ? (await this.db.pool.query<{ google_email: string | null; connected_at: Date; last_error: string | null; last_error_at: Date | null; creation_mode: GoogleMeetCreationMode }>(
+      'SELECT google_email, connected_at, last_error, last_error_at, creation_mode FROM google_connections WHERE teacher_id = $1', [profileId],
     )).rows[0] : undefined;
     return {
+      creationMode: row?.creation_mode ?? 'automatic',
       configured: this.isConfigured,
       connected: Boolean(row),
       email: row?.google_email ?? null,
