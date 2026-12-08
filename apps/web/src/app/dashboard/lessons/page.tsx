@@ -1,13 +1,37 @@
 'use client';
 
-import { formatDateTime, lessonLabel, levelLabel, useStudentDashboard } from '../components/student-dashboard-provider';
+import type { StudentDashboardLesson } from '@yassmine/shared';
+import { StudentLessonList, studentLessonStatusLabels } from '../../components/student-lesson-list';
+import { formatDateTime, lessonLabel, useStudentDashboard } from '../components/student-dashboard-provider';
+
+function minutes(lesson: StudentDashboardLesson) {
+  return Math.round((new Date(lesson.endsAt).getTime() - new Date(lesson.startsAt).getTime()) / 60_000);
+}
 
 export default function LessonsPage() {
-  const { dashboard, viewerTimeZone } = useStudentDashboard();
-  const { upcomingLessons, pastLessons } = dashboard;
+  const { apiBaseUrl, viewerTimeZone } = useStudentDashboard();
+  const path = `${apiBaseUrl}/v1/dashboard/student/lessons`;
   return <>
-    <section className="dashboard-hero"><p className="home-eyebrow">My lessons</p><h1>Lessons and schedule.</h1><p>Manage your upcoming lessons and review your lesson history.</p></section>
-    <section className="dashboard-section" aria-labelledby="upcoming-lessons-title"><div className="dashboard-section-heading"><div><p className="dashboard-card-label">Your schedule</p><h2 id="upcoming-lessons-title">Upcoming lessons</h2></div></div>{upcomingLessons.length ? <div className="lesson-list">{upcomingLessons.map((lesson) => <article className="lesson-card lesson-card-upcoming" key={lesson.id}><div><p className="dashboard-card-label">{lessonLabel(lesson)}</p><h3>{formatDateTime(lesson.startsAt, viewerTimeZone)}</h3><p>60 min · Video call · {levelLabel(lesson.level)}</p></div><div className="lesson-card-action"><span>Shown in {viewerTimeZone}</span><p>{lesson.canCancel ? `Cancellation is available until ${formatDateTime(lesson.cancellationDeadline!, viewerTimeZone)}.` : 'Online cancellation is no longer available.'}</p><a href={`/dashboard/lessons/${lesson.id}`}>Open lesson</a></div></article>)}</div> : <article className="dashboard-empty"><h3>No upcoming lessons</h3><p>Your next lesson will appear here when you book it.</p><a className="home-primary-action" href="/book-trial">Book your free trial lesson</a></article>}</section>
-    <section className="dashboard-section" aria-labelledby="past-lessons-title"><p className="dashboard-card-label">Your history</p><h2 id="past-lessons-title">Past lessons</h2>{pastLessons.length ? <ul className="dashboard-history-list">{pastLessons.map((lesson) => <li key={lesson.id}><div><strong><a href={`/dashboard/lessons/${lesson.id}`}>Trial lesson</a></strong><span>{formatDateTime(lesson.startsAt, viewerTimeZone)}</span></div><span>{levelLabel(lesson.level)}</span></li>)}</ul> : <article className="dashboard-empty"><h3>No past lessons</h3><p>Completed lesson history will be shown here.</p></article>}</section>
+    <section className="dashboard-hero"><p className="home-eyebrow">My lessons</p><h1>Lessons and schedule.</h1><p>Your upcoming sessions and your lesson history. Times are shown in {viewerTimeZone}.</p></section>
+    <StudentLessonList path={path} relation="upcoming" pageSize={10} eyebrow="Your schedule" title="Upcoming lessons" headingId="upcoming-lessons-title"
+      emptyTitle="No upcoming lessons" emptyText="Your sessions appear here once your teacher adds you to a class."
+      renderRow={(lesson) => <li key={lesson.id}>
+        <div>
+          <strong><a href={`/dashboard/lessons/${lesson.id}`}>{lessonLabel(lesson)}</a></strong>
+          <span>{formatDateTime(lesson.startsAt, viewerTimeZone)} · {minutes(lesson)} min · Video call</span>
+          {lesson.status === 'scheduled' && !lesson.className && lesson.cancellationDeadline
+            ? <span className="teacher-muted">{lesson.canCancel ? `Can be cancelled until ${formatDateTime(lesson.cancellationDeadline, viewerTimeZone)}.` : 'Online cancellation is no longer available.'}</span> : null}
+        </div>
+        {lesson.status === 'cancelled' ? <span className="lesson-status lesson-status-cancelled">Cancelled</span> : <a className="teacher-profile-link" href={`/dashboard/lessons/${lesson.id}`}>Open lesson</a>}
+      </li>} />
+    <StudentLessonList path={path} relation="past" pageSize={10} eyebrow="Your history" title="Past lessons" headingId="past-lessons-title"
+      emptyTitle="No past lessons" emptyText="Finished lessons appear here, with your teacher's notes."
+      renderRow={(lesson) => <li key={lesson.id}>
+        <div>
+          <strong><a href={`/dashboard/lessons/${lesson.id}`}>{lessonLabel(lesson)}</a></strong>
+          <span>{formatDateTime(lesson.startsAt, viewerTimeZone)} · {minutes(lesson)} min</span>
+        </div>
+        <span className={`lesson-status lesson-status-${lesson.status}`}>{lesson.status === 'scheduled' ? 'Waiting for the teacher' : studentLessonStatusLabels[lesson.status]}</span>
+      </li>} />
   </>;
 }

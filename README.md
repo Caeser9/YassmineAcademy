@@ -88,6 +88,14 @@ Le script crée une base jetable `yassmine_e2e` sur le serveur de `DATABASE_URL`
 - L’élève consulte le détail depuis `/dashboard/lessons`, peut rejoindre le lien vidéo fourni ; seules ses anciennes leçons individuelles peuvent être annulées dans le délai applicable. Les devoirs, le vocabulaire et les notes sont disponibles dans leurs pages dédiées ; l’élève peut marquer un devoir comme terminé et un mot comme révisé.
 - Les routes contrôlent la session et le rôle. Un élève ne peut consulter ou modifier que ses propres données ; un professeur ne peut accéder qu’aux leçons qui lui appartiennent. Les liens de visioconférence sont limités à HTTPS.
 
+## Listes : recherche, filtres et pagination
+
+Chaque liste de la plateforme a une recherche, des filtres et une pagination, avec les mêmes composants (`apps/web/src/app/components/list-controls.tsx`).
+
+- **Filtrées par l'API** (listes sans limite) : séances de l'enseignante (`GET /v1/teacher/lessons/search`, aussi pour la fiche d'un élève avec `studentId`), séances de l'élève (`GET /v1/dashboard/student/lessons`) et d'un enfant (`GET /v1/guardian/students/:id/lessons/search`), élèves de l'enseignante (`GET /v1/teacher/students/search`), notifications (`GET /v1/notifications` et celles d'un enfant, paginées dès qu'un paramètre est donné). Paramètres communs : `q`, `page`, `pageSize` (5 à 50) ; séances : `relation` (`upcoming`/`past`), `type`, `classId`, `status`, `from`/`to` ; élèves : `track`, `schoolStage`, `assessment`, `membership`. Les schémas sont dans le contrat partagé ; un paramètre inconnu répond 400. La recherche est littérale (`%` et `_` ne sont pas des jokers).
+- **Filtrées dans le navigateur** (listes courtes, chargées en entier) : classes, séances et programme d'une classe, candidats à ajouter, indisponibilités, devoirs, vocabulaire, notes, programme de l'élève, élèves d'un parent. La recherche ignore majuscules et accents.
+- Non paginées volontairement : les membres d'une classe (10 au plus), les devoirs et le vocabulaire d'une seule séance, les demandes de responsable.
+
 ## Accès aux séances (bouton « Join lesson ») et notifications
 
 - **Google Meet automatique** (recommandé) : l'enseignante connecte une fois son compte Google (page *Classes* → « Connect Google account »). Ensuite, 5 minutes avant chaque séance, l'API crée un événement privé dans son Google Agenda avec une réunion Google Meet (API Google Calendar, `conferenceData`), enregistre le lien sur la séance, et le bouton des élèves devient cliquable. Une tâche interne passe toutes les 30 s (`GOOGLE_MEET_TICK_MS`) ; le lien est aussi créé à la demande si quelqu'un ouvre la séance à ce moment-là. La séance est verrouillée pendant la création : une seule réunion par séance. Le jeton Google est chiffré (AES-256-GCM) et révoqué à la déconnexion.

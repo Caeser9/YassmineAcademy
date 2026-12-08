@@ -7,6 +7,9 @@ import type { ApiError, StudentCourseResponse } from '@yassmine/shared';
 import { formatDateTime, useStudentDashboard } from '../components/student-dashboard-provider';
 import { formatLabels, stageLabels, trackLabels } from '../../components/track-fields';
 import { Meter } from '../../components/meter';
+import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../components/list-controls';
+
+const UNITS_PER_PAGE = 10;
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -32,6 +35,13 @@ export default function StudentCoursePage() {
       .then(setCourse).catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Your course could not be loaded.'));
   }, [apiBaseUrl]);
 
+  const unitList = useClientList<StudentCourseResponse['units'][number], { state: string }>(course?.units ?? [], {
+    text: (unit) => `${unit.position} ${unit.title} ${unit.unlocked ? `${unit.body ?? ''} ${(unit.files ?? []).map((file) => file.name).join(' ')}` : ''}`,
+    filters: { state: (unit, value) => (value === 'open') === unit.unlocked },
+    initialFilters: { state: 'all' },
+    pageSize: UNITS_PER_PAGE,
+  });
+
   if (!course) return <p className="signup-feedback form-error" role="status">{message}</p>;
   const info = course.class;
   if (!info) {
@@ -53,13 +63,18 @@ export default function StudentCoursePage() {
       <div className="class-stat class-stat-next"><span>Next session</span><strong>{info.nextSessionAt ? formatDateTime(info.nextSessionAt, viewerTimeZone) : '—'}</strong>{nextUnit ? <small>Opens unit {nextUnit.position} after it</small> : null}</div>
     </div>
 
-    {latest ? <a className="course-latest" href={`#unit-${latest.position}`}><span>Latest unit</span><strong>{latest.position}. {latest.title}</strong></a> : null}
+    {latest ? <a className="course-latest" href={`#unit-${latest.position}`} onClick={() => { unitList.list.reset(); unitList.list.setPage(Math.ceil(latest.position / UNITS_PER_PAGE)); }}><span>Latest unit</span><strong>{latest.position}. {latest.title}</strong></a> : null}
 
     <section className="dashboard-section">
       <p className="dashboard-card-label">Course plan</p>
       <h2>Your units</h2>
       <p className="teacher-muted">Times are shown in your time zone ({viewerTimeZone}). A new unit opens after each session.</p>
-      {course.units.length ? <ol className="course-unit-list">{course.units.map((unit) => <li key={unit.id} id={`unit-${unit.position}`} className={`course-unit${unit.unlocked ? '' : ' course-unit-is-locked'}`}>
+      {course.units.length > 3 ? <ListToolbar list={unitList.list} placeholder="Title, content or file name">
+        <FilterSelect label="Show" value={unitList.list.filters.state} options={[['all', 'All units'], ['open', 'Open'], ['locked', 'Locked']]} onChange={(value) => unitList.list.setFilter('state', value)} />
+      </ListToolbar> : null}
+      {course.units.length > 3 ? <ListSummary list={unitList.list} noun="unit" /> : null}
+      {course.units.length && !unitList.pageItems.length ? <ListEmpty list={unitList.list} title="No unit" text="" /> : null}
+      {unitList.pageItems.length ? <ol className="course-unit-list">{unitList.pageItems.map((unit) => <li key={unit.id} id={`unit-${unit.position}`} className={`course-unit${unit.unlocked ? '' : ' course-unit-is-locked'}`}>
         <div className="course-unit-heading">
           <span className="course-unit-number">{unit.position}</span>
           <div>
@@ -72,7 +87,8 @@ export default function StudentCoursePage() {
           {unit.files?.length ? <ul className="course-file-list">{unit.files.map((file) => <li key={file.id}><a href={`${apiBaseUrl}/v1/course/files/${file.id}`}>{file.name}</a><span>{fileSize(file.sizeBytes)}</span></li>)}</ul> : null}
           {!unit.body && !unit.files?.length ? <p className="teacher-muted">Your teacher has not added material to this unit yet.</p> : null}
         </div> : null}
-      </li>)}</ol> : <p className="teacher-muted">Your teacher has not published the course plan yet.</p>}
+      </li>)}</ol> : course.units.length ? null : <p className="teacher-muted">Your teacher has not published the course plan yet.</p>}
+      <Pagination list={unitList.list} label="Course unit pages" />
     </section>
   </>;
 }

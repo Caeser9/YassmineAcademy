@@ -1,10 +1,11 @@
 import { BadRequestException, Body, Controller, Delete, Get, Inject, NotFoundException, Put, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
-import { teacherAvailabilitySchema, teacherUnavailabilitySchema, teacherUpcomingQuerySchema, type TeacherUpcomingLessonsResponse, type ApiError, type TeacherAvailabilityResponse, type TeacherDashboardResponse, type TeacherLessonsResponse, type TeacherStudentDetailResponse, type TeacherStudentsResponse } from '@yassmine/shared';
+import { teacherAvailabilitySchema, teacherUnavailabilitySchema, lessonListQuerySchema, teacherStudentListQuerySchema, type TeacherUpcomingLessonsResponse, type TeacherStudentListResponse, type ApiError, type TeacherAvailabilityResponse, type TeacherDashboardResponse, type TeacherLessonsResponse, type TeacherStudentDetailResponse, type TeacherStudentsResponse } from '@yassmine/shared';
 import { AuthService } from '../auth/auth.service';
 import { DashboardService } from '../dashboard/dashboard.service';
 import { TeacherScheduleService } from './teacher-schedule.service';
+import { parseListQuery } from '../common/list-query';
 
 @Controller('teacher')
 @SkipThrottle()
@@ -41,13 +42,28 @@ export class TeacherController {
     return lessons;
   }
 
-  /** Upcoming sessions with search, filters and pagination (teacher overview). */
+  /** Sessions with search, filters and pagination (overview, lessons page, a student's page). */
   @Get('lessons/upcoming')
   @SkipThrottle()
   async upcomingLessons(@Req() request: Request, @Query() query: Record<string, unknown>): Promise<TeacherUpcomingLessonsResponse> {
-    const parsed = teacherUpcomingQuerySchema.safeParse(query);
-    if (!parsed.success) throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Check the search and filters.', fields: parsed.error.flatten().fieldErrors } } satisfies ApiError);
-    const page = await this.dashboard.teacherUpcomingPage((await this.teacher(request)).id, parsed.data);
+    return this.lessonPage(request, { ...query, relation: 'upcoming' });
+  }
+
+  @Get('lessons/search')
+  @SkipThrottle()
+  async searchLessons(@Req() request: Request, @Query() query: Record<string, unknown>): Promise<TeacherUpcomingLessonsResponse> {
+    return this.lessonPage(request, query);
+  }
+
+  @Get('students/search')
+  @SkipThrottle()
+  async searchStudents(@Req() request: Request, @Query() query: Record<string, unknown>): Promise<TeacherStudentListResponse> {
+    return this.dashboard.teacherStudentPage((await this.teacher(request)).id, parseListQuery(teacherStudentListQuerySchema, query));
+  }
+
+  private async lessonPage(request: Request, query: Record<string, unknown>) {
+    const parsed = parseListQuery(lessonListQuerySchema, query);
+    const page = await this.dashboard.teacherLessonPage((await this.teacher(request)).id, parsed);
     if (!page) throw new NotFoundException({ error: { code: 'TEACHER_PROFILE_MISSING', message: 'The teacher profile has not been activated.' } } satisfies ApiError);
     return page;
   }

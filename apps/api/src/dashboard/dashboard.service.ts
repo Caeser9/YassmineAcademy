@@ -2,12 +2,14 @@ import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
-import { lessonJoinWindow, type LessonKind, type LessonStatus, type StudentDashboardLesson, StudentDashboardProfile, StudentDashboardResponse, StudentProfileInput, TeacherDashboardResponse, TeacherLessonOverview, TeacherLessonsResponse, TeacherStudentDetailResponse, TeacherStudentOverview, TeacherUpcomingLessonsResponse, teacherUpcomingQuerySchema } from '@yassmine/shared';
+import { lessonJoinWindow, type LessonKind, type LessonStatus, type StudentDashboardLesson, StudentDashboardProfile, StudentDashboardResponse, StudentProfileInput, TeacherDashboardResponse, TeacherLessonOverview, TeacherLessonsResponse, TeacherStudentDetailResponse, TeacherStudentOverview, TeacherUpcomingLessonsResponse, StudentLessonListResponse, TeacherStudentListResponse, lessonListQuerySchema, teacherStudentListQuerySchema } from '@yassmine/shared';
+import { SqlFilter, pageWindow } from '../common/list-query';
 import { Database } from '../db/database';
 import { avatarDirectory, avatarPublicPrefix } from './avatar-storage';
-import { LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, lessonAudienceIncludes } from '../lesson/lesson.queries';
+import { LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, addLessonListConditions, lessonAudienceIncludes } from '../lesson/lesson.queries';
 
-type TeacherUpcomingQueryParsed = ReturnType<typeof teacherUpcomingQuerySchema.parse>;
+type LessonListQueryParsed = ReturnType<typeof lessonListQuerySchema.parse>;
+type StudentListQueryParsed = ReturnType<typeof teacherStudentListQuerySchema.parse>;
 type StudentAccount = { id: string; email: string };
 type ProfileRow = StudentDashboardProfile;
 type LessonRow = {
@@ -49,11 +51,32 @@ export class DashboardService {
     return result.rows[0] ?? { email: account.email, displayName: null, avatarPath: null, timeZone: 'UTC', locale: 'en', learningGoal: null };
   }
 
+  /** Student or guardian view: the next 12 upcoming, or the last 12 past sessions. */
   async lessons(studentId: string, relation: 'upcoming' | 'past'): Promise<StudentDashboardLesson[]> {
+    const filter = new SqlFilter();
+    filter.where(lessonAudienceIncludes(filter.param(studentId)));
     // Upcoming: still scheduled. Past: ended and not cancelled (recorded or awaiting the teacher).
-    const filter = relation === 'upcoming'
-      ? "lessons.status = 'scheduled' AND lessons.ends_at > now()"
-      : "lessons.status <> 'cancelled' AND lessons.ends_at <= now()";
+    filter.where(relation === 'upcoming' ? "lessons.status = 'scheduled' AND lessons.ends_at > now()" : "lessons.status <> 'cancelled' AND lessons.ends_at <= now()");
+    return this.studentLessonRows(filter, relation, 'LIMIT 12');
+  }
+
+  /** A student's sessions with search, filters and pagination (student and guardian lists). */
+  async studentLessonPage(studentId: string, query: LessonListQueryParsed): Promise<StudentLessonListResponse> {
+    const filter = new SqlFilter();
+    filter.where(lessonAudienceIncludes(filter.param(studentId)));
+    addLessonListConditions(filter, query, { searchPeople: false });
+    const classesFilter = new SqlFilter();
+    classesFilter.where(lessonAudienceIncludes(classesFilter.param(studentId)));
+    const [lessons, count, classes] = await Promise.all([
+      this.studentLessonRows(filter, query.relation, pageWindow(query)),
+      this.db.pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM lessons ${LESSON_CONTEXT_JOINS} WHERE ${filter.sql}`, filter.params),
+      this.db.pool.query<{ id: string; name: string }>(
+        `SELECT DISTINCT lesson_class.id, lesson_class.name FROM lessons ${LESSON_CONTEXT_JOINS} WHERE ${classesFilter.sql} AND lesson_class.id IS NOT NULL ORDER BY lesson_class.name`, classesFilter.params),
+    ]);
+    return { lessons, total: count.rows[0]?.total ?? 0, page: query.page, pageSize: query.pageSize, classes: classes.rows };
+  }
+
+  private async studentLessonRows(filter: SqlFilter, relation: 'upcoming' | 'past', window: string): Promise<StudentDashboardLesson[]> {
     const direction = relation === 'upcoming' ? 'ASC' : 'DESC';
     const result = await this.db.pool.query<LessonRow>(
       `SELECT lessons.id, lessons.starts_at, lessons.ends_at, lessons.status::text AS status, lessons.kind::text AS kind,
@@ -64,13 +87,14 @@ export class DashboardService {
        JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
        LEFT JOIN google_connections ON google_connections.teacher_id = lessons.teacher_id
        ${LESSON_CONTEXT_JOINS}
-       WHERE ${lessonAudienceIncludes('$1')} AND ${filter}
-       ORDER BY lessons.starts_at ${direction}
-       LIMIT 12`,
-      [studentId],
+       WHERE ${filter.sql}
+       ORDER BY lessons.starts_at ${direction}, lessons.id
+       ${window}`,
+      filter.params,
     );
     return result.rows.map((lesson) => {
       const cancellationDeadline = new Date(lesson.starts_at.getTime() - lesson.cancellation_notice_hours * 60 * 60 * 1000);
+      const upcoming = lesson.status === 'scheduled' && lesson.ends_at.getTime() > Date.now();
       return {
         id: lesson.id,
         startsAt: lesson.starts_at.toISOString(),
@@ -85,7 +109,7 @@ export class DashboardService {
         videoUrl: lesson.status === 'scheduled' && lessonJoinWindow(lesson.starts_at, lesson.ends_at).open ? lesson.video_url : null,
         joinOpensAt: lessonJoinWindow(lesson.starts_at, lesson.ends_at).opensAt.toISOString(),
         waitsForTeacher: lesson.status === 'scheduled' && lesson.waits_for_teacher === true,
-        ...(relation === 'upcoming' ? {
+        ...(relation === 'upcoming' && upcoming ? {
           cancellationDeadline: cancellationDeadline.toISOString(),
           // Class sessions are cancelled by the teacher only.
           canCancel: !lesson.class_name && cancellationDeadline.getTime() >= Date.now(),
@@ -181,19 +205,43 @@ export class DashboardService {
   }
 
   async teacherStudents(teacherUserId: string): Promise<TeacherStudentOverview[]> {
-    const result = await this.db.pool.query<{
-      id: string; first_name: string | null; last_name: string | null; display_name: string | null; email: string; avatar_path: string | null;
-      learning_goal: string | null; estimated_level: TeacherStudentOverview['estimatedLevel']; assessment_score: number | null;
-      focus_areas: TeacherStudentOverview['focusAreas'] | null; additional_needs: string | null; completed_at: Date | null; next_lesson_at: Date | null;
-    }>(
-      `SELECT users.id, users.first_name, users.last_name, users.display_name, users.email, users.avatar_path, users.learning_goal,
-              level_assessments.estimated_level, level_assessments.score AS assessment_score, level_assessments.focus_areas,
-              level_assessments.additional_needs, level_assessments.completed_at,
-              (SELECT lessons.starts_at FROM lessons WHERE ${lessonAudienceIncludes('users.id')}
-                 AND lessons.status = 'scheduled' AND lessons.starts_at > now()
-                 AND lessons.teacher_id = (SELECT id FROM teacher_profiles WHERE user_id = $1)
-                 ORDER BY lessons.starts_at LIMIT 1) AS next_lesson_at
-       FROM users LEFT JOIN level_assessments ON level_assessments.user_id = users.id
+    const filter = new SqlFilter();
+    filter.param(teacherUserId);
+    return this.teacherStudentRows(filter, '');
+  }
+
+  /** The teacher's students with search, filters and pagination. */
+  async teacherStudentPage(teacherUserId: string, query: StudentListQueryParsed): Promise<TeacherStudentListResponse> {
+    const filter = new SqlFilter();
+    filter.param(teacherUserId);
+    if (query.q) {
+      const pattern = filter.contains(query.q);
+      filter.where(`(concat_ws(' ', users.display_name, users.first_name, users.last_name, users.email, users.learning_goal) ILIKE ${pattern} OR active_class.name ILIKE ${pattern})`);
+    }
+    if (query.track !== 'all') filter.where(`users.track = ${filter.param(query.track)}::student_track`);
+    if (query.schoolStage !== 'all') filter.where(`users.school_stage = ${filter.param(query.schoolStage)}::school_stage`);
+    if (query.assessment === 'done') filter.where('level_assessments.completed_at IS NOT NULL');
+    if (query.assessment === 'pending') filter.where('level_assessments.completed_at IS NULL');
+    if (query.membership === 'in_class') filter.where('active_class.id IS NOT NULL');
+    if (query.membership === 'no_class') filter.where('active_class.id IS NULL');
+    const [students, count] = await Promise.all([
+      this.teacherStudentRows(filter, pageWindow(query)),
+      this.db.pool.query<{ total: number }>(`SELECT count(*)::int AS total ${this.teacherStudentsFrom(filter)}`, filter.params),
+    ]);
+    return { students, total: count.rows[0]?.total ?? 0, page: query.page, pageSize: query.pageSize };
+  }
+
+  /** FROM and WHERE of the teacher's students ($1 = teacher user id). */
+  private teacherStudentsFrom(filter: SqlFilter) {
+    return `FROM users
+       LEFT JOIN level_assessments ON level_assessments.user_id = users.id
+       LEFT JOIN LATERAL (
+         SELECT classes.id, classes.name FROM class_members
+         JOIN classes ON classes.id = class_members.class_id
+         JOIN teacher_profiles ON teacher_profiles.id = classes.teacher_id
+         WHERE class_members.student_id = users.id AND class_members.left_at IS NULL AND teacher_profiles.user_id = $1
+         LIMIT 1
+       ) active_class ON TRUE
        WHERE users.role = 'student'
          AND (EXISTS (
            SELECT 1 FROM lessons
@@ -205,8 +253,28 @@ export class DashboardService {
            JOIN teacher_profiles ON teacher_profiles.id = classes.teacher_id
            WHERE class_members.student_id = users.id AND teacher_profiles.user_id = $1
          ))
-       ORDER BY level_assessments.completed_at DESC NULLS LAST, users.created_at DESC`,
-      [teacherUserId],
+         AND ${filter.sql}`;
+  }
+
+  private async teacherStudentRows(filter: SqlFilter, window: string): Promise<TeacherStudentOverview[]> {
+    const result = await this.db.pool.query<{
+      id: string; first_name: string | null; last_name: string | null; display_name: string | null; email: string; avatar_path: string | null;
+      learning_goal: string | null; estimated_level: TeacherStudentOverview['estimatedLevel']; assessment_score: number | null;
+      focus_areas: TeacherStudentOverview['focusAreas'] | null; additional_needs: string | null; completed_at: Date | null; next_lesson_at: Date | null;
+      track: TeacherStudentOverview['track']; school_stage: TeacherStudentOverview['schoolStage']; class_id: string | null; class_name: string | null;
+    }>(
+      `SELECT users.id, users.first_name, users.last_name, users.display_name, users.email, users.avatar_path, users.learning_goal,
+              users.track::text AS track, users.school_stage::text AS school_stage, active_class.id AS class_id, active_class.name AS class_name,
+              level_assessments.estimated_level, level_assessments.score AS assessment_score, level_assessments.focus_areas,
+              level_assessments.additional_needs, level_assessments.completed_at,
+              (SELECT lessons.starts_at FROM lessons WHERE ${lessonAudienceIncludes('users.id')}
+                 AND lessons.status = 'scheduled' AND lessons.starts_at > now()
+                 AND lessons.teacher_id = (SELECT id FROM teacher_profiles WHERE user_id = $1)
+                 ORDER BY lessons.starts_at LIMIT 1) AS next_lesson_at
+       ${this.teacherStudentsFrom(filter)}
+       ORDER BY level_assessments.completed_at DESC NULLS LAST, users.created_at DESC, users.id
+       ${window}`,
+      filter.params,
     );
     return result.rows.map((student) => ({
       id: student.id,
@@ -222,6 +290,10 @@ export class DashboardService {
       additionalNeeds: student.additional_needs,
       assessmentCompletedAt: student.completed_at?.toISOString() ?? null,
       nextLessonAt: student.next_lesson_at?.toISOString() ?? null,
+      track: student.track,
+      schoolStage: student.school_stage,
+      classId: student.class_id,
+      className: student.class_name,
     }));
   }
 
@@ -274,40 +346,26 @@ export class DashboardService {
   }
 
   /**
-   * One page of the teacher's upcoming sessions (not finished yet), with search and filters.
-   * The search matches the class name, the student of an individual lesson, and the current
-   * members of a class.
+   * One page of the teacher's sessions with search and filters (overview, lessons page,
+   * a student's page). The search also matches students and class members.
    */
-  async teacherUpcomingPage(teacherUserId: string, query: TeacherUpcomingQueryParsed): Promise<TeacherUpcomingLessonsResponse | null> {
+  async teacherLessonPage(teacherUserId: string, query: LessonListQueryParsed): Promise<TeacherUpcomingLessonsResponse | null> {
     const profile = await this.teacherProfileId(teacherUserId);
     if (!profile) return null;
-    const params: unknown[] = [profile.id];
-    const where = [`lessons.teacher_id = $1`, `lessons.status = 'scheduled'`, `lessons.ends_at > now()`, `(lessons.student_id IS NOT NULL OR lessons.class_id IS NOT NULL)`];
-    const add = (value: unknown) => { params.push(value); return `$${params.length}`; };
-    if (query.type === 'class') where.push('lessons.class_id IS NOT NULL');
-    if (query.type === 'individual') where.push('lessons.class_id IS NULL');
-    if (query.classId) where.push(`lessons.class_id = ${add(query.classId)}::uuid`);
-    if (query.from) where.push(`lessons.starts_at >= ${add(query.from)}::timestamptz`);
-    if (query.to) where.push(`lessons.starts_at < ${add(query.to)}::timestamptz`);
-    if (query.q) {
-      // Literal search: % and _ typed by the teacher are not wildcards.
-      const pattern = add(`%${query.q.replace(/[\\%_]/g, (character) => `\\${character}`)}%`);
-      const person = (alias: string) => `concat_ws(' ', ${alias}.display_name, ${alias}.first_name, ${alias}.last_name, ${alias}.email) ILIKE ${pattern}`;
-      where.push(`(lesson_class.name ILIKE ${pattern} OR ${person('lesson_student')} OR trial_details.email ILIKE ${pattern}
-        OR EXISTS (SELECT 1 FROM class_members JOIN users member ON member.id = class_members.student_id
-                   WHERE class_members.class_id = lessons.class_id AND class_members.left_at IS NULL AND ${person('member')}))`);
-    }
-    const filter = where.join(' AND ');
-    const offset = (query.page - 1) * query.pageSize;
+    const filter = new SqlFilter();
+    filter.where(`lessons.teacher_id = ${filter.param(profile.id)}`).where('(lessons.student_id IS NOT NULL OR lessons.class_id IS NOT NULL)');
+    if (query.studentId) filter.where(lessonAudienceIncludes(`${filter.param(query.studentId)}::uuid`));
+    addLessonListConditions(filter, query, { searchPeople: true });
+    const direction = query.relation === 'upcoming' ? 'ASC' : 'DESC';
     const [rows, count, classes] = await Promise.all([
       this.db.pool.query<{ id: string }>(
-        `SELECT lessons.id FROM lessons ${LESSON_CONTEXT_JOINS} WHERE ${filter} ORDER BY lessons.starts_at, lessons.id LIMIT ${query.pageSize} OFFSET ${offset}`, params),
-      this.db.pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM lessons ${LESSON_CONTEXT_JOINS} WHERE ${filter}`, params),
-      this.db.pool.query<{ id: string; name: string }>(
-        `SELECT DISTINCT classes.id, classes.name FROM classes JOIN lessons ON lessons.class_id = classes.id
-         WHERE classes.teacher_id = $1 AND lessons.status = 'scheduled' AND lessons.ends_at > now() ORDER BY classes.name`, [profile.id]),
+        `SELECT lessons.id FROM lessons ${LESSON_CONTEXT_JOINS} WHERE ${filter.sql} ORDER BY lessons.starts_at ${direction}, lessons.id ${pageWindow(query)}`, filter.params),
+      this.db.pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM lessons ${LESSON_CONTEXT_JOINS} WHERE ${filter.sql}`, filter.params),
+      this.db.pool.query<{ id: string; name: string }>('SELECT id, name FROM classes WHERE teacher_id = $1 ORDER BY archived_at IS NOT NULL, name', [profile.id]),
     ]);
-    const lessons = rows.rows.length ? await this.teacherLessonsByIds(profile.id, rows.rows.map((row) => row.id)) : [];
+    const ids = rows.rows.map((row) => row.id);
+    const found = ids.length ? await this.teacherLessonsByIds(profile.id, ids) : [];
+    const lessons = ids.map((id) => found.find((lesson) => lesson.id === id)).filter((lesson): lesson is TeacherLessonOverview => Boolean(lesson));
     return { lessons, total: count.rows[0]?.total ?? 0, page: query.page, pageSize: query.pageSize, classes: classes.rows };
   }
 

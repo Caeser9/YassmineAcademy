@@ -3,40 +3,24 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { useEffect, useState } from 'react';
-import type { ApiError, NotificationItem, NotificationsResponse } from '@yassmine/shared';
+import type { NotificationsResponse } from '@yassmine/shared';
+import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useServerList } from '../../components/list-controls';
+
+type NotificationFilters = { state: string; type: string };
+const initialFilters: NotificationFilters = { state: 'all', type: 'all' };
 import { formatDateTime, useStudentDashboard } from '../components/student-dashboard-provider';
 
 export default function NotificationsPage() {
   const { apiBaseUrl, viewerTimeZone, setDashboard } = useStudentDashboard();
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
-
-  const loadNotifications = () => {
-    setLoading(true);
-    apiFetch(`${apiBaseUrl}/v1/notifications`, { credentials: 'include' })
-      .then(async (response) => {
-        const payload: unknown = await response.json().catch(() => null);
-        if (!response.ok) {
-          throw new Error((payload as ApiError | null)?.error?.message ?? 'Impossible de charger vos notifications.');
-        }
-        return payload as NotificationsResponse;
-      })
-      .then((data) => {
-        setNotifications(data.notifications);
-        setDashboard((current) => ({ ...current, unreadNotificationsCount: data.unreadCount }));
-      })
-      .catch((error: unknown) => {
-        setMessage(error instanceof Error ? error.message : 'Erreur de chargement.');
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  };
-
-  useEffect(() => {
-    loadNotifications();
-  }, [apiBaseUrl]);
+  const { list, data, setData, error, reload } = useServerList<NotificationsResponse & { total: number; page: number; pageSize: number }, NotificationFilters>(
+    `${apiBaseUrl}/v1/notifications`, initialFilters, 10);
+  const notifications = data?.notifications ?? [];
+  const loading = !data && !error;
+  const setNotifications = (update: (items: NotificationsResponse['notifications']) => NotificationsResponse['notifications']) =>
+    setData((current) => current ? { ...current, notifications: update(current.notifications) } : current);
+  // Keep the unread badge of the menu in step with the server.
+  useEffect(() => { if (data) setDashboard((current) => ({ ...current, unreadNotificationsCount: data.unreadCount })); }, [data?.unreadCount]);
 
   async function markAsRead(id: string) {
     try {
@@ -68,13 +52,14 @@ export default function NotificationsPage() {
         const now = new Date().toISOString();
         setNotifications((prev) => prev.map((item) => ({ ...item, readAt: item.readAt ?? now })));
         setDashboard((current) => ({ ...current, unreadNotificationsCount: 0 }));
+        reload();
       }
     } catch {
       setMessage('Impossible de marquer toutes les notifications comme lues.');
     }
   }
 
-  const unreadCount = notifications.filter((n) => !n.readAt).length;
+  const unreadCount = data?.unreadCount ?? 0;
 
   return (
     <>
@@ -88,7 +73,7 @@ export default function NotificationsPage() {
         <div className="dashboard-section-heading">
           <div>
             <p className="dashboard-card-label">Historique</p>
-            <h2>Vos messages et invitations ({notifications.length})</h2>
+            <h2>Vos messages et invitations</h2>
           </div>
           {unreadCount > 0 && (
             <button
@@ -101,13 +86,16 @@ export default function NotificationsPage() {
           )}
         </div>
 
+        <ListToolbar list={list} label="Rechercher" placeholder="Titre ou message">
+          <FilterSelect label="Afficher" value={list.filters.state} options={[['all', 'Toutes'], ['unread', 'Non lues'], ['read', 'Lues']]} onChange={(value) => list.setFilter('state', value)} />
+          <FilterSelect label="Type" value={list.filters.type} options={[['all', 'Tous'], ['google_meet', 'Google Meet'], ['lesson_update', 'Leçons'], ['general', 'Général']]} onChange={(value) => list.setFilter('type', value)} />
+        </ListToolbar>
+        {error ? <p className="class-notice class-notice-error" role="alert">{error}</p> : null}
+        <ListSummary list={list} noun="notification" />
         {loading ? (
           <p className="teacher-muted">Chargement des notifications…</p>
         ) : notifications.length === 0 ? (
-          <article className="dashboard-empty">
-            <h3>Aucune notification pour le moment</h3>
-            <p>Lorsque votre professeur démarre un Google Meet ou vous assigne du travail, une alerte apparaîtra ici.</p>
-          </article>
+          <ListEmpty list={list} title="Aucune notification pour le moment" text="Lorsque votre professeur démarre un Google Meet ou vous assigne du travail, une alerte apparaîtra ici." />
         ) : (
           <div className="notifications-list">
             {notifications.map((item) => {
@@ -169,6 +157,7 @@ export default function NotificationsPage() {
           </div>
         )}
 
+        <Pagination list={list} label="Pages de notifications" />
         {message && <p className="signup-feedback" role="status">{message}</p>}
       </section>
     </>

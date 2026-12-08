@@ -9,6 +9,11 @@ import { formatLabels, stageLabels } from '../../../../components/track-fields';
 import { classKind, errorText, slotLabel } from '../class-labels';
 import { Meter } from '../../../../components/meter';
 import { previewSchedule, ScheduleEditor, type ScheduleValue } from '../schedule-editor';
+import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../../../components/list-controls';
+
+type SessionFilters = { when: string; status: string };
+type UnitFilters = { state: string };
+type CandidateFilters = { schoolStage: string };
 
 type Tab = 'course' | 'students' | 'sessions' | 'settings';
 const tabs: [Tab, string][] = [['course', 'Course plan'], ['students', 'Students'], ['sessions', 'Sessions'], ['settings', 'Settings']];
@@ -22,8 +27,8 @@ function initials(name: string) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('') || '?';
 }
 
-function UnitEditor({ unit, total, busy, onSave, onDelete, onMove, onUpload, onDeleteFile, apiBaseUrl, viewerTimeZone }: {
-  unit: CourseUnitView; total: number; busy: boolean; apiBaseUrl: string; viewerTimeZone: string;
+function UnitEditor({ unit, total, busy, canMove = true, onSave, onDelete, onMove, onUpload, onDeleteFile, apiBaseUrl, viewerTimeZone }: {
+  unit: CourseUnitView; total: number; busy: boolean; canMove?: boolean; apiBaseUrl: string; viewerTimeZone: string;
   onSave: (title: string, body: string) => Promise<boolean>; onDelete: () => void; onMove: (direction: -1 | 1) => void;
   onUpload: (file: File) => void; onDeleteFile: (fileId: string) => void;
 }) {
@@ -48,8 +53,8 @@ function UnitEditor({ unit, total, busy, onSave, onDelete, onMove, onUpload, onD
         </span>
       </button>
       <div className="course-unit-actions">
-        <button className="icon-button" type="button" disabled={busy || unit.position === 1} onClick={() => onMove(-1)} aria-label={`Move “${unit.title}” up`} title="Move up">↑</button>
-        <button className="icon-button" type="button" disabled={busy || unit.position === total} onClick={() => onMove(1)} aria-label={`Move “${unit.title}” down`} title="Move down">↓</button>
+        <button className="icon-button" type="button" disabled={busy || !canMove || unit.position === 1} onClick={() => onMove(-1)} aria-label={`Move “${unit.title}” up`} title="Move up">↑</button>
+        <button className="icon-button" type="button" disabled={busy || !canMove || unit.position === total} onClick={() => onMove(1)} aria-label={`Move “${unit.title}” down`} title="Move down">↓</button>
       </div>
     </div>
     {open ? <div className="course-unit-body">
@@ -89,7 +94,6 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   const [unitTitle, setUnitTitle] = useState('');
   const [unitBody, setUnitBody] = useState('');
   const [schedule, setSchedule] = useState<ScheduleValue | null>(null);
-  const [showPast, setShowPast] = useState(false);
   const [meetingDraft, setMeetingDraft] = useState<string | null>(null);
   const [google, setGoogle] = useState<GoogleConnectionStatus | null>(null);
   useEffect(() => { void apiFetch(`${apiBaseUrl}/v1/teacher/google`).then(async (r) => r.ok ? setGoogle(await r.json() as GoogleConnectionStatus) : undefined).catch(() => undefined); }, [apiBaseUrl]);
@@ -125,6 +129,34 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
       .then(setDetail).catch((error: unknown) => setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'This class could not be loaded.' }));
     loadCandidates();
   }, [base, classId]);
+
+  // Lists of the tabs (searched and paged in the browser: a class has at most a few hundred sessions).
+  const sessionsNow = Date.now();
+  const sortedSessions = [
+    ...(detail?.sessions ?? []).filter((session) => new Date(session.endsAt).getTime() > sessionsNow),
+    ...(detail?.sessions ?? []).filter((session) => new Date(session.endsAt).getTime() <= sessionsNow).reverse(),
+  ];
+  const sessions = useClientList<ClassSession, SessionFilters>(sortedSessions, {
+    text: (session) => `${formatTeacherDate(session.startsAt, viewerTimeZone)} ${statusLabels[session.status]}`,
+    filters: {
+      when: (session, value) => (value === 'upcoming') === (new Date(session.endsAt).getTime() > sessionsNow),
+      status: (session, value) => session.status === value,
+    },
+    initialFilters: { when: 'upcoming', status: 'all' },
+    pageSize: 10,
+  });
+  const unitList = useClientList<CourseUnitView, UnitFilters>(detail?.units ?? [], {
+    text: (unit) => `${unit.position} ${unit.title} ${unit.body ?? ''} ${(unit.files ?? []).map((file) => file.name).join(' ')}`,
+    filters: { state: (unit, value) => (value === 'open') === unit.unlocked },
+    initialFilters: { state: 'all' },
+    pageSize: 10,
+  });
+  const candidateList = useClientList<ClassCandidatesResponse['students'][number], CandidateFilters>(candidates ?? [], {
+    text: (student) => `${student.name} ${student.email ?? ''}`,
+    filters: { schoolStage: (student, value) => student.schoolStage === value },
+    initialFilters: { schoolStage: 'all' },
+    pageSize: 50,
+  });
 
   if (!detail) return <p className="signup-feedback form-error" role="status">{notice?.text ?? 'Loading class…'}</p>;
   const info = detail.class;
@@ -216,13 +248,20 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
 
     {tab === 'course' ? <section className="dashboard-section class-tab-panel" aria-label="Course plan">
       <p className="teacher-muted">Students see every title from the start. Unit 1 opens after the first session, unit 2 after the second, and so on. Click a unit to edit it and attach files.</p>
-      {units.length ? <ol className="course-unit-list">{units.map((unit) => <UnitEditor key={unit.id} unit={unit} total={units.length} busy={busy} apiBaseUrl={apiBaseUrl} viewerTimeZone={viewerTimeZone}
+      {units.length > 1 ? <ListToolbar list={unitList.list} placeholder="Title, content or file name">
+        <FilterSelect label="State" value={unitList.list.filters.state} options={[['all', 'All units'], ['open', 'Open to students'], ['locked', 'Locked']]} onChange={(value) => unitList.list.setFilter('state', value)} />
+      </ListToolbar> : null}
+      {units.length > 1 ? <ListSummary list={unitList.list} noun="unit" /> : null}
+      {units.length && !unitList.pageItems.length ? <ListEmpty list={unitList.list} title="No course unit yet" text="" /> : null}
+      {unitList.pageItems.length ? <ol className="course-unit-list">{unitList.pageItems.map((unit) => <UnitEditor key={unit.id} unit={unit} total={units.length} busy={busy} canMove={!unitList.list.active} apiBaseUrl={apiBaseUrl} viewerTimeZone={viewerTimeZone}
         onSave={(title, body) => request(`${base}/units/${unit.id}`, json('PUT', { title, body: body || null }), 'Unit saved.')}
         onDelete={() => void request(`${base}/units/${unit.id}`, { method: 'DELETE' }, 'Unit deleted.')}
         onMove={(direction) => move(unit, direction)}
         onUpload={(file) => upload(unit.id, file)}
         onDeleteFile={(fileId) => void request(`${base}/course-files/${fileId}`, { method: 'DELETE' }, 'File removed.')} />)}</ol>
-        : <div className="class-empty"><h3>No course unit yet</h3><p>Add the units of your course in order. You can upload the material of every unit now; students only see it after the matching session.</p></div>}
+        : units.length ? null : <div className="class-empty"><h3>No course unit yet</h3><p>Add the units of your course in order. You can upload the material of every unit now; students only see it after the matching session.</p></div>}
+      <Pagination list={unitList.list} label="Course unit pages" />
+      {unitList.list.active ? <p className="teacher-muted">Clear the search and filters to reorder units.</p> : null}
       {units.length > info.sessionsTotal ? <p className="class-notice class-notice-warning">There are more units ({units.length}) than sessions ({info.sessionsTotal}). The last units will only open if you extend the timetable.</p> : null}
       {!info.archived ? <form className="class-form class-add-unit" onSubmit={(event) => void addUnit(event)}>
         <h3>Add unit {units.length + 1}</h3>
@@ -241,10 +280,14 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
       {!info.archived ? (full
         ? <p className="class-notice class-notice-warning">This class is full ({info.capacity} student{info.capacity > 1 ? 's' : ''}).</p>
         : <form className="class-member-form" onSubmit={(event) => void addMember(event)}>
-            <label>Add a student
-              <select value={selected} onChange={(event) => setSelected(event.target.value)} disabled={!candidates?.length}>
-                <option value="">{candidates === null ? 'Loading…' : candidates.length ? 'Choose a student…' : 'No available student in this track'}</option>
-                {candidates?.map((student) => <option key={student.id} value={student.id}>{student.name}{student.schoolStage ? ` · ${stageLabels[student.schoolStage]}` : ''}{student.preferredFormat ? ` · prefers ${formatLabels[student.preferredFormat].toLowerCase()}` : ''}</option>)}
+            {(candidates?.length ?? 0) > 5 ? <>
+              <label>Find a student<input type="search" placeholder="Name or email" value={candidateList.list.search} maxLength={80} onChange={(event) => candidateList.list.setSearch(event.target.value)} /></label>
+              {info.track === 'support' ? <FilterSelect label="School level" value={candidateList.list.filters.schoolStage} options={[['all', 'All levels'], ['primary', 'Primary'], ['middle', 'Middle school'], ['secondary', 'Secondary']]} onChange={(value) => candidateList.list.setFilter('schoolStage', value)} /> : null}
+            </> : null}
+            <label>Add a student{candidateList.list.active ? ` (${candidateList.list.total} match${candidateList.list.total === 1 ? '' : 'es'})` : ''}
+              <select value={selected} onChange={(event) => setSelected(event.target.value)} disabled={!candidateList.pageItems.length}>
+                <option value="">{candidates === null ? 'Loading…' : !candidates.length ? 'No available student in this track' : candidateList.pageItems.length ? 'Choose a student…' : 'No student matches'}</option>
+                {candidateList.pageItems.map((student) => <option key={student.id} value={student.id}>{student.name}{student.schoolStage ? ` · ${stageLabels[student.schoolStage]}` : ''}{student.preferredFormat ? ` · prefers ${formatLabels[student.preferredFormat].toLowerCase()}` : ''}</option>)}
               </select>
             </label>
             <button className="register-button compact" type="submit" disabled={busy || !selected}>Add to class</button>
@@ -253,13 +296,14 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
     </section> : null}
 
     {tab === 'sessions' ? <section className="dashboard-section class-tab-panel" aria-label="Sessions">
-      <h3>Upcoming ({upcoming.length})</h3>
-      {upcoming.length ? <ul className="session-list">{upcoming.slice(0, 10).map(sessionRow)}</ul> : <p className="teacher-muted">No upcoming session.</p>}
-      {upcoming.length > 10 ? <p className="teacher-muted">…and {upcoming.length - 10} more until {info.endsOn}.</p> : null}
-      {past.length ? <>
-        <button className="text-button" type="button" onClick={() => setShowPast((current) => !current)}>{showPast ? 'Hide' : 'Show'} past sessions ({past.length})</button>
-        {showPast ? <ul className="session-list">{past.map(sessionRow)}</ul> : null}
-      </> : null}
+      <ListToolbar list={sessions.list} placeholder="Date, e.g. 12 March">
+        <FilterSelect label="When" value={sessions.list.filters.when} options={[['upcoming', `Upcoming (${upcoming.length})`], ['past', `Past (${past.length})`]]} onChange={(value) => sessions.list.setFilter('when', value)} />
+        <FilterSelect label="Status" value={sessions.list.filters.status} options={[['all', 'All'], ['scheduled', 'Scheduled'], ['completed', 'Done'], ['no_show', 'Absent'], ['cancelled', 'Cancelled']]} onChange={(value) => sessions.list.setFilter('status', value)} />
+      </ListToolbar>
+      <ListSummary list={sessions.list} noun="session" />
+      {sessions.pageItems.length ? <ul className="session-list">{sessions.pageItems.map(sessionRow)}</ul>
+        : <ListEmpty list={sessions.list} title={sessions.list.filters.when === 'past' ? 'No past session yet' : 'No upcoming session'} text={sessions.list.filters.when === 'past' ? 'Finished sessions appear here.' : `The timetable ends on ${info.endsOn}.`} />}
+      <Pagination list={sessions.list} label="Session pages" />
     </section> : null}
 
     {tab === 'settings' ? <section className="dashboard-section class-tab-panel" aria-label="Settings">

@@ -3301,3 +3301,6 @@ textarea:focus-visible {
 .lesson-type-class { background: var(--color-navy-surface); color: var(--color-navy); }
 .lesson-type-individual { background: #fdf1e3; color: #8a4b0f; }
 .lesson-pagination { display: flex; gap: var(--space-4); align-items: center; justify-content: center; margin-top: var(--space-4); color: var(--color-muted); }
+.lesson-badges { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: flex-end; }
+.teacher-student-list.is-loading { opacity: 0.55; transition: opacity 0.15s; }
+.class-member-form .lesson-filters, .class-member-form label { min-width: 12rem; }

@@ -596,6 +596,69 @@ async function run() {
     expectStatus(await studentA.call('GET', '/teacher/lessons/upcoming'), 401, 'teacher only');
   });
 
+  await step('every list: search, filters and pages for each role', async () => {
+    type Row = { id: string; classId?: string | null; className?: string | null; status: string; startsAt: string; endsAt: string };
+    const now = new Date().toISOString();
+    // Teacher: past sessions, status filter, one student's sessions.
+    const past = await teacher.call('GET', '/teacher/lessons/search?relation=past&pageSize=50');
+    expectStatus(past, 200, 'past sessions');
+    assert.ok(past.body.total > 0 && (past.body.lessons as Row[]).every((lesson) => lesson.endsAt <= now && lesson.status !== 'cancelled'), 'finished, not cancelled');
+    for (let index = 1; index < past.body.lessons.length; index += 1) assert.ok(past.body.lessons[index - 1].startsAt >= past.body.lessons[index].startsAt, 'latest first');
+    const done = await teacher.call('GET', '/teacher/lessons/search?relation=past&status=completed&pageSize=50');
+    assert.ok(done.body.total > 0 && (done.body.lessons as Row[]).every((lesson) => lesson.status === 'completed'), 'status filter');
+    const forA = await teacher.call('GET', `/teacher/lessons/search?relation=upcoming&studentId=${ids.studentA}&pageSize=50`);
+    const ownA = await studentA.call('GET', '/dashboard/student/lessons?relation=upcoming&pageSize=50');
+    expectStatus(ownA, 200, 'student list');
+    assert.ok(forA.body.total > 0);
+    assert.equal(forA.body.total, ownA.body.total, 'teacher and student see the same sessions');
+    assert.deepEqual((forA.body.lessons as Row[]).map((lesson) => lesson.id), (ownA.body.lessons as Row[]).map((lesson) => lesson.id));
+
+    // Student: pages, type filter, past history.
+    const page1 = await studentA.call('GET', '/dashboard/student/lessons?relation=upcoming&pageSize=5');
+    assert.equal(page1.body.lessons.length, Math.min(5, ownA.body.total));
+    assert.equal((await studentA.call('GET', '/dashboard/student/lessons?relation=upcoming&type=individual')).body.total, 0, 'A only has class sessions');
+    const pastA = await studentA.call('GET', '/dashboard/student/lessons?relation=past');
+    assert.ok(pastA.body.total > 0 && (pastA.body.lessons as Row[]).every((lesson) => lesson.endsAt <= now));
+    expectStatus(await studentA.call('GET', '/dashboard/student/lessons?relation=later'), 400, 'unknown relation');
+    expectStatus(await teacher.call('GET', '/dashboard/student/lessons'), 401, 'students only');
+
+    // Guardian: the child's sessions, never another student's.
+    const child = await guardian.call('GET', `/guardian/students/${childId}/lessons/search?relation=upcoming&pageSize=5`);
+    expectStatus(child, 200, 'guardian list');
+    assert.ok(child.body.total > 0 && (child.body.lessons as Row[]).every((lesson) => lesson.className === 'Primary group'));
+    expectStatus(await guardian.call('GET', `/guardian/students/${ids.studentA}/lessons/search`), 403, 'not their child');
+
+    // Teacher's students.
+    const students = await teacher.call('GET', '/teacher/students/search?pageSize=5');
+    expectStatus(students, 200, 'students');
+    assert.ok(students.body.total >= 3 && students.body.students.length <= 5);
+    const byEmail = await teacher.call('GET', '/teacher/students/search?q=student-a%40e2e');
+    assert.deepEqual(byEmail.body.students.map((student: { id: string }) => student.id), [ids.studentA], 'search by email');
+    const support = await teacher.call('GET', '/teacher/students/search?track=support&pageSize=50');
+    assert.ok(support.body.total > 0 && support.body.students.every((student: { track: string }) => student.track === 'support'), 'track filter');
+    const primary = await teacher.call('GET', '/teacher/students/search?track=support&schoolStage=primary&pageSize=50');
+    assert.ok(primary.body.students.some((student: { id: string; className: string }) => student.id === childId && student.className === 'Primary group'), 'class shown');
+    const waiting = await teacher.call('GET', '/teacher/students/search?membership=no_class&pageSize=50');
+    assert.ok(waiting.body.students.every((student: { classId: string | null }) => student.classId === null), 'waiting for a class');
+    const byClass = await teacher.call('GET', '/teacher/students/search?q=primary%20group');
+    assert.ok(byClass.body.students.some((student: { id: string }) => student.id === childId), 'search by class name');
+    expectStatus(await teacher.call('GET', '/teacher/students/search?track=music'), 400, 'unknown track');
+    expectStatus(await studentA.call('GET', '/teacher/students/search'), 401, 'teacher only');
+
+    // Notifications: unchanged without parameters, paged with them.
+    const plain = await studentA.call('GET', '/notifications');
+    assert.equal(plain.body.total, undefined, 'no paging without parameters');
+    const paged = await studentA.call('GET', '/notifications?pageSize=5&type=google_meet');
+    expectStatus(paged, 200, 'paged notifications');
+    assert.ok(paged.body.total >= 1 && paged.body.notifications.every((item: { type: string }) => item.type === 'google_meet'));
+    const unread = await studentA.call('GET', '/notifications?state=unread');
+    assert.ok(unread.body.notifications.every((item: { readAt: string | null }) => item.readAt === null));
+    assert.equal((await studentA.call('GET', '/notifications?q=no-such-words-here')).body.total, 0, 'search');
+    expectStatus(await studentA.call('GET', '/notifications?state=maybe'), 400, 'unknown state');
+    const childNotes = await guardian.call('GET', `/guardian/students/${childId}/notifications?pageSize=5`);
+    expectStatus(childNotes, 200, 'guardian notifications'); assert.ok(typeof childNotes.body.total === 'number');
+  });
+
   await step('a student is in one class at a time; leaving frees the seat', async () => {
     expectStatus(await teacher.call('POST', `/teacher/classes/${supportClass.class.id}/members`, { studentId: ids.studentC }), 201, 'add C');
     const another = await teacher.call('POST', '/teacher/classes', { name: 'Middle group', track: 'support', format: 'group', schoolStage: 'middle', startsOn: civilDate(0), endsOn: civilDate(20), slots: [{ weekday: day, startTime: '17:00', durationMinutes: 60 }] });

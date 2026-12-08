@@ -1,6 +1,9 @@
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import type { NotificationItem, NotificationsResponse, NotificationType } from '@yassmine/shared';
+import type { NotificationItem, NotificationsResponse, NotificationType, notificationListQuerySchema } from '@yassmine/shared';
 import { Database } from '../db/database';
+import { SqlFilter, pageWindow } from '../common/list-query';
+
+type NotificationListQuery = ReturnType<typeof notificationListQuerySchema.parse>;
 
 type NotificationRow = {
   id: string;
@@ -46,20 +49,27 @@ export class NotificationsService implements OnModuleInit {
     }
   }
 
-  private async fetchList(userId: string): Promise<NotificationsResponse> {
-    const [listResult, countResult] = await Promise.all([
+  private async fetchList(userId: string, query?: NotificationListQuery): Promise<NotificationsResponse> {
+    const filter = new SqlFilter();
+    filter.where(`user_id = ${filter.param(userId)}`);
+    if (query?.state === 'unread') filter.where('read_at IS NULL');
+    if (query?.state === 'read') filter.where('read_at IS NOT NULL');
+    if (query && query.type !== 'all') filter.where(`type = ${filter.param(query.type)}`);
+    if (query?.q) { const pattern = filter.contains(query.q); filter.where(`(title ILIKE ${pattern} OR message ILIKE ${pattern})`); }
+    const [listResult, countResult, totalResult] = await Promise.all([
       this.db.pool.query<NotificationRow>(
         `SELECT id, lesson_id, type, title, message, link_url, read_at, created_at
          FROM notifications
-         WHERE user_id = $1
-         ORDER BY created_at DESC
-         LIMIT 50`,
-        [userId],
+         WHERE ${filter.sql}
+         ORDER BY created_at DESC, id
+         ${query ? pageWindow(query) : 'LIMIT 50'}`,
+        filter.params,
       ),
       this.db.pool.query<{ count: string }>(
         `SELECT COUNT(*) AS count FROM notifications WHERE user_id = $1 AND read_at IS NULL`,
         [userId],
       ),
+      query ? this.db.pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM notifications WHERE ${filter.sql}`, filter.params) : null,
     ]);
 
     const notifications: NotificationItem[] = listResult.rows.map((row) => ({
@@ -76,17 +86,19 @@ export class NotificationsService implements OnModuleInit {
     return {
       notifications,
       unreadCount: Number(countResult.rows[0]?.count ?? 0),
+      ...(query ? { total: totalResult?.rows[0]?.total ?? 0, page: query.page, pageSize: query.pageSize } : {}),
     };
   }
 
-  async list(userId: string): Promise<NotificationsResponse> {
+  /** Without a query: the latest 50. With one: a filtered page with its total. */
+  async list(userId: string, query?: NotificationListQuery): Promise<NotificationsResponse> {
     try {
-      return await this.fetchList(userId);
+      return await this.fetchList(userId, query);
     } catch (error: unknown) {
       const candidate = error as { code?: unknown } | null;
       if (candidate?.code === '42P01') {
         await this.ensureTable();
-        return await this.fetchList(userId);
+        return await this.fetchList(userId, query);
       }
       throw error;
     }

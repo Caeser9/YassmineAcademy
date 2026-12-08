@@ -371,7 +371,7 @@ export class LessonService {
       this.db.pool.query<{ id: string; starts_at: Date; shared_notes: string }>(
         `SELECT id, starts_at, shared_notes FROM lessons
          WHERE ${lessonAudienceIncludes('$1')} AND shared_notes IS NOT NULL AND status <> 'cancelled'
-         ORDER BY starts_at DESC LIMIT 50`,
+         ORDER BY starts_at DESC LIMIT 500`,
         [account.id],
       ),
     ]);

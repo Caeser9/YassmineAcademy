@@ -6,6 +6,7 @@ import { useState, type FormEvent } from 'react';
 import type { ApiError, GuardianStudent, StudentAgeCategory } from '@yassmine/shared';
 import { ageCategoryLabel, formatGuardianDate, guardianStudentName, useGuardianDashboard } from '../components/guardian-dashboard-provider';
 import { TrackFields, type TrackValue } from '../../../components/track-fields';
+import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../../components/list-controls';
 
 const months = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -18,6 +19,12 @@ const emptyLinkForm: LinkForm = { email: '', relationship: '', firstName: '', la
 export default function GuardianStudentsPage() {
   const { dashboard, apiBaseUrl, viewerTimeZone, refreshStudents } = useGuardianDashboard();
   const [form, setForm] = useState<LinkForm>(emptyLinkForm);
+  const linked = useClientList<GuardianStudent, { status: string; access: string }>(dashboard.students, {
+    text: (student) => `${guardianStudentName(student)} ${student.email} ${student.relationship ?? ''}`,
+    filters: { status: (student, value) => student.status === value, access: (student, value) => (value === 'managed') === !student.hasLogin },
+    initialFilters: { status: 'all', access: 'all' },
+    pageSize: 8,
+  });
   const [childTrack, setChildTrack] = useState<TrackValue>({ track: 'support' });
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -68,14 +75,20 @@ export default function GuardianStudentsPage() {
 
     <section className="dashboard-section">
       <div className="dashboard-section-heading"><div><p className="dashboard-card-label">Linked</p><h2>Students</h2></div></div>
-      {dashboard.students.length ? <div className="teacher-student-list">{dashboard.students.map((student) => <article className="teacher-student-card teacher-student-compact" key={student.id}>
+      {dashboard.students.length > 3 ? <ListToolbar list={linked.list} placeholder="Name, email or relationship">
+        <FilterSelect label="Status" value={linked.list.filters.status} options={[['all', 'All'], ['active', 'Linked'], ['pending', 'Waiting for the student']]} onChange={(value) => linked.list.setFilter('status', value)} />
+        <FilterSelect label="Account" value={linked.list.filters.access} options={[['all', 'All'], ['managed', 'Managed by you'], ['own', 'Own login']]} onChange={(value) => linked.list.setFilter('access', value)} />
+      </ListToolbar> : null}
+      {dashboard.students.length > 3 ? <ListSummary list={linked.list} noun="student" /> : null}
+      {linked.pageItems.length ? <div className="teacher-student-list">{linked.pageItems.map((student) => <article className="teacher-student-card teacher-student-compact" key={student.id}>
         <div>
           <h3>{guardianStudentName(student)}</h3>
           <p>{ageCategoryLabel[student.ageCategory as StudentAgeCategory]}{student.relationship ? ` · ${student.relationship}` : ''}</p>
           <p className="teacher-muted">{student.status === 'pending' ? 'Waiting for the student to accept' : student.hasLogin ? 'Student manages their own account — you have view access' : 'You manage this account'}{student.nextLessonAt ? ` · Next lesson ${formatGuardianDate(student.nextLessonAt, viewerTimeZone)}` : ''}</p>
         </div>
         <button className="text-button" type="button" onClick={() => void remove(student)}>Remove</button>
-      </article>)}</div> : <article className="dashboard-empty"><h3>No students yet</h3><p>Add your first student below.</p></article>}
+      </article>)}</div> : <ListEmpty list={linked.list} title="No students yet" text="Add your first student below." />}
+      <Pagination list={linked.list} label="Student pages" />
     </section>
 
     <section className="dashboard-section">

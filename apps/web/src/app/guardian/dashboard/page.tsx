@@ -3,40 +3,55 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { isLessonDay, type ApiError, type GuardianStudentLessonsResponse, type NotificationsResponse, type StudentDashboardLesson, type StudentProfileInput } from '@yassmine/shared';
+import { isLessonDay, type ApiError, type NotificationsResponse, type StudentDashboardLesson, type StudentProfileInput } from '@yassmine/shared';
 import { JoinLessonButton } from '../../components/join-lesson-button';
+import { StudentLessonList, studentLessonStatusLabels } from '../../components/student-lesson-list';
+import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useServerList } from '../../components/list-controls';
 import { ageCategoryLabel, formatGuardianDate, guardianStudentName, useGuardianDashboard } from './components/guardian-dashboard-provider';
 
 function LessonRow({ lesson, viewerTimeZone, canAct, onCancel, onWindowOpen }: { lesson: StudentDashboardLesson; viewerTimeZone: string; canAct: boolean; onCancel: (id: string) => void; onWindowOpen?: () => void }) {
-  const today = isLessonDay(lesson.startsAt, lesson.endsAt, viewerTimeZone);
+  const today = lesson.status === 'scheduled' && isLessonDay(lesson.startsAt, lesson.endsAt, viewerTimeZone);
+  const ended = new Date(lesson.endsAt).getTime() <= Date.now();
   return <li>
     <div>
       <strong>{formatGuardianDate(lesson.startsAt, viewerTimeZone)}</strong>
       <span>{lesson.className ? `${lesson.className} · ` : ''}{Math.round((new Date(lesson.endsAt).getTime() - new Date(lesson.startsAt).getTime()) / 60_000)} min{today ? ' · Today' : ''}</span>
       {today && onWindowOpen ? <JoinLessonButton compact startsAt={lesson.startsAt} endsAt={lesson.endsAt} status={lesson.status} url={lesson.videoUrl} timeZone={viewerTimeZone} onWindowOpen={onWindowOpen} waitsForTeacher={lesson.waitsForTeacher} /> : null}
     </div>
-    {canAct && lesson.canCancel ? <button className="text-button" type="button" onClick={() => onCancel(lesson.id)}>Cancel</button> : null}
+    {canAct && lesson.canCancel ? <button className="text-button" type="button" onClick={() => onCancel(lesson.id)}>Cancel</button>
+      : ended || lesson.status === 'cancelled' ? <span className={`lesson-status lesson-status-${lesson.status}`}>{lesson.status === 'scheduled' ? 'Waiting for the teacher' : studentLessonStatusLabels[lesson.status]}</span> : null}
   </li>;
+}
+
+/** The child's notifications with search, filters and pagination. */
+function GuardianNotifications({ apiBaseUrl, studentId, viewerTimeZone }: { apiBaseUrl: string; studentId: string; viewerTimeZone: string }) {
+  const { list, data, error } = useServerList<NotificationsResponse & { total: number; page: number; pageSize: number }, { state: string; type: string }>(
+    `${apiBaseUrl}/v1/guardian/students/${studentId}/notifications`, { state: 'all', type: 'all' }, 10);
+  return <section className="dashboard-section">
+    <div className="dashboard-section-heading"><div><p className="dashboard-card-label">Alerts</p><h2>Notifications</h2></div></div>
+    <ListToolbar list={list} placeholder="Title or message">
+      <FilterSelect label="Show" value={list.filters.state} options={[['all', 'All'], ['unread', 'Unread'], ['read', 'Read']]} onChange={(value) => list.setFilter('state', value)} />
+      <FilterSelect label="Type" value={list.filters.type} options={[['all', 'All types'], ['google_meet', 'Google Meet'], ['lesson_update', 'Lessons'], ['general', 'General']]} onChange={(value) => list.setFilter('type', value)} />
+    </ListToolbar>
+    {error ? <p className="class-notice class-notice-error" role="alert">{error}</p> : null}
+    <ListSummary list={list} noun="notification" />
+    {data?.notifications.length ? <ul className={`teacher-lesson-list${list.loading ? ' is-loading' : ''}`}>{data.notifications.map((item) => <li key={item.id}><div><strong>{item.title}</strong><span>{formatGuardianDate(item.createdAt, viewerTimeZone)}{item.readAt ? '' : ' · unread'}</span><p>{item.message}</p></div>{item.linkUrl ? <a className="text-button" href={item.linkUrl} target="_blank" rel="noopener noreferrer">Open</a> : null}</li>)}</ul>
+      : data && !list.loading ? <ListEmpty list={list} title="No notifications" text="Class alerts and invitations will appear here." /> : null}
+    <Pagination list={list} label="Notification pages" />
+  </section>;
 }
 
 export default function GuardianDashboardPage() {
   const { dashboard, apiBaseUrl, viewerTimeZone, selectedStudent, selectStudent, refreshStudents } = useGuardianDashboard();
-  const [lessons, setLessons] = useState<GuardianStudentLessonsResponse | null>(null);
-  const [notifications, setNotifications] = useState<NotificationsResponse | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [message, setMessage] = useState('');
   const [profile, setProfile] = useState<StudentProfileInput | null>(null);
   const student = selectedStudent;
   const manageable = Boolean(student && !student.hasLogin);
 
   useEffect(() => {
-    setLessons(null); setNotifications(null); setMessage(''); setProfile(null);
+    setMessage(''); setProfile(null);
     if (!student || student.status !== 'active') return;
-    void apiFetch(`${apiBaseUrl}/v1/guardian/students/${student.id}/lessons`, { credentials: 'include' })
-      .then(async (r) => { const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Lessons could not be loaded.'); return p as GuardianStudentLessonsResponse; })
-      .then(setLessons).catch((e: unknown) => setMessage(e instanceof Error ? e.message : 'Lessons could not be loaded.'));
-    void apiFetch(`${apiBaseUrl}/v1/guardian/students/${student.id}/notifications`, { credentials: 'include' })
-      .then(async (r) => { const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Notifications could not be loaded.'); return p as NotificationsResponse; })
-      .then(setNotifications).catch(() => setNotifications({ notifications: [], unreadCount: 0 }));
     if (manageable) {
       void apiFetch(`${apiBaseUrl}/v1/guardian/students/${student.id}/profile`, { credentials: 'include' })
         .then(async (r) => { const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error(); return p as { profile: { displayName: string | null; timeZone: string; locale: 'fr' | 'en'; learningGoal: string | null } }; })
@@ -50,18 +65,13 @@ export default function GuardianDashboardPage() {
     }
   }, [apiBaseUrl, student?.id, student?.status, manageable]);
 
-  function reloadLessons() {
-    if (!student) return;
-    void apiFetch(`${apiBaseUrl}/v1/guardian/students/${student.id}/lessons`).then(async (r) => r.ok ? await r.json() as GuardianStudentLessonsResponse : null).then((l) => l && setLessons(l));
-  }
 
   async function cancelLesson(lessonId: string) {
     if (!window.confirm('Cancel this lesson?')) return;
     const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/cancel`, { method: 'POST', credentials: 'include' });
     const p: unknown = await r.json().catch(() => null);
-    if (r.ok) { setMessage((p as { message: string }).message); setLessons(null); }
+    if (r.ok) { setMessage((p as { message: string }).message); setReloadKey((current) => current + 1); }
     else setMessage((p as ApiError | null)?.error?.message ?? 'Lesson could not be cancelled.');
-    if (student) void apiFetch(`${apiBaseUrl}/v1/guardian/students/${student.id}/lessons`, { credentials: 'include' }).then(async (r2) => r2.ok ? await r2.json() as GuardianStudentLessonsResponse : null).then((l) => l && setLessons(l));
   }
 
   async function saveProfile(event: FormEvent) {
@@ -102,26 +112,17 @@ export default function GuardianDashboardPage() {
       <section className="dashboard-section dashboard-empty"><h2>Waiting for the student</h2><p>This student must accept your guardian request from their dashboard before you can follow their lessons.</p></section>
     ) : null}
 
-    {student?.status === 'active' && lessons ? (
-      <section className="dashboard-section">
-        <div className="dashboard-section-heading"><div><p className="dashboard-card-label">Schedule</p><h2>Upcoming lessons</h2></div></div>
-        {lessons.upcomingLessons.length ? <ul className="teacher-lesson-list">{lessons.upcomingLessons.map((lesson) => <LessonRow key={lesson.id} lesson={lesson} viewerTimeZone={viewerTimeZone} canAct={manageable} onCancel={(id) => void cancelLesson(id)} onWindowOpen={reloadLessons} />)}</ul> : <article className="dashboard-empty"><h3>No upcoming lessons</h3><p>Sessions appear here once the teacher adds the student to a class.</p></article>}
-      </section>
-    ) : null}
-
-    {student?.status === 'active' && lessons && lessons.pastLessons.length ? (
-      <section className="dashboard-section">
-        <div className="dashboard-section-heading"><div><p className="dashboard-card-label">History</p><h2>Past lessons</h2></div></div>
-        <ul className="teacher-lesson-list">{lessons.pastLessons.map((lesson) => <LessonRow key={lesson.id} lesson={lesson} viewerTimeZone={viewerTimeZone} canAct={false} onCancel={() => undefined} />)}</ul>
-      </section>
-    ) : null}
-
-    {student?.status === 'active' && notifications ? (
-      <section className="dashboard-section">
-        <div className="dashboard-section-heading"><div><p className="dashboard-card-label">Alerts</p><h2>Notifications</h2></div></div>
-        {notifications.notifications.length ? <ul className="teacher-lesson-list">{notifications.notifications.map((item) => <li key={item.id}><div><strong>{item.title}</strong><span>{formatGuardianDate(item.createdAt, viewerTimeZone)}{item.readAt ? '' : ' · unread'}</span><p>{item.message}</p></div>{item.linkUrl ? <a className="text-button" href={item.linkUrl} target="_blank" rel="noopener noreferrer">Open</a> : null}</li>)}</ul> : <article className="dashboard-empty"><h3>No notifications</h3><p>Class alerts and invitations will appear here.</p></article>}
-      </section>
-    ) : null}
+    {student?.status === 'active' ? <>
+      <StudentLessonList key={`upcoming-${student.id}`} path={`${apiBaseUrl}/v1/guardian/students/${student.id}/lessons/search`} relation="upcoming" pageSize={10}
+        eyebrow="Schedule" title="Upcoming lessons" headingId="guardian-upcoming-title" reloadKey={reloadKey}
+        emptyTitle="No upcoming lessons" emptyText="Sessions appear here once the teacher adds the student to a class."
+        renderRow={(lesson, reload) => <LessonRow key={lesson.id} lesson={lesson} viewerTimeZone={viewerTimeZone} canAct={manageable} onCancel={(id) => void cancelLesson(id)} onWindowOpen={reload} />} />
+      <StudentLessonList key={`past-${student.id}`} path={`${apiBaseUrl}/v1/guardian/students/${student.id}/lessons/search`} relation="past" pageSize={10}
+        eyebrow="History" title="Past lessons" headingId="guardian-past-title" reloadKey={reloadKey}
+        emptyTitle="No past lessons" emptyText="Finished lessons appear here."
+        renderRow={(lesson) => <LessonRow key={lesson.id} lesson={lesson} viewerTimeZone={viewerTimeZone} canAct={false} onCancel={() => undefined} />} />
+      <GuardianNotifications key={student.id} apiBaseUrl={apiBaseUrl} studentId={student.id} viewerTimeZone={viewerTimeZone} />
+    </> : null}
 
     {student?.status === 'active' && manageable ? (
       <section className="dashboard-section">

@@ -288,9 +288,14 @@ export class GuardianService {
     };
   }
 
-  async studentNotifications(guardianId: string, studentId: string): Promise<NotificationsResponse> {
+  async studentNotifications(guardianId: string, studentId: string, query?: Parameters<NotificationsService['list']>[1]): Promise<NotificationsResponse> {
     await this.assertView(guardianId, studentId);
-    return this.notifications.list(studentId);
+    return this.notifications.list(studentId, query);
+  }
+
+  async studentLessonPage(guardianId: string, studentId: string, query: Parameters<DashboardService['studentLessonPage']>[1]) {
+    await this.assertView(guardianId, studentId);
+    return this.dashboard.studentLessonPage(studentId, query);
   }
 
   async studentProfile(guardianId: string, studentId: string): Promise<StudentDashboardProfile> {

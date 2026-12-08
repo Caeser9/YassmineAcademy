@@ -10,6 +10,18 @@ import { classKind, errorText, slotLabel } from './class-labels';
 import { previewSchedule, ScheduleEditor, type ScheduleValue } from './schedule-editor';
 import { Meter } from '../../../components/meter';
 import { GoogleConnectionCard } from './google-connection';
+import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../../components/list-controls';
+
+type ClassFilters = { state: string; track: string; format: string; schoolStage: string; seats: string };
+const classFilters: ClassFilters = { state: 'active', track: 'all', format: 'all', schoolStage: 'all', seats: 'all' };
+const classTests: { [K in keyof ClassFilters]: (item: ClassSummary, value: string) => boolean } = {
+  state: (item, value) => (value === 'archived') === item.archived,
+  track: (item, value) => item.track === value,
+  format: (item, value) => item.format === value,
+  schoolStage: (item, value) => item.schoolStage === value,
+  seats: (item, value) => (value === 'open') === (item.memberCount < item.capacity),
+};
+const classText = (item: ClassSummary) => `${item.name} ${classKind(item)}`;
 
 function today(offsetDays = 0) {
   const date = new Date(Date.now() + offsetDays * 86_400_000);
@@ -75,7 +87,8 @@ export default function TeacherClassesPage() {
   }
 
   const active = classes?.filter((item) => !item.archived) ?? [];
-  const archived = classes?.filter((item) => item.archived) ?? [];
+  const { list, pageItems } = useClientList(classes ?? [], { text: classText, filters: classTests, initialFilters: classFilters, pageSize: 9 });
+  const { filters } = list;
   const students = active.reduce((sum, item) => sum + item.memberCount, 0);
 
   return <>
@@ -130,14 +143,22 @@ export default function TeacherClassesPage() {
 
     <section className="dashboard-section" aria-labelledby="active-classes-title">
       <div className="class-panel-heading">
-        <div><p className="dashboard-card-label">Your classes</p><h2 id="active-classes-title">Active classes</h2></div>
-        {active.length ? <p className="teacher-muted">{active.length} class{active.length > 1 ? 'es' : ''} · {students} student{students === 1 ? '' : 's'}</p> : null}
+        <div><p className="dashboard-card-label">Your classes</p><h2 id="active-classes-title">{filters.state === 'archived' ? 'Archived classes' : 'Active classes'}</h2></div>
+        {active.length ? <p className="teacher-muted">{active.length} active class{active.length > 1 ? 'es' : ''} · {students} student{students === 1 ? '' : 's'}</p> : null}
       </div>
+      {classes?.length ? <ListToolbar list={list} placeholder="Class name">
+        <FilterSelect label="Show" value={filters.state} options={[['active', 'Active'], ['archived', 'Archived']]} onChange={(value) => list.setFilter('state', value)} />
+        <FilterSelect label="Track" value={filters.track} options={[['all', 'All tracks'], ['support', 'School support'], ['training', 'English training']]} onChange={(value) => list.setFilter('track', value)} />
+        {filters.track !== 'support' ? <FilterSelect label="Format" value={filters.format} options={[['all', 'All formats'], ['group', 'Group'], ['individual', 'One-to-one']]} onChange={(value) => list.setFilter('format', value)} /> : null}
+        {filters.track !== 'training' ? <FilterSelect label="School level" value={filters.schoolStage} options={[['all', 'All levels'], ['primary', 'Primary'], ['middle', 'Middle school'], ['secondary', 'Secondary']]} onChange={(value) => list.setFilter('schoolStage', value)} /> : null}
+        <FilterSelect label="Seats" value={filters.seats} options={[['all', 'Any'], ['open', 'Seats left'], ['full', 'Full']]} onChange={(value) => list.setFilter('seats', value)} />
+      </ListToolbar> : null}
+      {classes?.length ? <ListSummary list={list} noun="class" plural="classes" /> : null}
       {!classes ? <p className="teacher-muted" role="status">{loadError || 'Loading classes…'}</p>
-        : active.length ? <ul className="class-cards">{active.map((item) => <ClassCard key={item.id} item={item} viewerTimeZone={viewerTimeZone} />)}</ul>
-        : <div className="class-empty"><h3>No class yet</h3><p>Create your first group or one-to-one course above. Sessions are generated from its weekly timetable.</p></div>}
+        : pageItems.length ? <ul className="class-cards">{pageItems.map((item) => <ClassCard key={item.id} item={item} viewerTimeZone={viewerTimeZone} />)}</ul>
+        : !classes.length ? <div className="class-empty"><h3>No class yet</h3><p>Create your first group or one-to-one course above. Sessions are generated from its weekly timetable.</p></div>
+        : <ListEmpty list={list} title={filters.state === 'archived' ? 'No archived class' : 'No active class'} text={filters.state === 'archived' ? 'Archived classes appear here.' : 'Create a class above.'} />}
+      <Pagination list={list} label="Class pages" />
     </section>
-
-    {archived.length ? <section className="dashboard-section"><p className="dashboard-card-label">History</p><h2>Archived classes</h2><ul className="class-cards">{archived.map((item) => <ClassCard key={item.id} item={item} viewerTimeZone={viewerTimeZone} />)}</ul></section> : null}
   </>;
 }

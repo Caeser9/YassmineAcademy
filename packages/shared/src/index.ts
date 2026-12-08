@@ -169,6 +169,11 @@ export type TeacherStudentOverview = {
   additionalNeeds: string | null;
   assessmentCompletedAt: string | null;
   nextLessonAt: string | null;
+  track: 'support' | 'training' | null;
+  schoolStage: 'primary' | 'middle' | 'secondary' | null;
+  /** The class the student is in now, if any. */
+  classId: string | null;
+  className: string | null;
 };
 export type TeacherStudentsResponse = { students: TeacherStudentOverview[] };
 
@@ -199,26 +204,66 @@ export type TeacherDashboardResponse = {
   nextLesson: TeacherLessonOverview | null;
   recentStudents: TeacherStudentOverview[];
 };
-/** Search, filters and page of the teacher's upcoming sessions (GET /teacher/lessons/upcoming). */
-export const teacherUpcomingQuerySchema = z.object({
-  q: z.string().trim().max(80).optional().transform((value) => value || undefined),
+// ---------- lists: search, filters and pagination (filtered by the API) ----------
+// Enum values are written out here: the track constants are declared further down this file.
+const listSearch = z.string().trim().max(80).optional().transform((value) => value || undefined);
+const listPage = {
+  page: z.coerce.number().int().min(1).max(1000).default(1),
+  pageSize: z.coerce.number().int().min(5).max(50).default(10),
+};
+/** A page of a list, with the number of matching items. */
+export type ListPage = { total: number; page: number; pageSize: number };
+
+/**
+ * Sessions of one audience (the teacher's, a student's, a guardian's child's).
+ * upcoming: not finished yet, soonest first; past: finished, latest first.
+ * Cancelled sessions only appear with status "cancelled".
+ */
+export const lessonListStatuses = ['all', 'completed', 'no_show', 'to_record', 'cancelled'] as const;
+export const lessonListQuerySchema = z.object({
+  relation: z.enum(['upcoming', 'past']).default('upcoming'),
+  q: listSearch,
   type: z.enum(['all', 'class', 'individual']).default('all'),
   classId: z.string().uuid().optional(),
+  /** Teacher only: the sessions one student attends. */
+  studentId: z.string().uuid().optional(),
+  status: z.enum(['all', 'completed', 'no_show', 'to_record', 'cancelled']).default('all'),
   /** Period boundaries computed by the browser in the viewer's time zone. */
   from: z.string().datetime({ offset: true }).optional(),
   to: z.string().datetime({ offset: true }).optional(),
-  page: z.coerce.number().int().min(1).max(1000).default(1),
-  pageSize: z.coerce.number().int().min(5).max(50).default(10),
+  ...listPage,
 }).strict();
-export type TeacherUpcomingQuery = z.input<typeof teacherUpcomingQuerySchema>;
-export type TeacherUpcomingLessonsResponse = {
-  lessons: TeacherLessonOverview[];
-  total: number;
-  page: number;
-  pageSize: number;
-  /** Classes that have upcoming sessions, for the filter. */
+export type LessonListQuery = z.input<typeof lessonListQuerySchema>;
+export type LessonListResponse<T> = ListPage & {
+  lessons: T[];
+  /** Classes of this audience, for the class filter. */
   classes: { id: string; name: string }[];
 };
+/** @deprecated kept for the overview: same as lessonListQuerySchema. */
+export const teacherUpcomingQuerySchema = lessonListQuerySchema;
+export type TeacherUpcomingQuery = LessonListQuery;
+export type TeacherUpcomingLessonsResponse = LessonListResponse<TeacherLessonOverview>;
+export type StudentLessonListResponse = LessonListResponse<StudentDashboardLesson>;
+
+export const teacherStudentListQuerySchema = z.object({
+  q: listSearch,
+  track: z.enum(['all', 'support', 'training']).default('all'),
+  schoolStage: z.enum(['all', 'primary', 'middle', 'secondary']).default('all'),
+  assessment: z.enum(['all', 'done', 'pending']).default('all'),
+  membership: z.enum(['all', 'in_class', 'no_class']).default('all'),
+  ...listPage,
+}).strict();
+export type TeacherStudentListQuery = z.input<typeof teacherStudentListQuerySchema>;
+export type TeacherStudentListResponse = ListPage & { students: TeacherStudentOverview[] };
+
+export const notificationListQuerySchema = z.object({
+  q: listSearch,
+  state: z.enum(['all', 'unread', 'read']).default('all'),
+  type: z.enum(['all', 'google_meet', 'lesson_update', 'general']).default('all'),
+  ...listPage,
+}).strict();
+export type NotificationListQuery = z.input<typeof notificationListQuerySchema>;
+
 export type TeacherLessonsResponse = { upcomingLessons: TeacherLessonOverview[]; pastLessons: TeacherLessonOverview[] };
 
 export type TeacherStudentDetailResponse = { student: TeacherStudentOverview; upcomingLessons: TeacherLessonOverview[]; pastLessons: TeacherLessonOverview[] };
@@ -291,6 +336,10 @@ export type NotificationItem = {
 export type NotificationsResponse = {
   notifications: NotificationItem[];
   unreadCount: number;
+  /** Present when the list is paged (search, filters). */
+  total?: number;
+  page?: number;
+  pageSize?: number;
 };
 
 export const guardianSignupSchema = z.object({

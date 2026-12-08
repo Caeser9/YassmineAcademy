@@ -1,7 +1,8 @@
-import { BadRequestException, Controller, Get, HttpCode, Inject, Param, Post, Req, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Controller, Get, HttpCode, Inject, Param, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
-import type { ApiError, NotificationsResponse } from '@yassmine/shared';
+import { notificationListQuerySchema, type ApiError, type NotificationsResponse } from '@yassmine/shared';
+import { parseListQuery } from '../common/list-query';
 import { AuthService } from '../auth/auth.service';
 import { NotificationsService } from './notifications.service';
 
@@ -23,10 +24,11 @@ export class NotificationsController {
     return account;
   }
 
+  /** Without parameters: the latest 50. With search, filters or a page: a paged list. */
   @Get()
-  async list(@Req() request: Request): Promise<NotificationsResponse> {
+  async list(@Req() request: Request, @Query() query: Record<string, unknown>): Promise<NotificationsResponse> {
     const user = await this.account(request);
-    return this.notifications.list(user.id);
+    return this.notifications.list(user.id, Object.keys(query).length ? parseListQuery(notificationListQuerySchema, query) : undefined);
   }
 
   @Post(':id/read')

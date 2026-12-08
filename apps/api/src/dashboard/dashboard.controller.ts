@@ -1,11 +1,12 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Param, Post, Put, Req, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Param, Post, Put, Query, Req, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
 import type { Request } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { studentProfileSchema, type ApiError, type StudentDashboardResponse, type StudentGuardiansResponse, type UpdateStudentAvatarResponse, type UpdateStudentProfileResponse } from '@yassmine/shared';
+import { lessonListQuerySchema, studentProfileSchema, type StudentLessonListResponse, type ApiError, type StudentDashboardResponse, type StudentGuardiansResponse, type UpdateStudentAvatarResponse, type UpdateStudentProfileResponse } from '@yassmine/shared';
 import { AuthService } from '../auth/auth.service';
 import { DashboardService } from './dashboard.service';
 import { GuardianService } from '../guardian/guardian.service';
+import { parseListQuery } from '../common/list-query';
 
 const avatarMaxBytes = 2 * 1024 * 1024;
 const allowedAvatarMimeTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -38,6 +39,13 @@ export class DashboardController {
   @SkipThrottle()
   async student(@Req() request: Request): Promise<StudentDashboardResponse> {
     return this.dashboard.studentDashboard(await this.studentAccount(request));
+  }
+
+  /** The student's sessions with search, filters and pagination. */
+  @Get('student/lessons')
+  @SkipThrottle()
+  async lessons(@Req() request: Request, @Query() query: Record<string, unknown>): Promise<StudentLessonListResponse> {
+    return this.dashboard.studentLessonPage((await this.studentAccount(request)).id, parseListQuery(lessonListQuerySchema, query));
   }
 
   @Put('student/profile')
