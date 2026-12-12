@@ -216,14 +216,20 @@ export class DashboardService {
     filter.param(teacherUserId);
     if (query.q) {
       const pattern = filter.contains(query.q);
-      filter.where(`(concat_ws(' ', users.display_name, users.first_name, users.last_name, users.email, users.learning_goal) ILIKE ${pattern} OR active_class.name ILIKE ${pattern})`);
+      filter.where(`(concat_ws(' ', users.display_name, users.first_name, users.last_name, users.email, users.learning_goal) ILIKE ${pattern} OR active_classes.names ILIKE ${pattern})`);
     }
     if (query.track !== 'all') filter.where(`users.track = ${filter.param(query.track)}::student_track`);
     if (query.schoolStage !== 'all') filter.where(`users.school_stage = ${filter.param(query.schoolStage)}::school_stage`);
     if (query.assessment === 'done') filter.where('level_assessments.completed_at IS NOT NULL');
     if (query.assessment === 'pending') filter.where('level_assessments.completed_at IS NULL');
-    if (query.membership === 'in_class') filter.where('active_class.id IS NOT NULL');
-    if (query.membership === 'no_class') filter.where('active_class.id IS NULL');
+    if (query.serviceId) filter.where(`EXISTS (SELECT 1 FROM student_services WHERE student_services.student_id = users.id AND student_services.service_id = ${filter.param(query.serviceId)}::uuid)`);
+    if (query.membership !== 'all') {
+      // With a service, "in a class" means a class for that service.
+      const inClass = query.serviceId
+        ? `COALESCE(${filter.param(query.serviceId)}::uuid = ANY(active_classes.service_ids), FALSE)`
+        : 'active_classes.list IS NOT NULL';
+      filter.where(query.membership === 'in_class' ? inClass : `NOT (${inClass})`);
+    }
     const [students, count] = await Promise.all([
       this.teacherStudentRows(filter, pageWindow(query)),
       this.db.pool.query<{ total: number }>(`SELECT count(*)::int AS total ${this.teacherStudentsFrom(filter)}`, filter.params),
@@ -231,19 +237,20 @@ export class DashboardService {
     return { students, total: count.rows[0]?.total ?? 0, page: query.page, pageSize: query.pageSize };
   }
 
-  /** FROM and WHERE of the teacher's students ($1 = teacher user id). */
+  /** FROM and WHERE of the teacher's students ($1 = teacher user id): everyone who chose a track, waiting or in a class. */
   private teacherStudentsFrom(filter: SqlFilter) {
     return `FROM users
        LEFT JOIN level_assessments ON level_assessments.user_id = users.id
        LEFT JOIN LATERAL (
-         SELECT classes.id, classes.name FROM class_members
+         SELECT json_agg(json_build_object('id', classes.id, 'name', classes.name, 'serviceId', classes.service_id) ORDER BY class_members.joined_at, classes.id) AS list,
+                string_agg(classes.name, ' ') AS names, array_agg(classes.service_id) AS service_ids
+         FROM class_members
          JOIN classes ON classes.id = class_members.class_id
          JOIN teacher_profiles ON teacher_profiles.id = classes.teacher_id
          WHERE class_members.student_id = users.id AND class_members.left_at IS NULL AND teacher_profiles.user_id = $1
-         LIMIT 1
-       ) active_class ON TRUE
+       ) active_classes ON TRUE
        WHERE users.role = 'student'
-         AND (EXISTS (
+         AND (users.track IS NOT NULL OR EXISTS (
            SELECT 1 FROM lessons
            JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
            WHERE lessons.student_id = users.id AND teacher_profiles.user_id = $1
@@ -261,10 +268,14 @@ export class DashboardService {
       id: string; first_name: string | null; last_name: string | null; display_name: string | null; email: string; avatar_path: string | null;
       learning_goal: string | null; estimated_level: TeacherStudentOverview['estimatedLevel']; assessment_score: number | null;
       focus_areas: TeacherStudentOverview['focusAreas'] | null; additional_needs: string | null; completed_at: Date | null; next_lesson_at: Date | null;
-      track: TeacherStudentOverview['track']; school_stage: TeacherStudentOverview['schoolStage']; class_id: string | null; class_name: string | null;
+      track: TeacherStudentOverview['track']; school_stage: TeacherStudentOverview['schoolStage']; classes: TeacherStudentOverview['classes'];
+      preferred_format: TeacherStudentOverview['preferredFormat']; services: TeacherStudentOverview['services'];
     }>(
       `SELECT users.id, users.first_name, users.last_name, users.display_name, users.email, users.avatar_path, users.learning_goal,
-              users.track::text AS track, users.school_stage::text AS school_stage, active_class.id AS class_id, active_class.name AS class_name,
+              users.track::text AS track, users.school_stage::text AS school_stage, COALESCE(active_classes.list, '[]'::json) AS classes,
+              users.preferred_format::text AS preferred_format,
+              COALESCE((SELECT json_agg(json_build_object('id', services.id, 'name', services.name) ORDER BY services.created_at, services.name)
+                 FROM student_services JOIN services ON services.id = student_services.service_id WHERE student_services.student_id = users.id), '[]'::json) AS services,
               level_assessments.estimated_level, level_assessments.score AS assessment_score, level_assessments.focus_areas,
               level_assessments.additional_needs, level_assessments.completed_at,
               (SELECT lessons.starts_at FROM lessons WHERE ${lessonAudienceIncludes('users.id')}
@@ -292,8 +303,9 @@ export class DashboardService {
       nextLessonAt: student.next_lesson_at?.toISOString() ?? null,
       track: student.track,
       schoolStage: student.school_stage,
-      classId: student.class_id,
-      className: student.class_name,
+      preferredFormat: student.preferred_format,
+      services: student.services,
+      classes: student.classes,
     }));
   }
 
@@ -384,7 +396,7 @@ export class DashboardService {
     return {
       teacherName: profile.display_name,
       timeZone: profile.time_zone,
-      activeStudents: students.length,
+      activeStudents: students.filter((student) => student.classes.length || student.nextLessonAt).length,
       completedAssessments: students.filter((student) => student.assessmentCompletedAt !== null).length,
       upcomingLessons,
       upcomingCount: upcomingCount.rows[0]?.total ?? 0,

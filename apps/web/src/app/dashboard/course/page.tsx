@@ -28,12 +28,15 @@ export default function StudentCoursePage() {
   const { apiBaseUrl, viewerTimeZone } = useStudentDashboard();
   const [course, setCourse] = useState<StudentCourseResponse | null>(null);
   const [message, setMessage] = useState('Loading your course…');
+  const [classId, setClassId] = useState<string | null>(null);
 
   useEffect(() => {
-    void apiFetch(`${apiBaseUrl}/v1/course`)
+    let current = true;
+    void apiFetch(`${apiBaseUrl}/v1/course${classId ? `?classId=${classId}` : ''}`)
       .then(async (response) => { const payload: unknown = await response.json().catch(() => null); if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? 'Your course could not be loaded.'); return payload as StudentCourseResponse; })
-      .then(setCourse).catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Your course could not be loaded.'));
-  }, [apiBaseUrl]);
+      .then((result) => { if (current) setCourse(result); }).catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Your course could not be loaded.'));
+    return () => { current = false; };
+  }, [apiBaseUrl, classId]);
 
   const unitList = useClientList<StudentCourseResponse['units'][number], { state: string }>(course?.units ?? [], {
     text: (unit) => `${unit.position} ${unit.title} ${unit.unlocked ? `${unit.body ?? ''} ${(unit.files ?? []).map((file) => file.name).join(' ')}` : ''}`,
@@ -51,8 +54,11 @@ export default function StudentCoursePage() {
   const latest = [...course.units].reverse().find((unit) => unit.unlocked);
   const nextUnit = course.units.find((unit) => !unit.unlocked);
   return <>
+    {course.classes.length > 1 ? <nav className="class-tabs" aria-label="Your classes">
+      {course.classes.map((item) => <button key={item.id} type="button" className={item.id === info.id ? 'class-tab-active' : ''} aria-current={item.id === info.id ? 'page' : undefined} onClick={() => { unitList.list.reset(); setClassId(item.id); }}>{item.name}</button>)}
+    </nav> : null}
     <section className="dashboard-hero">
-      <p className="home-eyebrow">{trackLabels[info.track]} · {info.track === 'support' && info.schoolStage ? stageLabels[info.schoolStage] : formatLabels[info.format]}</p>
+      <p className="home-eyebrow">{info.service?.name ?? trackLabels[info.track]} · {info.track === 'support' && info.schoolStage ? stageLabels[info.schoolStage] : formatLabels[info.format]}</p>
       <h1>{info.name}</h1>
       <ul className="class-slot-chips" aria-label="Weekly timetable">{info.slots.map((slot) => <li key={`${slot.weekday}-${slot.startTime}`}>{weekdays[slot.weekday]} {slot.startTime} · {slot.durationMinutes} min</li>)}</ul>
     </section>

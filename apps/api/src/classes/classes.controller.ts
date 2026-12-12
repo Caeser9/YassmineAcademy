@@ -1,15 +1,16 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Req, Res, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Query, Req, Res, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { SkipThrottle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import type { ZodTypeAny } from 'zod';
 import {
-  classCreateSchema, classMeetingSchema, classMemberAddSchema, classScheduleSchema, courseUnitOrderSchema, courseUnitSchema,
+  classCandidatesQuerySchema, classCreateSchema, classServiceSchema, classMeetingSchema, classMemberAddSchema, classScheduleSchema, courseUnitOrderSchema, courseUnitSchema,
   type ApiError, type ClassCandidatesResponse, type StudentCourseResponse, type TeacherClassDetailResponse, type TeacherClassesResponse,
 } from '@yassmine/shared';
 import { AuthService } from '../auth/auth.service';
 import { ClassesService } from './classes.service';
 import { courseFileMaxBytes } from './course-files';
+import { parseListQuery } from '../common/list-query';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type UploadedCourseFile = { buffer: Buffer; size: number; originalname: string };
@@ -62,6 +63,19 @@ export class TeacherClassesController {
   async meeting(@Req() request: Request, @Param('classId') classId: string, @Body() body: unknown): Promise<TeacherClassDetailResponse> {
     const { meetingUrl } = parse(classMeetingSchema, body, 'Paste an https:// meeting link.');
     return this.classes.updateMeeting(this.teacher(request), id(classId), meetingUrl);
+  }
+
+  @Put('classes/:classId/service')
+  async service(@Req() request: Request, @Param('classId') classId: string, @Body() body: unknown): Promise<TeacherClassDetailResponse> {
+    const { serviceId } = parse(classServiceSchema, body, 'Choose a service.');
+    return this.classes.setService(this.teacher(request), id(classId), serviceId);
+  }
+
+  /** Students waiting for a kind of class, before the class exists. */
+  @Get('class-candidates')
+  async waiting(@Req() request: Request, @Query() query: Record<string, unknown>): Promise<ClassCandidatesResponse> {
+    this.teacher(request);
+    return this.classes.waitingStudents(parseListQuery(classCandidatesQuerySchema, query));
   }
 
   @Post('classes/:classId/archive')
@@ -131,10 +145,10 @@ export class CourseController {
   }
 
   @Get()
-  async mine(@Req() request: Request): Promise<StudentCourseResponse> {
+  async mine(@Req() request: Request, @Query('classId') classId?: string): Promise<StudentCourseResponse> {
     const account = this.account(request);
     if (account.role !== 'student') throw new UnauthorizedException({ error: { code: 'STUDENT_ACCESS_REQUIRED', message: 'Student access is required.' } } satisfies ApiError);
-    return this.classes.studentCourse(account.id);
+    return this.classes.studentCourse(account.id, classId ? id(classId) : undefined);
   }
 
   @Get('files/:fileId')

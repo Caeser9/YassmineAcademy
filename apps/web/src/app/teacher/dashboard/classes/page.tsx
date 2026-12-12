@@ -3,22 +3,24 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { maxClassCapacity, type ClassFormat, type ClassSummary, type SchoolStage, type StudentTrack, type TeacherClassDetailResponse, type TeacherClassesResponse } from '@yassmine/shared';
+import { formatDinars, maxClassCapacity, sessionMinutes, type ClassFormat, type ClassSummary, type SchoolStage, type ServiceCatalogueResponse, type StudentTrack, type TeacherClassDetailResponse, type TeacherClassesResponse } from '@yassmine/shared';
 import { formatTeacherDate, useTeacherDashboard } from '../components/teacher-dashboard-provider';
 import { stageLabels } from '../../../components/track-fields';
+import { CandidatePicker } from './candidate-picker';
 import { classKind, errorText, slotLabel } from './class-labels';
 import { previewSchedule, ScheduleEditor, type ScheduleValue } from './schedule-editor';
 import { Meter } from '../../../components/meter';
 import { GoogleConnectionCard } from './google-connection';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../../components/list-controls';
 
-type ClassFilters = { state: string; track: string; format: string; schoolStage: string; seats: string };
-const classFilters: ClassFilters = { state: 'active', track: 'all', format: 'all', schoolStage: 'all', seats: 'all' };
+type ClassFilters = { state: string; track: string; format: string; schoolStage: string; serviceId: string; seats: string };
+const classFilters: ClassFilters = { state: 'active', track: 'all', format: 'all', schoolStage: 'all', serviceId: 'all', seats: 'all' };
 const classTests: { [K in keyof ClassFilters]: (item: ClassSummary, value: string) => boolean } = {
   state: (item, value) => (value === 'archived') === item.archived,
   track: (item, value) => item.track === value,
   format: (item, value) => item.format === value,
   schoolStage: (item, value) => item.schoolStage === value,
+  serviceId: (item, value) => item.service?.id === value,
   seats: (item, value) => (value === 'open') === (item.memberCount < item.capacity),
 };
 const classText = (item: ClassSummary) => `${item.name} ${classKind(item)}`;
@@ -57,8 +59,16 @@ export default function TeacherClassesPage() {
   const [format, setFormat] = useState<ClassFormat>('group');
   const [stage, setStage] = useState<SchoolStage>('primary');
   const [capacity, setCapacity] = useState(10);
+  const [catalogue, setCatalogue] = useState<ServiceCatalogueResponse | null>(null);
+  const [serviceId, setServiceId] = useState('');
+  const [studentIds, setStudentIds] = useState<string[]>([]);
   const [meetingUrl, setMeetingUrl] = useState('');
-  const [schedule, setSchedule] = useState<ScheduleValue>({ startsOn: today(), endsOn: today(90), slots: [{ weekday: 2, startTime: '17:00', durationMinutes: 60 }] });
+  const [schedule, setSchedule] = useState<ScheduleValue>({ startsOn: today(), endsOn: today(90), slots: [{ weekday: 2, startTime: '17:00', durationMinutes: sessionMinutes.support }] });
+  /** Times still at the usual length follow the new track; lengths the teacher changed stay. */
+  function chooseTrack(next: StudentTrack) {
+    setSchedule((current) => ({ ...current, slots: current.slots.map((slot) => slot.durationMinutes === sessionMinutes[track] ? { ...slot, durationMinutes: sessionMinutes[next] } : slot) }));
+    setTrack(next);
+  }
   const effectiveFormat: ClassFormat = track === 'support' ? 'group' : format;
   const max = maxClassCapacity(track, effectiveFormat);
 
@@ -69,6 +79,18 @@ export default function TeacherClassesPage() {
       .catch((error: unknown) => setLoadError(error instanceof Error ? error.message : 'Classes could not be loaded.'));
   }, [apiBaseUrl]);
   useEffect(() => { setCapacity(max); }, [max]);
+  useEffect(() => {
+    void apiFetch(`${apiBaseUrl}/v1/teacher/services`, { credentials: 'include' })
+      .then(async (response) => { if (!response.ok) throw new Error(); setCatalogue(await response.json() as ServiceCatalogueResponse); })
+      .catch(() => setLoadError('The services could not be loaded. Refresh the page before creating an English course class.'));
+  }, [apiBaseUrl]);
+  const offered = catalogue?.services.filter((service) => !service.archived && service.prices[effectiveFormat] !== null) ?? [];
+  const service = track === 'training' ? offered.find((item) => item.id === serviceId) : undefined;
+  const candidateQuery = track === 'support'
+    ? new URLSearchParams({ track, schoolStage: stage }).toString()
+    : service ? new URLSearchParams({ track, format: effectiveFormat, serviceId: service.id }).toString() : null;
+  // Another kind of class has other students.
+  useEffect(() => { setStudentIds([]); }, [candidateQuery]);
 
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -76,7 +98,7 @@ export default function TeacherClassesPage() {
     try {
       const response = await apiFetch(`${apiBaseUrl}/v1/teacher/classes`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, track, format: effectiveFormat, schoolStage: track === 'support' ? stage : null, capacity: Math.min(capacity, max), meetingUrl: meetingUrl.trim() || null, ...schedule }),
+        body: JSON.stringify({ name, track, format: effectiveFormat, schoolStage: track === 'support' ? stage : null, serviceId: service?.id ?? null, studentIds, capacity: Math.min(capacity, max), meetingUrl: meetingUrl.trim() || null, ...schedule }),
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) throw new Error(errorText(payload, 'The class could not be created.', dashboard.timeZone));
@@ -114,27 +136,35 @@ export default function TeacherClassesPage() {
           <legend>Type of class</legend>
           <div className="track-options">
             <label className={`track-option${track === 'support' ? ' track-option-selected' : ''}`}>
-              <input type="radio" name="class-track" checked={track === 'support'} onChange={() => setTrack('support')} />
+              <input type="radio" name="class-track" checked={track === 'support'} onChange={() => chooseTrack('support')} />
               <span><strong>School support</strong><small>Group of up to 10 pupils at the same school stage.</small></span>
             </label>
             <label className={`track-option${track === 'training' ? ' track-option-selected' : ''}`}>
-              <input type="radio" name="class-track" checked={track === 'training'} onChange={() => setTrack('training')} />
+              <input type="radio" name="class-track" checked={track === 'training'} onChange={() => chooseTrack('training')} />
               <span><strong>English course</strong><small>Small group of up to 4, or one-to-one.</small></span>
             </label>
           </div>
         </fieldset>
         <div className="class-form-row">
           {track === 'support'
-            ? <label>School stage<select value={stage} onChange={(event) => setStage(event.target.value as SchoolStage)}>{(Object.keys(stageLabels) as SchoolStage[]).map((value) => <option key={value} value={value}>{stageLabels[value]}</option>)}</select></label>
+            ? <label>School stage<select value={stage} onChange={(event) => setStage(event.target.value as SchoolStage)}>{(Object.keys(stageLabels) as SchoolStage[]).map((value) => <option key={value} value={value}>{stageLabels[value]}{catalogue ? ` (${catalogue.supportWaiting[value]} waiting)` : ''}</option>)}</select></label>
             : <label>Format<select value={format} onChange={(event) => setFormat(event.target.value as ClassFormat)}><option value="group">Small group</option><option value="individual">One-to-one</option></select></label>}
+          {track === 'training' ? <label>Service<select required value={service?.id ?? ''} onChange={(event) => setServiceId(event.target.value)}>
+            <option value="">{!catalogue ? 'Loading…' : offered.length ? 'Choose the service…' : 'No service in this format'}</option>
+            {offered.map((item) => <option key={item.id} value={item.id}>{item.name} · {formatDinars(item.prices[effectiveFormat]!)} ({item.waiting[effectiveFormat]} waiting)</option>)}
+          </select></label> : null}
           {max > 1 ? <label>Maximum students<input type="number" min={1} max={max} value={capacity} onChange={(event) => setCapacity(Number(event.target.value))} /></label> : <p className="teacher-muted class-form-note">One student only.</p>}
         </div>
+        <fieldset className="class-choice">
+          <legend>Students</legend>
+          <CandidatePicker url={`${apiBaseUrl}/v1/teacher/class-candidates`} query={candidateQuery} max={Math.max(1, Math.min(capacity || 1, max))} selected={studentIds} onChange={setStudentIds} />
+        </fieldset>
         <label>Fixed meeting link <small>Optional. Leave empty to get a new Google Meet automatically for each session (Google account connected above). Students get the link 5 minutes before each session.</small>
           <input type="url" value={meetingUrl} onChange={(event) => setMeetingUrl(event.target.value)} placeholder="https://meet.google.com/abc-defg-hij" />
         </label>
         <fieldset className="class-choice">
           <legend>Dates and weekly times</legend>
-          <ScheduleEditor idPrefix="new-class" value={schedule} onChange={setSchedule} timeZone={dashboard.timeZone} />
+          <ScheduleEditor idPrefix="new-class" track={track} value={schedule} onChange={setSchedule} timeZone={dashboard.timeZone} />
         </fieldset>
         {formError ? <p className="signup-feedback form-error" role="alert">{formError}</p> : null}
         <button className="register-button" type="submit" disabled={creating || !previewSchedule(schedule, dashboard.timeZone).count}>{creating ? 'Creating sessions…' : 'Create class and sessions'}</button>
@@ -150,7 +180,8 @@ export default function TeacherClassesPage() {
         <FilterSelect label="Show" value={filters.state} options={[['active', 'Active'], ['archived', 'Archived']]} onChange={(value) => list.setFilter('state', value)} />
         <FilterSelect label="Track" value={filters.track} options={[['all', 'All tracks'], ['support', 'School support'], ['training', 'English training']]} onChange={(value) => list.setFilter('track', value)} />
         {filters.track !== 'support' ? <FilterSelect label="Format" value={filters.format} options={[['all', 'All formats'], ['group', 'Group'], ['individual', 'One-to-one']]} onChange={(value) => list.setFilter('format', value)} /> : null}
-        {filters.track !== 'training' ? <FilterSelect label="School level" value={filters.schoolStage} options={[['all', 'All levels'], ['primary', 'Primary'], ['middle', 'Middle school'], ['secondary', 'Secondary']]} onChange={(value) => list.setFilter('schoolStage', value)} /> : null}
+        {filters.track !== 'support' && catalogue?.services.length ? <FilterSelect label="Service" value={filters.serviceId} options={[['all', 'All services'], ...catalogue.services.map((item) => [item.id, item.name] as const)]} onChange={(value) => list.setFilter('serviceId', value)} /> : null}
+        {filters.track !== 'training' ? <FilterSelect label="School level" value={filters.schoolStage} options={[['all', 'All levels'], ['primary', 'Primary'], ['middle', 'Middle school'], ['secondary', 'Secondary'], ['baccalaureate', 'Baccalaureate']]} onChange={(value) => list.setFilter('schoolStage', value)} /> : null}
         <FilterSelect label="Seats" value={filters.seats} options={[['all', 'Any'], ['open', 'Seats left'], ['full', 'Full']]} onChange={(value) => list.setFilter('seats', value)} />
       </ListToolbar> : null}
       {classes?.length ? <ListSummary list={list} noun="class" plural="classes" /> : null}

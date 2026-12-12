@@ -1,9 +1,10 @@
 import { BadRequestException, Body, Controller, Delete, Get, Inject, Param, Post, Put, Query, Req, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
-import { guardianStudentCreateSchema, lessonListQuerySchema, notificationListQuerySchema, type StudentLessonListResponse, levelAssessmentSchema, studentProfileSchema, type ApiError, type GuardianDashboardResponse, type GuardianStudent, type GuardianStudentLessonsResponse, type LevelAssessmentResponse, type NotificationsResponse, type StudentDashboardProfile } from '@yassmine/shared';
+import { guardianStudentCreateSchema, lessonListQuerySchema, notificationListQuerySchema, type StudentLessonListResponse, levelAssessmentSchema, studentProfileSchema, type ApiError, type GuardianDashboardResponse, type GuardianStudent, type GuardianStudentLessonsResponse, type LearningChoiceResponse, type LevelAssessmentResponse, type NotificationsResponse, type StudentDashboardProfile } from '@yassmine/shared';
 import { AuthService } from '../auth/auth.service';
 import { GuardianService } from './guardian.service';
+import { parseLearningChoice } from '../services/learning.controller';
 import { parseListQuery } from '../common/list-query';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -68,6 +69,16 @@ export class GuardianController {
   async notifications(@Req() request: Request, @Param('studentId') studentId: string, @Query() query: Record<string, unknown>): Promise<NotificationsResponse> {
     return this.guardians.studentNotifications((await this.guardian(request)).id, this.studentId(studentId),
       Object.keys(query).length ? parseListQuery(notificationListQuerySchema, query) : undefined);
+  }
+
+  @Get('students/:studentId/learning')
+  async learning(@Req() request: Request, @Param('studentId') studentId: string): Promise<LearningChoiceResponse> {
+    return this.guardians.studentLearning((await this.guardian(request)).id, this.studentId(studentId));
+  }
+
+  @Put('students/:studentId/learning')
+  async updateLearning(@Req() request: Request, @Param('studentId') studentId: string, @Body() body: unknown): Promise<LearningChoiceResponse> {
+    return this.guardians.updateStudentLearning((await this.guardian(request)).id, this.studentId(studentId), parseLearningChoice(body));
   }
 
   @Get('students/:studentId/profile')

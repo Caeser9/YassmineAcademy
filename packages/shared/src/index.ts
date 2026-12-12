@@ -126,8 +126,9 @@ export const onboardingProfileSchema = z.object({
   locale: z.enum(supportedLocales),
   learningGoal: z.string().trim().min(2).max(500),
   track: z.enum(['support', 'training']),
-  schoolStage: z.enum(['primary', 'middle', 'secondary']).nullable().optional(),
+  schoolStage: z.enum(['primary', 'middle', 'secondary', 'baccalaureate']).nullable().optional(),
   preferredFormat: z.enum(['group', 'individual']).nullable().optional(),
+  serviceIds: z.array(z.string().uuid()).max(20).optional(),
 }).strict().superRefine((value, context) => refineStudentTrack(value, context));
 
 export const learningFocusAreas = ['speaking', 'listening', 'reading', 'writing', 'grammar', 'vocabulary'] as const;
@@ -152,7 +153,7 @@ export const levelAssessmentSchema = z.object({
 export type OnboardingProfileInput = z.input<typeof onboardingProfileSchema>;
 export type LevelAssessmentInput = z.input<typeof levelAssessmentSchema>;
 export type LevelTestQuestion = { id: string; prompt: string; choices: string[] };
-export type OnboardingStatusResponse = { profileCompleted: boolean; assessmentCompleted: boolean; nextPath: '/onboarding/profile' | '/onboarding/level-test' | '/dashboard' | '/teacher/dashboard' | '/guardian' };
+export type OnboardingStatusResponse = { profileCompleted: boolean; assessmentCompleted: boolean; nextPath: '/onboarding/profile' | '/onboarding/course' | '/onboarding/level-test' | '/dashboard' | '/teacher/dashboard' | '/guardian' };
 export type LevelTestResponse = { questions: LevelTestQuestion[] };
 export type LevelAssessmentResponse = { estimatedLevel: (typeof assessmentLevels)[number]; score: number; message: string };
 export type TeacherStudentOverview = {
@@ -170,10 +171,12 @@ export type TeacherStudentOverview = {
   assessmentCompletedAt: string | null;
   nextLessonAt: string | null;
   track: 'support' | 'training' | null;
-  schoolStage: 'primary' | 'middle' | 'secondary' | null;
-  /** The class the student is in now, if any. */
-  classId: string | null;
-  className: string | null;
+  schoolStage: 'primary' | 'middle' | 'secondary' | 'baccalaureate' | null;
+  preferredFormat: 'group' | 'individual' | null;
+  /** The English course services the student wants. */
+  services: { id: string; name: string }[];
+  /** The classes the student is in now: at most one per service. */
+  classes: { id: string; name: string; serviceId: string | null }[];
 };
 export type TeacherStudentsResponse = { students: TeacherStudentOverview[] };
 
@@ -248,9 +251,10 @@ export type StudentLessonListResponse = LessonListResponse<StudentDashboardLesso
 export const teacherStudentListQuerySchema = z.object({
   q: listSearch,
   track: z.enum(['all', 'support', 'training']).default('all'),
-  schoolStage: z.enum(['all', 'primary', 'middle', 'secondary']).default('all'),
+  schoolStage: z.enum(['all', 'primary', 'middle', 'secondary', 'baccalaureate']).default('all'),
   assessment: z.enum(['all', 'done', 'pending']).default('all'),
   membership: z.enum(['all', 'in_class', 'no_class']).default('all'),
+  serviceId: z.string().uuid().optional(),
   ...listPage,
 }).strict();
 export type TeacherStudentListQuery = z.input<typeof teacherStudentListQuerySchema>;
@@ -375,8 +379,9 @@ export const guardianStudentCreateSchema = z.discriminatedUnion('kind', [
     relationship: guardianRelationship,
     learningGoal: z.string().trim().min(2).max(500).nullable().optional(),
     track: z.enum(['support', 'training']),
-    schoolStage: z.enum(['primary', 'middle', 'secondary']).nullable().optional(),
+    schoolStage: z.enum(['primary', 'middle', 'secondary', 'baccalaureate']).nullable().optional(),
     preferredFormat: z.enum(['group', 'individual']).nullable().optional(),
+    serviceIds: z.array(z.string().uuid()).max(20).optional(),
   }).strict(),
 ]).superRefine((value, context) => { if (value.kind === 'child') refineStudentTrack(value, context); });
 
@@ -493,7 +498,7 @@ export function isLessonFutureDay(startsAt: string, timeZone: string): boolean {
 // ---------- Student tracks, classes and course plans (ADR 0003) ----------
 
 export const studentTracks = ['support', 'training'] as const;
-export const schoolStages = ['primary', 'middle', 'secondary'] as const;
+export const schoolStages = ['primary', 'middle', 'secondary', 'baccalaureate'] as const;
 export const classFormats = ['group', 'individual'] as const;
 export type StudentTrack = (typeof studentTracks)[number];
 export type SchoolStage = (typeof schoolStages)[number];
@@ -505,19 +510,26 @@ export function maxClassCapacity(track: StudentTrack, format: ClassFormat) {
   return format === 'group' ? 4 : 1;
 }
 
+/** The usual length of a session, proposed by default. The teacher can change it for each weekly time. */
+export const sessionMinutes: Record<StudentTrack, number> = { support: 90, training: 60 };
+
 export const studentTrackFields = {
   track: z.enum(studentTracks),
   schoolStage: z.enum(schoolStages).nullable().optional(),
   preferredFormat: z.enum(classFormats).nullable().optional(),
+  serviceIds: z.array(z.string().uuid()).max(20).optional(),
 };
 
-/** Support students give their school stage; training students choose group or one-to-one. */
-export function refineStudentTrack(value: { track?: StudentTrack; schoolStage?: SchoolStage | null; preferredFormat?: ClassFormat | null }, context: z.RefinementCtx) {
+/** Support students give their school stage; training students choose group or one-to-one, then their services. */
+export function refineStudentTrack(value: { track?: StudentTrack; schoolStage?: SchoolStage | null; preferredFormat?: ClassFormat | null; serviceIds?: string[] }, context: z.RefinementCtx) {
   if (value.track === 'support' && !value.schoolStage) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['schoolStage'], message: 'Choose the school stage.' });
   }
   if (value.track === 'training' && !value.preferredFormat) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['preferredFormat'], message: 'Choose group or one-to-one lessons.' });
+  }
+  if (value.track === 'training' && !value.serviceIds?.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['serviceIds'], message: 'Choose at least one service.' });
   }
 }
 
@@ -528,7 +540,8 @@ const uuidString = z.string().uuid();
 export const classScheduleSlotSchema = z.object({
   weekday: z.number().int().min(0).max(6),
   startTime: timeOfDay,
-  durationMinutes: z.number().int().min(30).max(240),
+  /** The usual length of the track (sessionMinutes) when missing. */
+  durationMinutes: z.number().int().min(30).max(240).optional(),
 }).strict();
 
 const scheduleFields = {
@@ -550,6 +563,10 @@ export const classCreateSchema = z.object({
   track: z.enum(studentTracks),
   format: z.enum(classFormats),
   schoolStage: z.enum(schoolStages).nullable().optional(),
+  /** The service taught in an English course class. */
+  serviceId: z.string().uuid().nullable().optional(),
+  /** Students added as soon as the class is created. */
+  studentIds: z.array(z.string().uuid()).max(10).optional(),
   capacity: z.number().int().min(1).max(10).optional(),
   meetingUrl: z.string().trim().url().max(2000).refine((value) => value.startsWith('https://'), 'Use an https:// meeting link.').nullable().optional(),
   ...scheduleFields,
@@ -560,7 +577,19 @@ export const classCreateSchema = z.object({
   if (value.capacity !== undefined && value.capacity > max) context.addIssue({ code: z.ZodIssueCode.custom, path: ['capacity'], message: `This class can have at most ${max} students.` });
   if (value.track === 'support' && !value.schoolStage) context.addIssue({ code: z.ZodIssueCode.custom, path: ['schoolStage'], message: 'Choose the school stage.' });
   if (value.track === 'training' && value.schoolStage) context.addIssue({ code: z.ZodIssueCode.custom, path: ['schoolStage'], message: 'Training classes have no school stage.' });
+  if (value.track === 'training' && !value.serviceId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['serviceId'], message: 'Choose the service of this class.' });
+  if (value.track === 'support' && value.serviceId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['serviceId'], message: 'School support classes have no service.' });
+  if (new Set(value.studentIds ?? []).size > (value.capacity ?? max)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['studentIds'], message: 'You selected more students than the class can have.' });
 });
+
+export const classServiceSchema = z.object({ serviceId: z.string().uuid() }).strict();
+
+/** The kind of class to find waiting students for. */
+export const classCandidatesQuerySchema = z.discriminatedUnion('track', [
+  z.object({ track: z.literal('support'), schoolStage: z.enum(schoolStages) }).strict(),
+  z.object({ track: z.literal('training'), format: z.enum(classFormats), serviceId: z.string().uuid() }).strict(),
+]);
+export type ClassCandidatesQuery = z.infer<typeof classCandidatesQuerySchema>;
 
 export const classMemberAddSchema = z.object({ studentId: uuidString }).strict();
 export const classMeetingSchema = z.object({ meetingUrl: z.string().trim().url().max(2000).refine((value) => value.startsWith('https://'), 'Use an https:// meeting link.').nullable() }).strict();
@@ -570,7 +599,9 @@ export const courseUnitSchema = z.object({
 }).strict();
 export const courseUnitOrderSchema = z.object({ unitIds: z.array(uuidString).min(1).max(300) }).strict();
 
-export type ClassScheduleSlot = z.infer<typeof classScheduleSlotSchema>;
+/** A weekly time as the API receives it. */
+export type ClassScheduleTime = z.infer<typeof classScheduleSlotSchema>;
+export type ClassScheduleSlot = ClassScheduleTime & { durationMinutes: number };
 export type ClassScheduleInput = z.input<typeof classScheduleSchema>;
 export type ClassCreateInput = z.input<typeof classCreateSchema>;
 export type CourseUnitInput = z.input<typeof courseUnitSchema>;
@@ -581,6 +612,8 @@ export type ClassSummary = {
   track: StudentTrack;
   format: ClassFormat;
   schoolStage: SchoolStage | null;
+  /** Null for school support, and for English course classes created before services existed. */
+  service: { id: string; name: string } | null;
   capacity: number;
   memberCount: number;
   startsOn: string;
@@ -596,7 +629,7 @@ export type ClassSummary = {
   unitCount: number;
 };
 export type ClassMember = { id: string; name: string; email: string | null; joinedAt: string };
-export type ClassCandidate = { id: string; name: string; email: string | null; schoolStage: SchoolStage | null; preferredFormat: ClassFormat | null };
+export type ClassCandidate = { id: string; name: string; email: string | null; estimatedLevel: (typeof assessmentLevels)[number] | null };
 export type ClassSession = { id: string; startsAt: string; endsAt: string; status: LessonStatus };
 export type CourseUnitFile = { id: string; name: string; mimeType: string; sizeBytes: number };
 /** A unit as a member sees it: `body` and `files` are only present once it is unlocked. */
@@ -618,7 +651,8 @@ export type TeacherClassDetailResponse = {
   units: CourseUnitView[];
 };
 export type ClassCandidatesResponse = { students: ClassCandidate[] };
-export type StudentCourseResponse = { class: ClassSummary | null; units: CourseUnitView[] };
+/** `classes` lists every class of the student; the other fields describe the requested one. */
+export type StudentCourseResponse = { classes: { id: string; name: string }[]; class: ClassSummary | null; units: CourseUnitView[] };
 export type ClassScheduleConflict = { startsAt: string; endsAt: string; reason: 'lesson' | 'unavailable' };
 
 /** The teacher's Google account, used to create Google Meet links automatically. */
@@ -638,3 +672,44 @@ export type GoogleConnectionStatus = {
   lastError: string | null;
   lastErrorAt: string | null;
 };
+
+// ---------- Services and session prices (docs/plans/0003-services-et-paiements.md) ----------
+
+/** Amounts are whole millimes (1 DT = 1000 millimes), so no rounding ever happens. */
+const sessionPrice = z.number().int().min(1, 'Enter a price above zero.').max(10_000_000, 'This price is too high.');
+
+export const serviceSchema = z.object({
+  name: z.string().trim().min(2, 'Give the service a name.').max(80),
+  description: z.string().trim().max(1000),
+  /** The price of one session for one student; null when the format is not offered. */
+  prices: z.object({ group: sessionPrice.nullable(), individual: sessionPrice.nullable() }).strict()
+    .refine((prices) => prices.group !== null || prices.individual !== null, 'Give at least one price: group or one-to-one.'),
+}).strict();
+export type ServiceInput = z.infer<typeof serviceSchema>;
+
+export const supportPricesSchema = z.object({
+  primary: sessionPrice, middle: sessionPrice, secondary: sessionPrice, baccalaureate: sessionPrice,
+}).strict();
+export type SupportPricesInput = z.infer<typeof supportPricesSchema>;
+
+export type ServiceView = { id: string; name: string; description: string; archived: boolean; prices: Record<ClassFormat, number | null>; waiting: Record<ClassFormat, number> };
+/** `waiting` counts the students who want a service (or school level) and have no class for it yet. */
+export type ServiceCatalogueResponse = { services: ServiceView[]; supportPrices: Record<SchoolStage, number | null>; supportWaiting: Record<SchoolStage, number> };
+
+/** "32.5" or "32,5" dinars to millimes; undefined when it is not a valid amount from 0.001 to 10000. */
+export function parseDinars(value: string): number | undefined {
+  const match = /^(\d{1,5})(?:[.,](\d{1,3}))?$/.exec(value.trim());
+  if (!match) return undefined;
+  const millimes = Number(match[1]) * 1000 + Number((match[2] ?? '').padEnd(3, '0'));
+  return millimes > 0 && millimes <= 10_000_000 ? millimes : undefined;
+}
+
+export function formatDinars(millimes: number) {
+  return `${millimes % 1000 ? (millimes / 1000).toFixed(3) : millimes / 1000} DT`;
+}
+
+/** What a student wants to learn; a guardian sends the same for a managed child. */
+export const learningChoiceSchema = z.object(studentTrackFields).strict().superRefine(refineStudentTrack);
+export type LearningChoiceInput = z.infer<typeof learningChoiceSchema>;
+export type LearningChoiceResponse = { track: StudentTrack | null; schoolStage: SchoolStage | null; preferredFormat: ClassFormat | null; services: { id: string; name: string }[] };
+export type LearningOptionsResponse = { services: Omit<ServiceView, 'archived' | 'waiting'>[]; supportPrices: Record<SchoolStage, number | null> };

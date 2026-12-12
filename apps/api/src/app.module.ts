@@ -21,6 +21,10 @@ import { GuardianService } from './guardian/guardian.service';
 import { ClassesService } from './classes/classes.service';
 import { GoogleMeetService } from './google/google-meet.service';
 import { GoogleController } from './google/google.controller';
+import { ServicesService } from './services/services.service';
+import { LearningService } from './services/learning.service';
+import { LearningController } from './services/learning.controller';
+import { TeacherServicesController } from './services/services.controller';
 import { CourseController, TeacherClassesController } from './classes/classes.controller';
 
 const limit = Number(process.env.SIGNUP_RATE_LIMIT ?? 5);
@@ -28,7 +32,7 @@ const ttl = Number(process.env.SIGNUP_RATE_WINDOW_MS ?? 60_000);
 
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl, limit }])],
-  controllers: [AuthController, DashboardController, OnboardingController, TeacherController, LessonController, NotificationsController, GuardianController, TeacherClassesController, CourseController, GoogleController],
-  providers: [AuthService, AuditService, EmailService, DashboardService, OnboardingService, TeacherScheduleService, LessonService, NotificationsService, GuardianService, ClassesService, GoogleMeetService, Database, { provide: APP_GUARD, useClass: ThrottlerGuard }],
+  controllers: [AuthController, DashboardController, OnboardingController, TeacherController, LessonController, NotificationsController, GuardianController, TeacherClassesController, CourseController, GoogleController, TeacherServicesController, LearningController],
+  providers: [AuthService, AuditService, EmailService, DashboardService, OnboardingService, TeacherScheduleService, LessonService, NotificationsService, GuardianService, ClassesService, ServicesService, LearningService, GoogleMeetService, Database, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}

@@ -3304,3 +3304,20 @@ textarea:focus-visible {
 .lesson-badges { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: flex-end; }
 .teacher-student-list.is-loading { opacity: 0.55; transition: opacity 0.15s; }
 .class-member-form .lesson-filters, .class-member-form label { min-width: 12rem; }
+
+/* ---------- Services and prices ---------- */
+.service-topics { display: grid; gap: var(--space-1); margin: 0; padding-left: var(--space-4); color: var(--color-muted); font-size: var(--font-size-small); }
+.service-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
+/* Stays visible: the school support form sits at the bottom of the page. */
+.service-notice { position: sticky; top: var(--space-3); z-index: 2; }
+
+/* ---------- Learning choice ---------- */
+.learning-choice { display: grid; gap: var(--space-3); justify-items: start; margin-top: var(--space-3); }
+.learning-choice > * { margin: 0; max-width: 100%; }
+.learning-choice .track-fields { width: 100%; }
+.track-option-price { color: var(--color-navy); font-weight: var(--weight-semibold); font-size: var(--font-size-small); }
+.track-format-label small { color: var(--color-muted); font-weight: var(--weight-regular); font-size: var(--font-size-small); }
+.candidate-option { display: flex !important; flex: 1; gap: var(--space-3); align-items: center; cursor: pointer; }
+.candidate-option input[type='checkbox'] { width: var(--checkbox-size) !important; min-height: 0 !important; height: var(--checkbox-size); flex: none; accent-color: var(--color-navy); }
+.candidate-option span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.service-waiting { margin: 0; color: var(--color-navy); font-weight: var(--weight-semibold); font-size: var(--font-size-small); }

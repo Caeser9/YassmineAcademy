@@ -12,7 +12,7 @@ const TeacherDashboardContext = createContext<TeacherContextValue | null>(null);
 
 function TeacherSidebar({ dashboard }: { dashboard: TeacherDashboardResponse }) {
   const pathname = usePathname();
-  const links = [['Overview', '/teacher/dashboard'], ['Classes', '/teacher/dashboard/classes'], ['Students', '/teacher/dashboard/students'], ['Lessons', '/teacher/dashboard/lessons'], ['Availability', '/teacher/dashboard/availability']];
+  const links = [['Overview', '/teacher/dashboard'], ['Classes', '/teacher/dashboard/classes'], ['Services', '/teacher/dashboard/services'], ['Students', '/teacher/dashboard/students'], ['Lessons', '/teacher/dashboard/lessons'], ['Availability', '/teacher/dashboard/availability']];
   return <aside className="teacher-sidebar" aria-label="Teacher navigation"><a className="dashboard-brand" href="/" aria-label="YasmineAcademy home"><Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority /></a><div className="teacher-account"><span aria-hidden="true">{dashboard.teacherName.charAt(0).toUpperCase()}</span><div><strong>{dashboard.teacherName}</strong><small>Teacher account</small></div></div><nav className="dashboard-menu">{links.map(([label, href]) => <a href={href} key={href} aria-current={pathname === href || (href !== '/teacher/dashboard' && pathname.startsWith(`${href}/`)) ? 'page' : undefined}>{label}</a>)}</nav><div className="dashboard-sidebar-footer"><a href="/">Back to home</a></div></aside>;
 }
 

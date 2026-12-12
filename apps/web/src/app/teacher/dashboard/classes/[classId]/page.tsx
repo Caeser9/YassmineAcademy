@@ -3,17 +3,17 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { use, useEffect, useState, type FormEvent } from 'react';
-import type { ClassCandidatesResponse, ClassSession, CourseUnitView, GoogleConnectionStatus, TeacherClassDetailResponse } from '@yassmine/shared';
+import type { ClassCandidatesResponse, ClassSession, CourseUnitView, GoogleConnectionStatus, ServiceCatalogueResponse, TeacherClassDetailResponse } from '@yassmine/shared';
 import { formatTeacherDate, useTeacherDashboard } from '../../components/teacher-dashboard-provider';
 import { formatLabels, stageLabels } from '../../../../components/track-fields';
 import { classKind, errorText, slotLabel } from '../class-labels';
+import { candidateDetail } from '../candidate-picker';
 import { Meter } from '../../../../components/meter';
 import { previewSchedule, ScheduleEditor, type ScheduleValue } from '../schedule-editor';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../../../components/list-controls';
 
 type SessionFilters = { when: string; status: string };
 type UnitFilters = { state: string };
-type CandidateFilters = { schoolStage: string };
 
 type Tab = 'course' | 'students' | 'sessions' | 'settings';
 const tabs: [Tab, string][] = [['course', 'Course plan'], ['students', 'Students'], ['sessions', 'Sessions'], ['settings', 'Settings']];
@@ -97,6 +97,9 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   const [meetingDraft, setMeetingDraft] = useState<string | null>(null);
   const [google, setGoogle] = useState<GoogleConnectionStatus | null>(null);
   useEffect(() => { void apiFetch(`${apiBaseUrl}/v1/teacher/google`).then(async (r) => r.ok ? setGoogle(await r.json() as GoogleConnectionStatus) : undefined).catch(() => undefined); }, [apiBaseUrl]);
+  const [services, setServices] = useState<ServiceCatalogueResponse['services']>([]);
+  const [serviceDraft, setServiceDraft] = useState('');
+  useEffect(() => { void apiFetch(`${apiBaseUrl}/v1/teacher/services`).then(async (r) => r.ok ? setServices((await r.json() as ServiceCatalogueResponse).services) : undefined).catch(() => undefined); }, [apiBaseUrl]);
   const [tab, setTab] = useState<Tab>('course');
   const base = `${apiBaseUrl}/v1/teacher`;
 
@@ -151,10 +154,8 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
     initialFilters: { state: 'all' },
     pageSize: 10,
   });
-  const candidateList = useClientList<ClassCandidatesResponse['students'][number], CandidateFilters>(candidates ?? [], {
-    text: (student) => `${student.name} ${student.email ?? ''}`,
-    filters: { schoolStage: (student, value) => student.schoolStage === value },
-    initialFilters: { schoolStage: 'all' },
+  const candidateList = useClientList<ClassCandidatesResponse['students'][number], Record<string, string>>(candidates ?? [], {
+    text: (student) => `${student.name} ${student.email ?? ''} ${candidateDetail(student)}`,
     pageSize: 50,
   });
 
@@ -170,6 +171,12 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   const past = detail.sessions.filter((session) => new Date(session.endsAt).getTime() <= now).reverse();
   const full = info.memberCount >= info.capacity;
 
+  const offered = services.filter((service) => !service.archived && service.prices[info.format] !== null);
+  async function saveService(event: FormEvent) {
+    event.preventDefault();
+    if (!serviceDraft) return;
+    if (await request(`${base}/classes/${classId}/service`, json('PUT', { serviceId: serviceDraft }), 'Service saved. Only students who want it are now listed.')) { setServiceDraft(''); loadCandidates(); }
+  }
   async function addMember(event: FormEvent) {
     event.preventDefault();
     if (!selected) return;
@@ -236,6 +243,7 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
         {upcoming[0] && upcoming[0].status === 'scheduled' ? <a href={`/teacher/dashboard/lessons/${upcoming[0].id}`}>Open session</a> : null}</div>
     </div>
 
+    {info.track === 'training' && !info.service && !info.archived ? <p className="class-notice class-notice-warning">This class has no service yet, so you cannot add students. <button className="link-button" type="button" onClick={() => selectTab('settings')}>Choose its service</button></p> : null}
     {!info.archived && !info.meetingUrl && google && !google.connected ? <p className="class-notice class-notice-warning">No meeting link: students cannot join yet. <a href="/teacher/dashboard/classes">Connect your Google account</a> to create a Google Meet automatically for each session, or <button className="link-button" type="button" onClick={() => selectTab('settings')}>add a fixed link</button>.</p> : null}
 
     <nav className="class-tabs" aria-label="Class sections">
@@ -276,23 +284,22 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
         <span className="member-avatar" aria-hidden="true">{initials(member.name)}</span>
         <div><strong>{member.name}</strong><span>{member.email ?? 'Child profile, managed by a parent'} · joined {formatTeacherDate(member.joinedAt, viewerTimeZone)}</span></div>
         {!info.archived ? <button className="link-button danger" type="button" disabled={busy} onClick={() => void removeMember(member.id, member.name)}>Remove</button> : null}
-      </li>)}</ul> : <div className="class-empty"><h3>No student yet</h3><p>Add students who chose this track.</p></div>}
+      </li>)}</ul> : <div className="class-empty"><h3>No student yet</h3><p>Add students who are waiting for this class.</p></div>}
       {!info.archived ? (full
         ? <p className="class-notice class-notice-warning">This class is full ({info.capacity} student{info.capacity > 1 ? 's' : ''}).</p>
         : <form className="class-member-form" onSubmit={(event) => void addMember(event)}>
             {(candidates?.length ?? 0) > 5 ? <>
               <label>Find a student<input type="search" placeholder="Name or email" value={candidateList.list.search} maxLength={80} onChange={(event) => candidateList.list.setSearch(event.target.value)} /></label>
-              {info.track === 'support' ? <FilterSelect label="School level" value={candidateList.list.filters.schoolStage} options={[['all', 'All levels'], ['primary', 'Primary'], ['middle', 'Middle school'], ['secondary', 'Secondary']]} onChange={(value) => candidateList.list.setFilter('schoolStage', value)} /> : null}
             </> : null}
             <label>Add a student{candidateList.list.active ? ` (${candidateList.list.total} match${candidateList.list.total === 1 ? '' : 'es'})` : ''}
               <select value={selected} onChange={(event) => setSelected(event.target.value)} disabled={!candidateList.pageItems.length}>
-                <option value="">{candidates === null ? 'Loading…' : !candidates.length ? 'No available student in this track' : candidateList.pageItems.length ? 'Choose a student…' : 'No student matches'}</option>
-                {candidateList.pageItems.map((student) => <option key={student.id} value={student.id}>{student.name}{student.schoolStage ? ` · ${stageLabels[student.schoolStage]}` : ''}{student.preferredFormat ? ` · prefers ${formatLabels[student.preferredFormat].toLowerCase()}` : ''}</option>)}
+                <option value="">{candidates === null ? 'Loading…' : !candidates.length ? 'No student is waiting for this class' : candidateList.pageItems.length ? 'Choose a student…' : 'No student matches'}</option>
+                {candidateList.pageItems.map((student) => <option key={student.id} value={student.id}>{student.name} · {candidateDetail(student)}</option>)}
               </select>
             </label>
             <button className="register-button compact" type="submit" disabled={busy || !selected}>Add to class</button>
           </form>) : null}
-      <p className="teacher-muted">Only students who chose {info.track === 'support' ? 'school support' : 'an English course'} and are not in another class are listed.</p>
+      <p className="teacher-muted">Only students who want {info.track === 'support' ? `school support (${info.schoolStage ? stageLabels[info.schoolStage] : ''})` : `${info.service?.name ?? 'this service'} (${formatLabels[info.format].toLowerCase()})`} and have no class for it are listed.</p>
     </section> : null}
 
     {tab === 'sessions' ? <section className="dashboard-section class-tab-panel" aria-label="Sessions">
@@ -307,6 +314,18 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
     </section> : null}
 
     {tab === 'settings' ? <section className="dashboard-section class-tab-panel" aria-label="Settings">
+      {info.track === 'training' ? <>
+        <h3>Service</h3>
+        <p>{info.service?.name ?? 'Not chosen yet.'}</p>
+        {!info.archived && (!info.service || !info.memberCount) ? <form className="class-member-form" onSubmit={(event) => void saveService(event)}>
+          <label>{info.service ? 'Change the service' : 'Choose the service'}<select required value={serviceDraft} onChange={(event) => setServiceDraft(event.target.value)}>
+            <option value="">{offered.length ? 'Choose…' : 'No service in this format'}</option>
+            {offered.map((service) => <option key={service.id} value={service.id}>{service.name}</option>)}
+          </select></label>
+          <button className="register-button compact" type="submit" disabled={busy || !serviceDraft}>Save service</button>
+        </form> : null}
+        {!info.service && info.memberCount ? <p className="teacher-muted">This service will also be added to the choices of the {info.memberCount} student{info.memberCount > 1 ? 's' : ''} already in the class. You cannot change it while the class has students.</p> : null}
+      </> : null}
       <h3>Meeting link</h3>
       <p className="teacher-muted">{google?.connected
         ? <>Leave this empty: each session gets its own Google Meet, {google.creationMode === 'manual' ? 'created when you click “Start lesson”' : 'created automatically 5 minutes before it starts'} (account {google.email ?? 'connected'}). Add a fixed link only if you prefer to reuse the same room.</>
@@ -329,7 +348,7 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
       <p>{info.slots.map(slotLabel).join(' · ')} · from {info.startsOn} to {info.endsOn} ({info.timeZone})</p>
       {!info.archived ? (schedule
         ? <form className="class-form" onSubmit={(event) => void saveSchedule(event)}>
-            <ScheduleEditor idPrefix="edit-class" value={schedule} onChange={setSchedule} timeZone={info.timeZone} />
+            <ScheduleEditor idPrefix="edit-class" track={info.track} value={schedule} onChange={setSchedule} timeZone={info.timeZone} />
             <div className="course-unit-buttons"><button className="register-button compact" type="submit" disabled={busy || !previewSchedule(schedule, info.timeZone).count}>Save timetable</button><button className="text-button" type="button" onClick={() => setSchedule(null)}>Cancel</button></div>
           </form>
         : <button className="text-button" type="button" onClick={() => setSchedule({ startsOn: info.startsOn, endsOn: info.endsOn, slots: info.slots })}>Change timetable</button>) : null}

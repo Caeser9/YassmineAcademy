@@ -1,7 +1,8 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import type { GuardianDashboardResponse, GuardianStudent, GuardianStudentCreateInput, GuardianStudentLessonsResponse, LevelAssessmentInput, LevelAssessmentResponse, NotificationsResponse, StudentAgeCategory, StudentDashboardProfile, StudentGuardianLink, StudentGuardiansResponse, StudentProfileInput } from '@yassmine/shared';
+import type { GuardianDashboardResponse, GuardianStudent, GuardianStudentCreateInput, GuardianStudentLessonsResponse, LearningChoiceInput, LevelAssessmentInput, LevelAssessmentResponse, NotificationsResponse, StudentAgeCategory, StudentDashboardProfile, StudentGuardianLink, StudentGuardiansResponse, StudentProfileInput } from '@yassmine/shared';
 import { Database } from '../db/database';
+import { LearningService } from '../services/learning.service';
 import { lessonAudienceIncludes } from '../lesson/lesson.queries';
 import { DashboardService } from '../dashboard/dashboard.service';
 import { OnboardingService } from '../onboarding/onboarding.service';
@@ -40,6 +41,7 @@ export class GuardianService {
   constructor(
     @Inject(Database) private readonly db: Database,
     @Inject(DashboardService) private readonly dashboard: DashboardService,
+    @Inject(LearningService) private readonly learning: LearningService,
     @Inject(OnboardingService) private readonly onboarding: OnboardingService,
     @Inject(NotificationsService) private readonly notifications: NotificationsService,
   ) {}
@@ -240,16 +242,16 @@ export class GuardianService {
       const user = await client.query<{ id: string }>(
         `INSERT INTO users (
            email, role, time_zone, locale, date_of_birth, terms_accepted_at, terms_version,
-           first_name, last_name, display_name, learning_goal, onboarding_profile_completed_at,
-           track, school_stage, preferred_format
+           first_name, last_name, display_name, learning_goal, onboarding_profile_completed_at
          )
-         VALUES ($1, 'student', $2, $3, $4::date, now(), $5, $6, $7, $8, $9, now(), $10, $11, $12)
+         VALUES ($1, 'student', $2, $3, $4::date, now(), $5, $6, $7, $8, $9, now())
          RETURNING id`,
         [syntheticEmail, prefs.time_zone, prefs.locale, input.dateOfBirth, TERMS_VERSION,
-         input.firstName, input.lastName, displayName, input.learningGoal ?? null,
-         input.track, input.track === 'support' ? input.schoolStage : null, input.track === 'training' ? input.preferredFormat : null],
+         input.firstName, input.lastName, displayName, input.learningGoal ?? null],
       );
       const studentId = user.rows[0]!.id;
+      const { track, schoolStage, preferredFormat, serviceIds } = input;
+      await this.learning.save(client, studentId, { track, schoolStage, preferredFormat, serviceIds });
       await client.query(
         `INSERT INTO student_guardians (guardian_id, student_id, relationship, status, consented_at, terms_version)
          VALUES ($1, $2, $3, 'active', now(), $4)`,
@@ -291,6 +293,16 @@ export class GuardianService {
   async studentNotifications(guardianId: string, studentId: string, query?: Parameters<NotificationsService['list']>[1]): Promise<NotificationsResponse> {
     await this.assertView(guardianId, studentId);
     return this.notifications.list(studentId, query);
+  }
+
+  async studentLearning(guardianId: string, studentId: string) {
+    await this.assertView(guardianId, studentId);
+    return this.learning.choice(studentId);
+  }
+
+  async updateStudentLearning(guardianId: string, studentId: string, input: LearningChoiceInput) {
+    await this.assertManage(guardianId, studentId);
+    return this.learning.update(studentId, input);
   }
 
   async studentLessonPage(guardianId: string, studentId: string, query: Parameters<DashboardService['studentLessonPage']>[1]) {

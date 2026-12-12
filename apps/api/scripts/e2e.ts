@@ -246,7 +246,7 @@ async function run() {
   const guardian = new Actor('guardian');
   const teacher = new Actor('teacher');
   const day = weekdayIn(2);
-  const schedule = { startsOn: civilDate(0), endsOn: civilDate(60), slots: [{ weekday: day, startTime: '10:00', durationMinutes: 60 }] };
+  const schedule = { startsOn: civilDate(0), endsOn: civilDate(60), slots: [{ weekday: day, startTime: '10:00' }] };
   let individual: any;
   let firstSession = '';
   let nextSession = '';
@@ -254,6 +254,7 @@ async function run() {
   let pdfId = '';
   let childId = '';
   let supportClass: any;
+  const service = { general: '', speaking: '' };
   const pdf = Buffer.from('%PDF-1.4\n% e2e course material\n%%EOF\n');
 
   await step('sign in every role (teacher with TOTP)', async () => {
@@ -280,18 +281,103 @@ async function run() {
     assert.notEqual(saved.body.nextPath, '/onboarding/profile');
   });
 
+  await step('services and prices: catalogue, history and access', async () => {
+    const start = await teacher.call('GET', '/teacher/services');
+    expectStatus(start, 200, 'catalogue');
+    assert.deepEqual(start.body.services.map((service: { name: string; prices: { group: number; individual: number } }) => [service.name, service.prices.individual, service.prices.group]), [
+      ['General English', 40000, 30000], ['Speaking Club', 40000, 30000], ['Exam Preparation', 45000, 35000], ['Professional English', 45000, 35000],
+    ]);
+    assert.deepEqual(start.body.supportPrices, { primary: 20000, middle: 22000, secondary: 25000, baccalaureate: 30000 });
+    expectStatus(await studentA.call('GET', '/teacher/services'), 401, 'teacher only');
+    expectStatus(await studentA.call('PUT', '/teacher/support-prices', start.body.supportPrices), 401, 'teacher only');
+
+    const input = { name: 'Kids English', description: 'Songs', prices: { group: 25500, individual: null } };
+    const created = await teacher.call('POST', '/teacher/services', input);
+    expectStatus(created, 201, 'create');
+    const kids = created.body.services.find((service: { name: string }) => service.name === 'Kids English');
+    assert.deepEqual(kids.prices, { group: 25500, individual: null });
+    const duplicate = await teacher.call('POST', '/teacher/services', { ...input, name: 'kids english' });
+    expectStatus(duplicate, 409, 'same name'); assert.equal(duplicate.body.error.code, 'SERVICE_NAME_TAKEN');
+    expectStatus(await teacher.call('POST', '/teacher/services', { ...input, name: 'Free', prices: { group: null, individual: null } }), 400, 'no price');
+    expectStatus(await teacher.call('POST', '/teacher/services', { ...input, name: 'Free', prices: { group: 0, individual: null } }), 400, 'zero price');
+
+    expectStatus(await teacher.call('PUT', `/teacher/services/${kids.id}`, { ...input, prices: { group: 27000, individual: null } }), 200, 'new price');
+    expectStatus(await teacher.call('PUT', `/teacher/services/${kids.id}`, { ...input, description: 'Songs and games', prices: { group: 27000, individual: null } }), 200, 'same price');
+    const history = await db.query<{ amount_millimes: number }>('SELECT amount_millimes FROM session_prices WHERE service_id = $1 ORDER BY id', [kids.id]);
+    assert.deepEqual(history.rows.map((row) => row.amount_millimes), [25500, 27000], 'one row per real change');
+    await assert.rejects(db.query('UPDATE session_prices SET amount_millimes = 1 WHERE service_id = $1', [kids.id]), /append-only/);
+
+    const archived = await teacher.call('POST', `/teacher/services/${kids.id}/archive`);
+    expectStatus(archived, 200, 'archive');
+    assert.equal(archived.body.services.find((service: { id: string }) => service.id === kids.id).archived, true);
+    expectStatus(await teacher.call('POST', '/teacher/services', input), 201, 'name free after archiving');
+    expectStatus(await teacher.call('POST', `/teacher/services/${kids.id}/restore`), 409, 'name taken again');
+    expectStatus(await teacher.call('PUT', `/teacher/services/${ids.studentA}`, input), 404, 'unknown service');
+
+    const support = await teacher.call('PUT', '/teacher/support-prices', { ...start.body.supportPrices, baccalaureate: 32000 });
+    expectStatus(support, 200, 'support prices'); assert.equal(support.body.supportPrices.baccalaureate, 32000);
+    expectStatus(await teacher.call('PUT', '/teacher/support-prices', { primary: 20000 }), 400, 'every level needs a price');
+  });
+
+  await step('students and guardians choose their services', async () => {
+    const options = await newcomer.call('GET', '/learning/options');
+    expectStatus(options, 200, 'options');
+    const serviceId = (name: string) => options.body.services.find((service: { name: string }) => service.name === name)?.id as string;
+    const speaking = serviceId('Speaking Club'); const general = serviceId('General English'); const kids = serviceId('Kids English');
+    assert.ok(speaking && general && kids, 'active services');
+    Object.assign(service, { general, speaking });
+    expectStatus(await studentA.call('PUT', '/learning/choice', { track: 'training', preferredFormat: 'individual', serviceIds: [general] }), 200, 'A chooses');
+    assert.equal(options.body.services.filter((service: { name: string }) => service.name === 'Kids English').length, 1, 'archived ones are hidden');
+    expectStatus(await guardian.call('GET', '/learning/options'), 200, 'guardian options');
+    expectStatus(await anonymous.call('GET', '/learning/options'), 401, 'anonymous');
+
+    // A student from before services existed only has to choose them.
+    assert.equal((await studentB.call('GET', '/onboarding/status')).body.nextPath, '/onboarding/course');
+    const base = { track: 'training', preferredFormat: 'group' };
+    const none = await studentB.call('PUT', '/learning/choice', { ...base, serviceIds: [] });
+    expectStatus(none, 400, 'a service is required'); assert.ok(none.body.error.fields.serviceIds);
+    const saved = await studentB.call('PUT', '/learning/choice', { ...base, serviceIds: [speaking, general] });
+    expectStatus(saved, 200, 'two services');
+    assert.deepEqual(saved.body.services.map((service: { name: string }) => service.name), ['General English', 'Speaking Club']);
+    assert.notEqual((await studentB.call('GET', '/onboarding/status')).body.nextPath, '/onboarding/course');
+    expectStatus(await studentB.call('PUT', '/learning/choice', { ...base, preferredFormat: 'individual', serviceIds: [kids] }), 400, 'group only service');
+    expectStatus(await studentB.call('PUT', '/learning/choice', { ...base, serviceIds: [ids.studentA] }), 400, 'unknown service');
+    assert.equal((await studentB.call('GET', '/learning/choice')).body.services.length, 2, 'a refused change keeps the choice');
+
+    // Switching to school support forgets the services.
+    const support = await studentB.call('PUT', '/learning/choice', { track: 'support', schoolStage: 'baccalaureate', serviceIds: [general] });
+    expectStatus(support, 200, 'support'); assert.deepEqual(support.body, { track: 'support', schoolStage: 'baccalaureate', preferredFormat: null, services: [] });
+    expectStatus(await studentB.call('PUT', '/learning/choice', { ...base, serviceIds: [speaking] }), 200, 'back to the course');
+    const profile = { firstName: 'New', lastName: 'Comer', timeZone: 'Africa/Tunis', locale: 'en', learningGoal: 'Speak more' };
+    expectStatus(await newcomer.call('POST', '/onboarding/profile', { ...profile, track: 'training', preferredFormat: 'group' }), 400, 'onboarding needs a service');
+    expectStatus(await newcomer.call('POST', '/onboarding/profile', { ...profile, track: 'training', preferredFormat: 'group', serviceIds: [general] }), 201, 'onboarding with a service');
+    assert.equal((await newcomer.call('GET', '/learning/choice')).body.services.length, 1);
+
+    // A guardian chooses for a managed child, and only for their own.
+    const child = await guardian.call('POST', '/guardian/students', { kind: 'child', firstName: 'Sami', lastName: 'Tester', dateOfBirth: '2018-05-04', track: 'training', preferredFormat: 'group', serviceIds: [kids] });
+    expectStatus(child, 201, 'child with a service');
+    const path = `/guardian/students/${child.body.student.id}/learning`;
+    assert.deepEqual((await guardian.call('GET', path)).body.services.map((service: { name: string }) => service.name), ['Kids English']);
+    expectStatus(await guardian.call('PUT', path, { ...base, serviceIds: [kids, speaking] }), 200, 'guardian changes it');
+    expectStatus(await guardian.call('PUT', `/guardian/students/${ids.studentB}/learning`, { ...base, serviceIds: [general] }), 403, 'not their child');
+    expectStatus(await guardian.call('DELETE', `/guardian/students/${child.body.student.id}`), 200, 'clean up');
+  });
+
   await step('class shapes and capacities are enforced', async () => {
     expectStatus(await teacher.call('POST', '/teacher/classes', { name: 'Too big', track: 'support', format: 'group', schoolStage: 'middle', capacity: 11, ...schedule }), 400, 'support > 10');
-    expectStatus(await teacher.call('POST', '/teacher/classes', { name: 'Too big', track: 'training', format: 'group', capacity: 5, ...schedule }), 400, 'training group > 4');
+    expectStatus(await teacher.call('POST', '/teacher/classes', { name: 'Too big', track: 'training', format: 'group', serviceId: service.general, capacity: 5, ...schedule }), 400, 'training group > 4');
     expectStatus(await teacher.call('POST', '/teacher/classes', { name: 'Solo support', track: 'support', format: 'individual', schoolStage: 'middle', ...schedule }), 400, 'support one-to-one');
-    const noDay = await teacher.call('POST', '/teacher/classes', { name: 'No day', track: 'training', format: 'individual', startsOn: civilDate(10), endsOn: civilDate(10), slots: [{ weekday: (weekdayIn(10) + 1) % 7, startTime: '10:00', durationMinutes: 60 }] });
+    const noDay = await teacher.call('POST', '/teacher/classes', { name: 'No day', track: 'training', format: 'individual', serviceId: service.general, startsOn: civilDate(10), endsOn: civilDate(10), slots: [{ weekday: (weekdayIn(10) + 1) % 7, startTime: '10:00' }] });
+    const noService = await teacher.call('POST', '/teacher/classes', { name: 'No service', track: 'training', format: 'group', ...schedule });
+    expectStatus(noService, 400, 'service required'); assert.ok(noService.body.error.fields.serviceId);
+    expectStatus(await teacher.call('POST', '/teacher/classes', { name: 'Support with service', track: 'support', format: 'group', schoolStage: 'middle', serviceId: service.general, ...schedule }), 400, 'no service in support');
     expectStatus(noDay, 400, 'no matching weekday'); assert.match(noDay.body.error.message, /There is no [A-Za-z]+day between/);
     expectStatus(await anonymous.call('GET', '/teacher/classes'), 401, 'anonymous');
     expectStatus(await studentA.call('GET', '/teacher/classes'), 401, 'student');
   });
 
   await step('teacher creates a one-to-one class; sessions are generated', async () => {
-    const created = await teacher.call('POST', '/teacher/classes', { name: 'One-to-one A', track: 'training', format: 'individual', ...schedule });
+    const created = await teacher.call('POST', '/teacher/classes', { name: 'One-to-one A', track: 'training', format: 'individual', serviceId: service.general, ...schedule });
     expectStatus(created, 201, 'create class');
     individual = created.body;
     assert.equal(individual.class.capacity, 1);
@@ -299,10 +385,13 @@ async function run() {
     assert.ok(individual.sessions.every((session: { status: string }) => session.status === 'scheduled'));
     firstSession = individual.sessions[0].id;
     nextSession = individual.sessions[1].id;
+    const minutes = (session: { startsAt: string; endsAt: string }) => (Date.parse(session.endsAt) - Date.parse(session.startsAt)) / 60_000;
+    assert.ok(individual.sessions.every((session: { startsAt: string; endsAt: string }) => minutes(session) === 60), 'English course sessions last 1 h by default');
+    assert.equal(individual.class.slots[0].durationMinutes, 60);
   });
 
   await step('overlapping schedule is refused with the conflicting dates', async () => {
-    const clash = await teacher.call('POST', '/teacher/classes', { name: 'Clash', track: 'training', format: 'group', ...schedule });
+    const clash = await teacher.call('POST', '/teacher/classes', { name: 'Clash', track: 'training', format: 'group', serviceId: service.speaking, ...schedule });
     expectStatus(clash, 409, 'conflict');
     assert.equal(clash.body.error.code, 'SCHEDULE_CONFLICT');
     assert.ok(clash.body.error.conflicts.length >= 7);
@@ -310,10 +399,11 @@ async function run() {
     assert.equal(list.body.classes.length, 1, 'nothing kept from the refused class');
   });
 
-  await step('members: track, capacity and one class per student', async () => {
+  await step('members: service, format, track and capacity', async () => {
     const candidates = await teacher.call('GET', `/teacher/classes/${individual.class.id}/candidates`);
     const candidateIds = candidates.body.students.map((student: { id: string }) => student.id);
-    assert.ok(candidateIds.includes(ids.studentA) && candidateIds.includes(ids.studentB));
+    assert.ok(candidateIds.includes(ids.studentA), 'wants this service one-to-one');
+    assert.ok(!candidateIds.includes(ids.studentB) && !candidateIds.includes(ids.newcomer), 'another service or format is not listed');
     assert.ok(!candidateIds.includes(ids.studentC), 'support student not offered for training');
     expectStatus(await teacher.call('POST', `/teacher/classes/${individual.class.id}/members`, { studentId: ids.studentC }), 409, 'track mismatch');
     expectStatus(await teacher.call('POST', `/teacher/classes/${individual.class.id}/members`, { studentId: ids.studentA }), 201, 'add A');
@@ -459,7 +549,7 @@ async function run() {
     const child = await guardian.call('POST', '/guardian/students', { kind: 'child', firstName: 'Lina', lastName: 'Tester', dateOfBirth: '2019-05-04', relationship: 'Mother', track: 'support', schoolStage: 'primary' });
     expectStatus(child, 201, 'create child');
     childId = child.body.student.id;
-    const created = await teacher.call('POST', '/teacher/classes', { name: 'Primary group', track: 'support', format: 'group', schoolStage: 'primary', startsOn: civilDate(0), endsOn: civilDate(30), slots: [{ weekday: day, startTime: '14:00', durationMinutes: 90 }] });
+    const created = await teacher.call('POST', '/teacher/classes', { name: 'Primary group', track: 'support', format: 'group', schoolStage: 'primary', startsOn: civilDate(0), endsOn: civilDate(30), slots: [{ weekday: day, startTime: '14:00' }] });
     expectStatus(created, 201, 'support class');
     supportClass = created.body;
     assert.equal(supportClass.class.capacity, 10);
@@ -502,7 +592,7 @@ async function run() {
 
     // A class without a fixed link: its sessions get a Meet automatically.
     await db.query("UPDATE lessons SET starts_at = now() + interval '300 days', ends_at = now() + interval '300 days 90 minutes' WHERE class_id = $1 AND starts_at < now() + interval '1 day'", [supportClass.class.id]);
-    const created = await teacher.call('POST', '/teacher/classes', { name: 'Auto Meet', track: 'training', format: 'group', startsOn: civilDate(0), endsOn: civilDate(20), slots: [{ weekday: day, startTime: '20:00', durationMinutes: 60 }] });
+    const created = await teacher.call('POST', '/teacher/classes', { name: 'Auto Meet', track: 'training', format: 'group', serviceId: service.speaking, startsOn: civilDate(0), endsOn: civilDate(20), slots: [{ weekday: day, startTime: '20:00' }] });
     expectStatus(created, 201, 'class without link');
     expectStatus(await teacher.call('POST', `/teacher/classes/${created.body.class.id}/members`, { studentId: ids.studentB }), 201, 'add B');
     await db.query("UPDATE class_members SET joined_at = now() - interval '1 day' WHERE student_id = $1 AND left_at IS NULL", [ids.studentB]);
@@ -637,9 +727,22 @@ async function run() {
     const support = await teacher.call('GET', '/teacher/students/search?track=support&pageSize=50');
     assert.ok(support.body.total > 0 && support.body.students.every((student: { track: string }) => student.track === 'support'), 'track filter');
     const primary = await teacher.call('GET', '/teacher/students/search?track=support&schoolStage=primary&pageSize=50');
-    assert.ok(primary.body.students.some((student: { id: string; className: string }) => student.id === childId && student.className === 'Primary group'), 'class shown');
+    assert.ok(primary.body.students.some((student: { id: string; classes: { name: string }[] }) => student.id === childId && student.classes[0]?.name === 'Primary group'), 'class shown');
+    const speaking = (await studentA.call('GET', '/learning/options')).body.services.find((service: { name: string }) => service.name === 'Speaking Club').id;
+    expectStatus(await studentA.call('PUT', '/learning/choice', { track: 'training', preferredFormat: 'individual', serviceIds: [speaking] }), 409, 'the service of an active class cannot be dropped');
+    expectStatus(await studentA.call('PUT', '/learning/choice', { track: 'training', preferredFormat: 'individual', serviceIds: [service.general, speaking] }), 200, 'A adds a service');
+    expectStatus(await studentA.call('PUT', '/learning/choice', { track: 'support', schoolStage: 'middle' }), 409, 'no track change while in a class');
+    const speakers = await teacher.call('GET', `/teacher/students/search?serviceId=${speaking}&pageSize=50`);
+    expectStatus(speakers, 200, 'service filter');
+    assert.ok(speakers.body.students.some((student: { id: string }) => student.id === ids.studentA));
+    assert.ok(speakers.body.students.every((student: { services: { id: string }[] }) => student.services.some((service) => service.id === speaking)), 'only students who want it');
     const waiting = await teacher.call('GET', '/teacher/students/search?membership=no_class&pageSize=50');
-    assert.ok(waiting.body.students.every((student: { classId: string | null }) => student.classId === null), 'waiting for a class');
+    assert.ok(waiting.body.students.every((student: { classes: unknown[] }) => student.classes.length === 0), 'waiting for a class');
+    assert.ok(waiting.body.students.some((student: { id: string }) => student.id === ids.newcomer), 'a new student who never had a class is listed');
+    const waitingSpeaking = await teacher.call('GET', `/teacher/students/search?membership=no_class&serviceId=${speaking}&pageSize=50`);
+    assert.ok(waitingSpeaking.body.students.some((student: { id: string }) => student.id === ids.studentA), 'in a class, but not for this service');
+    const inGeneral = await teacher.call('GET', `/teacher/students/search?membership=in_class&serviceId=${service.general}&pageSize=50`);
+    assert.deepEqual(inGeneral.body.students.map((student: { id: string }) => student.id), [ids.studentA], 'in a class for this service');
     const byClass = await teacher.call('GET', '/teacher/students/search?q=primary%20group');
     assert.ok(byClass.body.students.some((student: { id: string }) => student.id === childId), 'search by class name');
     expectStatus(await teacher.call('GET', '/teacher/students/search?track=music'), 400, 'unknown track');
@@ -659,13 +762,17 @@ async function run() {
     expectStatus(childNotes, 200, 'guardian notifications'); assert.ok(typeof childNotes.body.total === 'number');
   });
 
-  await step('a student is in one class at a time; leaving frees the seat', async () => {
-    expectStatus(await teacher.call('POST', `/teacher/classes/${supportClass.class.id}/members`, { studentId: ids.studentC }), 201, 'add C');
-    const another = await teacher.call('POST', '/teacher/classes', { name: 'Middle group', track: 'support', format: 'group', schoolStage: 'middle', startsOn: civilDate(0), endsOn: civilDate(20), slots: [{ weekday: day, startTime: '17:00', durationMinutes: 60 }] });
+  await step('school support: one class, at the right level; leaving frees the seat', async () => {
+    const wrongLevel = await teacher.call('POST', `/teacher/classes/${supportClass.class.id}/members`, { studentId: ids.studentC });
+    expectStatus(wrongLevel, 409, 'another school level'); assert.equal(wrongLevel.body.error.code, 'STUDENT_STAGE_MISMATCH');
+    const first = await teacher.call('POST', '/teacher/classes', { name: 'Middle group 1', track: 'support', format: 'group', schoolStage: 'middle', startsOn: civilDate(0), endsOn: civilDate(20), slots: [{ weekday: day, startTime: '22:00' }], studentIds: [ids.studentC] });
+    expectStatus(first, 201, 'class created with its student'); assert.equal(first.body.members[0]?.id, ids.studentC);
+    const another = await teacher.call('POST', '/teacher/classes', { name: 'Middle group', track: 'support', format: 'group', schoolStage: 'middle', startsOn: civilDate(0), endsOn: civilDate(20), slots: [{ weekday: day, startTime: '17:00' }] });
     expectStatus(another, 201, 'second support class');
+    assert.ok(another.body.sessions.every((session: { startsAt: string; endsAt: string }) => Date.parse(session.endsAt) - Date.parse(session.startsAt) === 90 * 60_000), 'school support sessions last 1 h 30 by default');
     const twice = await teacher.call('POST', `/teacher/classes/${another.body.class.id}/members`, { studentId: ids.studentC });
     expectStatus(twice, 409, 'second class'); assert.equal(twice.body.error.code, 'STUDENT_ALREADY_IN_CLASS');
-    expectStatus(await teacher.call('DELETE', `/teacher/classes/${supportClass.class.id}/members/${ids.studentC}`), 200, 'remove C');
+    expectStatus(await teacher.call('DELETE', `/teacher/classes/${first.body.class.id}/members/${ids.studentC}`), 200, 'remove C');
     expectStatus(await teacher.call('POST', `/teacher/classes/${another.body.class.id}/members`, { studentId: ids.studentC }), 201, 'now allowed');
   });
 
@@ -696,10 +803,62 @@ async function run() {
     expectStatus(await teacher.call('POST', `/teacher/classes/${individual.class.id}/members`, { studentId: ids.studentB }), 409, 'archived class closed');
   });
 
+  await step('one class per service: creation with students, waiting counts, several classes', async () => {
+    const both = { track: 'training', preferredFormat: 'group', serviceIds: [service.general, service.speaking] };
+    expectStatus(await studentB.call('PUT', '/learning/choice', both), 200, 'B wants two services');
+    const waitingCount = async (id: string) => (await teacher.call('GET', '/teacher/services')).body.services.find((item: { id: string }) => item.id === id).waiting.group as number;
+    const before = await waitingCount(service.general);
+    const waiting = await teacher.call('GET', `/teacher/class-candidates?track=training&format=group&serviceId=${service.general}`);
+    expectStatus(waiting, 200, 'waiting students');
+    assert.equal(waiting.body.students.length, before, 'the count and the list agree');
+    const waitingIds = waiting.body.students.map((student: { id: string }) => student.id);
+    assert.ok(waitingIds.includes(ids.studentB) && waitingIds.includes(ids.newcomer) && !waitingIds.includes(ids.studentA), 'only this service in this format');
+    expectStatus(await teacher.call('GET', '/teacher/class-candidates?track=training&format=group'), 400, 'service required');
+    expectStatus(await studentB.call('GET', '/teacher/class-candidates?track=support&schoolStage=primary'), 401, 'teacher only');
+
+    const otherDay = (day + 3) % 7;
+    const body = { track: 'training', format: 'group', startsOn: civilDate(0), endsOn: civilDate(20) };
+    const general = await teacher.call('POST', '/teacher/classes', { ...body, name: 'General group', serviceId: service.general, slots: [{ weekday: otherDay, startTime: '08:00' }], studentIds: [ids.studentB, ids.newcomer] });
+    expectStatus(general, 201, 'created with two students');
+    assert.equal(general.body.members.length, 2); assert.equal(general.body.class.service.name, 'General English');
+    assert.equal(await waitingCount(service.general), before - 2);
+    const slots = [{ weekday: otherDay, startTime: '10:00' }];
+    const refused = await teacher.call('POST', '/teacher/classes', { ...body, name: 'Refused', serviceId: service.speaking, slots, studentIds: [ids.studentB, ids.newcomer] });
+    expectStatus(refused, 409, 'newcomer did not choose it'); assert.equal(refused.body.error.code, 'STUDENT_SERVICE_MISMATCH');
+    assert.ok(!(await teacher.call('GET', '/teacher/classes')).body.classes.some((item: { name: string }) => item.name === 'Refused'), 'nothing kept');
+    expectStatus(await teacher.call('POST', '/teacher/classes', { ...body, name: 'Too many', capacity: 1, serviceId: service.general, slots, studentIds: [ids.studentB, ids.newcomer] }), 400, 'more students than places');
+    const speaking = await teacher.call('POST', '/teacher/classes', { ...body, name: 'Speaking group', serviceId: service.speaking, slots, studentIds: [ids.studentB] });
+    expectStatus(speaking, 201, 'second class for B, another service');
+    const again = await teacher.call('POST', '/teacher/classes', { ...body, name: 'General group 2', serviceId: service.general, slots: [{ weekday: otherDay, startTime: '12:00' }] });
+    const twice = await teacher.call('POST', `/teacher/classes/${again.body.class.id}/members`, { studentId: ids.studentB });
+    expectStatus(twice, 409, 'same service twice'); assert.equal(twice.body.error.code, 'STUDENT_ALREADY_IN_CLASS');
+
+    // The student reads the course of each class, and only of their own classes.
+    const course = await studentB.call('GET', '/course');
+    assert.deepEqual(course.body.classes.map((item: { name: string }) => item.name).sort(), ['General group', 'Speaking group']);
+    assert.equal((await studentB.call('GET', `/course?classId=${speaking.body.class.id}`)).body.class.name, 'Speaking group');
+    expectStatus(await studentB.call('GET', `/course?classId=${again.body.class.id}`), 404, 'not their class');
+    const lessons = await studentB.call('GET', '/dashboard/student/lessons?relation=upcoming&pageSize=50');
+    const names = new Set(lessons.body.lessons.map((lesson: { className: string }) => lesson.className));
+    assert.ok(names.has('General group') && names.has('Speaking group'), 'sessions of both classes');
+
+    // The service of a class: free while it is empty, locked once it has students, required for older classes.
+    expectStatus(await teacher.call('PUT', `/teacher/classes/${again.body.class.id}/service`, { serviceId: service.speaking }), 200, 'empty class');
+    expectStatus(await teacher.call('PUT', `/teacher/classes/${general.body.class.id}/service`, { serviceId: service.speaking }), 409, 'class with students');
+    await db.query('UPDATE classes SET service_id = NULL WHERE id = $1', [speaking.body.class.id]);
+    await db.query('DELETE FROM student_services WHERE student_id = $1 AND service_id = $2', [ids.studentB, service.speaking]);
+    const old = await teacher.call('POST', `/teacher/classes/${speaking.body.class.id}/members`, { studentId: ids.newcomer });
+    expectStatus(old, 409, 'older class without service'); assert.equal(old.body.error.code, 'CLASS_SERVICE_MISSING');
+    expectStatus(await teacher.call('PUT', `/teacher/classes/${speaking.body.class.id}/service`, { serviceId: service.speaking }), 200, 'older class gets its service');
+    assert.equal((await studentB.call('GET', '/learning/choice')).body.services.length, 2, 'its student gets the service too');
+    for (const item of [general, speaking, again]) expectStatus(await teacher.call('POST', `/teacher/classes/${item.body.class.id}/archive`), 200, 'archive');
+  });
+
   await step('database guards: capacity trigger and lesson audience', async () => {
     const tiny = await db.query<{ id: string }>(
-      `INSERT INTO classes (teacher_id, name, track, format, capacity, starts_on, ends_on)
-       SELECT id, 'Guard test', 'training', 'group', 1, current_date, current_date + 7 FROM teacher_profiles WHERE is_default RETURNING id`,
+      `INSERT INTO classes (teacher_id, name, track, format, capacity, starts_on, ends_on, service_id)
+       SELECT id, 'Guard test', 'training', 'group', 1, current_date, current_date + 7, $1 FROM teacher_profiles WHERE is_default RETURNING id`,
+      [service.general],
     );
     await db.query('INSERT INTO class_members (class_id, student_id) VALUES ($1, $2)', [tiny.rows[0]!.id, ids.studentB]);
     await assert.rejects(db.query('INSERT INTO class_members (class_id, student_id) VALUES ($1, $2)', [tiny.rows[0]!.id, ids.studentA]), /class is full/);

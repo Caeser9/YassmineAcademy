@@ -3,10 +3,15 @@ import { formatLabels, stageLabels, trackLabels } from '../../../components/trac
 
 export const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-export function classKind(summary: Pick<ClassSummary, 'track' | 'format' | 'schoolStage'>) {
+export function classKind(summary: Pick<ClassSummary, 'track' | 'format' | 'schoolStage' | 'service'>) {
   return summary.track === 'support'
     ? `${trackLabels.support} · ${summary.schoolStage ? stageLabels[summary.schoolStage] : ''}`
-    : `${trackLabels.training} · ${formatLabels[summary.format]}`;
+    : `${summary.service?.name ?? `${trackLabels.training} (no service)`} · ${formatLabels[summary.format]}`;
+}
+
+export function sessionLength(minutes: number) {
+  const hours = Math.floor(minutes / 60);
+  return [hours ? `${hours} h` : '', minutes % 60 ? `${minutes % 60} min` : ''].filter(Boolean).join(' ');
 }
 
 export function slotLabel(slot: ClassScheduleSlot) {

@@ -1,6 +1,7 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import type { LevelAssessmentInput, LevelAssessmentResponse, LevelTestQuestion, OnboardingProfileInput, OnboardingStatusResponse } from '@yassmine/shared';
 import { Database } from '../db/database';
+import { LearningService } from '../services/learning.service';
 
 type StudentAccount = { id: string; email: string; role: 'student' | 'teacher' | 'admin' | 'guardian' };
 
@@ -27,34 +28,38 @@ function levelForScore(score: number): LevelAssessmentResponse['estimatedLevel']
 
 @Injectable()
 export class OnboardingService {
-  constructor(@Inject(Database) private readonly db: Database) {}
+  constructor(@Inject(Database) private readonly db: Database, @Inject(LearningService) private readonly learning: LearningService) {}
 
   async status(account: StudentAccount): Promise<OnboardingStatusResponse> {
     if (account.role === 'guardian') return { profileCompleted: true, assessmentCompleted: true, nextPath: '/guardian' };
     if (account.role !== 'student') return { profileCompleted: true, assessmentCompleted: true, nextPath: '/teacher/dashboard' };
-    const result = await this.db.pool.query<{ profile_completed: boolean; assessment_completed: boolean }>(
+    const result = await this.db.pool.query<{ profile_completed: boolean; needs_service: boolean; assessment_completed: boolean }>(
       // Students created before tracks existed go back to the profile step to choose one.
       `SELECT users.onboarding_profile_completed_at IS NOT NULL AND users.track IS NOT NULL AS profile_completed,
+              users.track = 'training' AND NOT EXISTS (SELECT 1 FROM student_services WHERE student_id = users.id) AS needs_service,
               EXISTS (SELECT 1 FROM level_assessments WHERE user_id = users.id) AS assessment_completed
        FROM users WHERE users.id = $1`,
       [account.id],
     );
-    const progress = result.rows[0] ?? { profile_completed: false, assessment_completed: false };
+    const progress = result.rows[0] ?? { profile_completed: false, needs_service: false, assessment_completed: false };
     return {
       profileCompleted: progress.profile_completed,
       assessmentCompleted: progress.assessment_completed,
-      nextPath: !progress.profile_completed ? '/onboarding/profile' : !progress.assessment_completed ? '/onboarding/level-test' : '/dashboard',
+      nextPath: !progress.profile_completed ? '/onboarding/profile' : progress.needs_service ? '/onboarding/course' : !progress.assessment_completed ? '/onboarding/level-test' : '/dashboard',
     };
   }
 
   async saveProfile(account: StudentAccount, input: OnboardingProfileInput) {
     const displayName = `${input.firstName} ${input.lastName}`;
-    await this.db.pool.query(
-      `UPDATE users SET first_name = $2, last_name = $3, display_name = $4, time_zone = $5, locale = $6,
-       learning_goal = $7, track = $8, school_stage = $9, preferred_format = $10, onboarding_profile_completed_at = now() WHERE id = $1`,
-      [account.id, input.firstName, input.lastName, displayName, input.timeZone, input.locale, input.learningGoal,
-       input.track, input.track === 'support' ? input.schoolStage : null, input.track === 'training' ? input.preferredFormat : null],
-    );
+    const { track, schoolStage, preferredFormat, serviceIds } = input;
+    await this.db.transaction(async (client) => {
+      await this.learning.save(client, account.id, { track, schoolStage, preferredFormat, serviceIds });
+      await client.query(
+        `UPDATE users SET first_name = $2, last_name = $3, display_name = $4, time_zone = $5, locale = $6,
+         learning_goal = $7, onboarding_profile_completed_at = now() WHERE id = $1`,
+        [account.id, input.firstName, input.lastName, displayName, input.timeZone, input.locale, input.learningGoal],
+      );
+    });
     return this.status(account);
   }
 
