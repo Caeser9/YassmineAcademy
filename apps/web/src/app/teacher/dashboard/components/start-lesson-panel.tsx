@@ -6,7 +6,7 @@ import { useCallback, useState } from 'react';
 import type { ApiError, GoogleConnectionStatus, LessonDetailResponse, StartMeetResponse } from '@yassmine/shared';
 import { JoinLessonButton } from '../../../components/join-lesson-button';
 
-type StartableLesson = Pick<LessonDetailResponse, 'id' | 'startsAt' | 'endsAt' | 'status' | 'videoUrl' | 'studentsNotifiedAt'>;
+type StartableLesson = Pick<LessonDetailResponse, 'id' | 'startsAt' | 'endsAt' | 'status' | 'videoUrl' | 'studentsNotifiedAt' | 'classId'>;
 
 /**
  * The teacher's "Start lesson" button with its notification line, shared by the overview and the
@@ -70,12 +70,16 @@ export function StartLessonPanel({ lesson, google, apiBaseUrl, timeZone, compact
     }
   }
 
+  // Known to be impossible: no link, and no Google account to create one.
+  const blocked = !lesson.videoUrl && google !== null && !google.connected;
   const running = lesson.status === 'scheduled' && new Date(lesson.endsAt) > new Date();
   return <>
     <JoinLessonButton startsAt={lesson.startsAt} endsAt={lesson.endsAt} status={lesson.status} url={lesson.videoUrl} timeZone={timeZone} compact={compact}
       onWindowOpen={google?.connected && google.creationMode === 'automatic' ? refreshLink : undefined}
-      onStart={() => void start()} starting={busy}
-      missingLinkHint={google?.connected ? undefined : 'Connect your Google account on the Classes page, or add a fixed link, to start the lesson.'} />
+      onStart={() => void start()} starting={busy} startBlocked={blocked}
+      missingLinkHint={blocked ? <>This lesson has no meeting link yet. {lesson.classId
+        ? <a href={`/teacher/dashboard/classes/${lesson.classId}#settings`}>Add a fixed link to the class</a>
+        : <a href={`/teacher/dashboard/lessons/${lesson.id}`}>Add a link to the lesson</a>}{google?.configured ? <>, or <a href="/teacher/dashboard/classes">connect your Google account</a></> : null}, then come back here.</> : undefined} />
     {lesson.studentsNotifiedAt && running
       ? <p className="meet-notified" role="status">
           <span aria-hidden="true">✓</span> Students notified at {new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(new Date(lesson.studentsNotifiedAt))}. Clicking Start lesson again only reopens the meeting.

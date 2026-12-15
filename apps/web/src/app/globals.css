@@ -3321,3 +3321,33 @@ textarea:focus-visible {
 .candidate-option input[type='checkbox'] { width: var(--checkbox-size) !important; min-height: 0 !important; height: var(--checkbox-size); flex: none; accent-color: var(--color-navy); }
 .candidate-option span { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .service-waiting { margin: 0; color: var(--color-navy); font-weight: var(--weight-semibold); font-size: var(--font-size-small); }
+
+/* ---------- Open groups and requests ---------- */
+.group-chip-good { background: #eef8f1; color: var(--color-success); }
+.group-card .group-details { display: grid; gap: var(--space-2); margin: 0; }
+.group-details > div { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: var(--space-2); }
+.group-details dt { color: var(--color-muted); font-size: var(--font-size-small); }
+.group-details dd { display: grid; margin: 0; }
+.group-details dd span { font-size: var(--font-size-small); }
+.group-request { display: grid; gap: var(--space-2); justify-items: start; }
+.group-card .class-notice { margin: 0; }
+.request-row { flex-wrap: wrap; }
+.candidate-option small { color: var(--color-muted); font-weight: var(--weight-regular); font-size: var(--font-size-small); }
+.notification-lines { white-space: pre-line; }
+
+/* ---------- Credits, absences and attendance ---------- */
+.credit-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: var(--space-3); margin: var(--space-4) 0; padding: 0; list-style: none; }
+.credit-cards li { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-4); border: 1px solid #e6eaf2; border-radius: var(--radius-control); }
+.credit-balance { font-weight: var(--weight-semibold); }
+.credit-good { color: var(--color-success); }
+.credit-low { color: #8a5300; }
+.credit-owed { color: var(--color-red); }
+.credit-used { color: var(--color-muted); }
+.credit-form { margin-top: var(--space-5); }
+.credit-form h3 { margin: 0; }
+.absence-control { display: grid; gap: var(--space-2); justify-items: start; margin-top: var(--space-2); }
+.absence-control p { margin: 0; }
+.absence-form { justify-items: stretch; max-width: 32rem; }
+.absence-form label { display: grid; gap: 4px; }
+.attendance-fields { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.attendance-fields label { display: grid; gap: 4px; font-size: var(--font-size-small); }

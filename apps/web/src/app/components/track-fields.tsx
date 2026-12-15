@@ -3,13 +3,14 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { useEffect, useState } from 'react';
-import { formatDinars, type ClassFormat, type LearningOptionsResponse, type SchoolStage, type StudentTrack } from '@yassmine/shared';
+import { formatDinars, type ClassFormat, type LearningOptionsResponse, type OpenGroup, type SchoolStage, type StudentTrack } from '@yassmine/shared';
 
 export type TrackValue = { track?: StudentTrack; schoolStage?: SchoolStage | null; preferredFormat?: ClassFormat | null; serviceIds?: string[] };
 export type TrackErrors = Partial<Record<'track' | 'schoolStage' | 'preferredFormat' | 'serviceIds', string>>;
 
 export const trackLabels: Record<StudentTrack, string> = { support: 'School support', training: 'English course' };
 export const stageLabels: Record<SchoolStage, string> = { primary: 'Primary school', middle: 'Middle school', secondary: 'Secondary school', baccalaureate: 'Baccalaureate' };
+export const levelLabels: Record<NonNullable<OpenGroup['level']>, string> = { beginner: 'Beginner', elementary: 'Elementary', intermediate: 'Intermediate', upper_intermediate: 'Upper-intermediate', advanced: 'Advanced' };
 export const formatLabels: Record<ClassFormat, string> = { group: 'Small group', individual: 'One-to-one' };
 
 /** Lets a student (or a parent for a child) choose school support, or an English course with its format and services. */

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { lessonJoinWindow, LESSON_JOIN_LEAD_MINUTES } from '@yassmine/shared';
 
 function clock(date: Date, timeZone: string) {
@@ -26,7 +26,7 @@ function countdown(ms: number) {
  * lets the page reload the lesson at that moment. The teacher passes `onStart` instead of a link:
  * starting notifies the students, then opens the meeting.
  */
-export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, timeZone, onWindowOpen, onStart, starting, compact, missingLinkHint, waitsForTeacher }: {
+export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, timeZone, onWindowOpen, onStart, starting, startBlocked, compact, missingLinkHint, waitsForTeacher }: {
   startsAt: string;
   endsAt: string;
   status?: string;
@@ -35,8 +35,10 @@ export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, 
   onWindowOpen?: () => void;
   onStart?: () => void;
   starting?: boolean;
+  /** No meeting link exists and none can be created: `missingLinkHint` says what to do. */
+  startBlocked?: boolean;
   compact?: boolean;
-  missingLinkHint?: string;
+  missingLinkHint?: ReactNode;
   /** The meeting is created when the teacher starts the lesson (manual mode). */
   waitsForTeacher?: boolean;
 }) {
@@ -78,8 +80,8 @@ export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, 
 
   if (onStart) {
     return <div className={className}>
-      <button className="join-lesson-button join-lesson-live" type="button" disabled={starting} onClick={onStart}>
-        <span className="join-lesson-pulse" aria-hidden="true" />{starting ? 'Opening…' : 'Start lesson'}
+      <button className={`join-lesson-button${startBlocked ? '' : ' join-lesson-live'}`} type="button" disabled={starting || startBlocked} onClick={onStart}>
+        {startBlocked ? null : <span className="join-lesson-pulse" aria-hidden="true" />}{starting ? 'Opening…' : 'Start lesson'}
       </button>
       <span className="join-lesson-state">{url ? 'Opens the meeting and notifies your students.' : missingLinkHint ?? 'Creates the Google Meet, opens it and notifies your students.'}</span>
     </div>;

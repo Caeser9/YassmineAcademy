@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { ServiceCatalogueResponse, TeacherStudentListResponse } from '@yassmine/shared';
 import { apiFetch } from '@/lib/api-fetch';
+import { availabilityText } from '../../../components/availability';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useServerList } from '../../../components/list-controls';
 import { studentName, useTeacherDashboard } from '../components/teacher-dashboard-provider';
 
@@ -65,6 +66,7 @@ export default function TeacherStudentsPage() {
               {student.track === 'training' ? <div><dt>Services</dt><dd>{student.services.length ? student.services.map((service) => service.name).join(', ') : 'Not chosen yet'}</dd></div> : null}
               <div><dt>{student.classes.length > 1 ? 'Classes' : 'Class'}</dt><dd>{student.classes.length ? student.classes.map((item, index) => <span key={item.id}>{index ? ', ' : ''}<a href={`/teacher/dashboard/classes/${item.id}`}>{item.name}</a></span>) : 'Waiting for a class'}</dd></div>
               {student.classes.length && waitingServices(student).length ? <div><dt>Still waiting for</dt><dd>{waitingServices(student).join(', ')}</dd></div> : null}
+              {student.availability.length ? <div><dt>Free times</dt><dd>{availabilityText(student.availability)}</dd></div> : null}
               <div><dt>Learning goal</dt><dd>{student.learningGoal ?? 'Not provided'}</dd></div>
               <div><dt>Priorities</dt><dd>{student.focusAreas.length ? student.focusAreas.join(', ') : 'Not provided'}</dd></div>
               <div><dt>Additional needs</dt><dd>{student.additionalNeeds || 'None provided'}</dd></div>

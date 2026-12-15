@@ -4,7 +4,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import type { ZodTypeAny } from 'zod';
 import {
-  classCandidatesQuerySchema, classCreateSchema, classServiceSchema, classMeetingSchema, classMemberAddSchema, classScheduleSchema, courseUnitOrderSchema, courseUnitSchema,
+  classCandidatesQuerySchema, classCreateSchema, classEnrolmentSchema, classServiceSchema, classMeetingSchema, classMemberAddSchema, classScheduleSchema, courseUnitOrderSchema, courseUnitSchema,
   type ApiError, type ClassCandidatesResponse, type StudentCourseResponse, type TeacherClassDetailResponse, type TeacherClassesResponse,
 } from '@yassmine/shared';
 import { AuthService } from '../auth/auth.service';
@@ -63,6 +63,11 @@ export class TeacherClassesController {
   async meeting(@Req() request: Request, @Param('classId') classId: string, @Body() body: unknown): Promise<TeacherClassDetailResponse> {
     const { meetingUrl } = parse(classMeetingSchema, body, 'Paste an https:// meeting link.');
     return this.classes.updateMeeting(this.teacher(request), id(classId), meetingUrl);
+  }
+
+  @Put('classes/:classId/enrolment')
+  async enrolment(@Req() request: Request, @Param('classId') classId: string, @Body() body: unknown): Promise<TeacherClassDetailResponse> {
+    return this.classes.setEnrolment(this.teacher(request), id(classId), parse(classEnrolmentSchema, body, 'Check the level of the class.'));
   }
 
   @Put('classes/:classId/service')

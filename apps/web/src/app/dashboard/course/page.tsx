@@ -48,7 +48,7 @@ export default function StudentCoursePage() {
   if (!course) return <p className="signup-feedback form-error" role="status">{message}</p>;
   const info = course.class;
   if (!info) {
-    return <><section className="dashboard-hero"><p className="home-eyebrow">My course</p><h1>Your class is being prepared.</h1><p>Your teacher will add you to a class soon. Your timetable and course plan will appear here.</p></section></>;
+    return <><section className="dashboard-hero"><p className="home-eyebrow">My course</p><h1>Your class is being prepared.</h1><p>Your timetable and course plan will appear here once you are in a class. <a href="/dashboard/groups">See the open groups</a>.</p></section></>;
   }
   const opened = course.units.filter((unit) => unit.unlocked).length;
   const latest = [...course.units].reverse().find((unit) => unit.unlocked);

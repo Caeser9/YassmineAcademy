@@ -21,7 +21,7 @@ const selectionKey = 'ya-guardian-selected-student';
 
 function GuardianSidebar({ dashboard }: { dashboard: GuardianDashboardResponse }) {
   const pathname = usePathname();
-  const links = [['Overview', '/guardian/dashboard'], ['Students', '/guardian/dashboard/students']];
+  const links = [['Overview', '/guardian/dashboard'], ['Students', '/guardian/dashboard/students'], ['Find a group', '/guardian/dashboard/groups'], ['Credits', '/guardian/dashboard/credits']];
   return <aside className="teacher-sidebar" aria-label="Guardian navigation"><a className="dashboard-brand" href="/" aria-label="YasmineAcademy home"><Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority /></a><div className="teacher-account"><span aria-hidden="true">{dashboard.guardianName.charAt(0).toUpperCase()}</span><div><strong>{dashboard.guardianName}</strong><small>Guardian account</small></div></div><nav className="dashboard-menu">{links.map(([label, href]) => <a href={href} key={href} aria-current={pathname === href || (href !== '/guardian/dashboard' && pathname.startsWith(`${href}/`)) ? 'page' : undefined}>{label}</a>)}</nav><div className="dashboard-sidebar-footer"><a href="/">Back to home</a></div></aside>;
 }
 

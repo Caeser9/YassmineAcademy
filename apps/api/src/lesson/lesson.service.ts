@@ -4,6 +4,7 @@ import { Database } from '../db/database';
 import { EmailService } from '../auth/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { GuardianService } from '../guardian/guardian.service';
+import { CreditsService } from '../credits/credits.service';
 import { GoogleMeetService } from '../google/google-meet.service';
 import { LESSON_CONTACT_EMAIL, LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, lessonAudienceIncludes } from './lesson.queries';
 
@@ -27,6 +28,7 @@ export class LessonService {
     @Inject(NotificationsService) private readonly notifications: NotificationsService,
     @Inject(GuardianService) private readonly guardians: GuardianService,
     @Inject(GoogleMeetService) private readonly google: GoogleMeetService,
+    @Inject(CreditsService) private readonly credits: CreditsService,
   ) {}
 
   private async lessonRow(lessonId: string): Promise<LessonRow> {
@@ -144,6 +146,7 @@ export class LessonService {
       className: lesson.class_name,
       ...(isTeacher ? { privateNotes: lesson.private_notes, studentsNotifiedAt: lesson.students_notified_at?.toISOString() ?? null } : {}),
       ...(isTeacher && lesson.student_id ? { student: { id: lesson.student_id, name: lesson.student_name ?? lesson.contact_email ?? 'Student', email: lesson.contact_email ?? '' } } : {}),
+      ...(account.role === 'student' && lesson.class_id ? { absence: await this.credits.absence(lessonId, account.id) } : {}),
       ...materials, canCancel,
     };
   }
@@ -257,7 +260,9 @@ export class LessonService {
 
     // Every attending student is notified. Emails go to the student's address, or to the
     // guardians of a child profile (whose address is synthetic); a trial goes to its contact.
-    const attendees = await this.classAttendees(lesson);
+    // Students who said they will be absent are not called to the meeting.
+    const away = await this.db.pool.query<{ student_id: string }>('SELECT student_id FROM lesson_attendance WHERE lesson_id = $1 AND announced_at IS NOT NULL', [lessonId]);
+    const attendees = (await this.classAttendees(lesson)).filter((studentId) => !away.rows.some((row) => row.student_id === studentId));
     const contacts = await this.db.pool.query<{ id: string; name: string; email: string | null; guardian_emails: string[] }>(
       `SELECT users.id, COALESCE(users.display_name, users.first_name, 'Student') AS name,
               CASE WHEN users.email LIKE '%@yassmine.invalid' THEN NULL ELSE users.email END AS email,
@@ -355,11 +360,16 @@ export class LessonService {
       throw new ConflictException({ error: { code: 'CANCELLATION_DEADLINE_PASSED', message: `This lesson can no longer be cancelled online within ${lesson.cancellation_notice_hours} hours of its start.` } });
     }
     const cancelledBy = account.role === 'teacher' ? 'teacher' : account.role === 'guardian' ? 'guardian' : 'student';
-    await this.db.pool.query(
-      `UPDATE lessons SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, late_cancellation = $3
-       WHERE id = $1 AND status = 'scheduled'`,
-      [lessonId, cancelledBy, late],
-    );
+    await this.db.transaction(async (client) => {
+      await this.credits.lock(client, lessonId);
+      await client.query(
+        `UPDATE lessons SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, late_cancellation = $3
+         WHERE id = $1 AND status = 'scheduled'`,
+        [lessonId, cancelledBy, late],
+      );
+      // A finished session that did not take place after all gives the credits back.
+      await this.credits.settle(client, lessonId);
+    });
     return { cancelled: true, message: 'The lesson has been cancelled. The time is available again.' };
   }
 

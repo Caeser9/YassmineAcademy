@@ -3,12 +3,13 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { formatDinars, maxClassCapacity, sessionMinutes, type ClassFormat, type ClassSummary, type SchoolStage, type ServiceCatalogueResponse, type StudentTrack, type TeacherClassDetailResponse, type TeacherClassesResponse } from '@yassmine/shared';
+import { formatDinars, maxClassCapacity, schoolStages, sessionMinutes, type ClassFormat, type ClassSummary, type SchoolStage, type ServiceCatalogueResponse, type StudentTrack, type TeacherClassDetailResponse, type TeacherClassesResponse } from '@yassmine/shared';
 import { formatTeacherDate, useTeacherDashboard } from '../components/teacher-dashboard-provider';
-import { stageLabels } from '../../../components/track-fields';
+import { levelLabels, stageLabels } from '../../../components/track-fields';
 import { CandidatePicker } from './candidate-picker';
 import { classKind, errorText, slotLabel } from './class-labels';
 import { previewSchedule, ScheduleEditor, type ScheduleValue } from './schedule-editor';
+import { ClassRequests } from '../components/class-requests';
 import { Meter } from '../../../components/meter';
 import { GoogleConnectionCard } from './google-connection';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../../components/list-controls';
@@ -34,6 +35,8 @@ function ClassCard({ item, viewerTimeZone }: { item: ClassSummary; viewerTimeZon
   return <li className={`class-card${item.archived ? ' class-card-archived' : ''}`}>
     <div className="class-card-header">
       <span className={`class-chip class-chip-${item.track}`}>{classKind(item)}</span>
+      {item.track === 'training' ? <span className="class-chip">{item.level ? levelLabels[item.level] : 'All levels'}</span> : null}
+      {item.openToRequests && !item.archived ? <span className="class-chip group-chip-good">Open to requests</span> : null}
       {item.archived ? <span className="class-chip">Archived</span> : null}
     </div>
     <h3><a href={`/teacher/dashboard/classes/${item.id}`}>{item.name}</a></h3>
@@ -61,6 +64,8 @@ export default function TeacherClassesPage() {
   const [capacity, setCapacity] = useState(10);
   const [catalogue, setCatalogue] = useState<ServiceCatalogueResponse | null>(null);
   const [serviceId, setServiceId] = useState('');
+  const [level, setLevel] = useState('');
+  const [openToRequests, setOpenToRequests] = useState(true);
   const [studentIds, setStudentIds] = useState<string[]>([]);
   const [meetingUrl, setMeetingUrl] = useState('');
   const [schedule, setSchedule] = useState<ScheduleValue>({ startsOn: today(), endsOn: today(90), slots: [{ weekday: 2, startTime: '17:00', durationMinutes: sessionMinutes.support }] });
@@ -72,18 +77,30 @@ export default function TeacherClassesPage() {
   const effectiveFormat: ClassFormat = track === 'support' ? 'group' : format;
   const max = maxClassCapacity(track, effectiveFormat);
 
-  useEffect(() => {
+  const loadClasses = () => {
     void apiFetch(`${apiBaseUrl}/v1/teacher/classes`)
       .then(async (response) => { const payload: unknown = await response.json().catch(() => null); if (!response.ok) throw new Error(errorText(payload, 'Classes could not be loaded.', viewerTimeZone)); return payload as TeacherClassesResponse; })
       .then((result) => { setClasses(result.classes); if (!result.classes.length) setFormOpen(true); })
       .catch((error: unknown) => setLoadError(error instanceof Error ? error.message : 'Classes could not be loaded.'));
-  }, [apiBaseUrl]);
+  };
+  useEffect(loadClasses, [apiBaseUrl]);
   useEffect(() => { setCapacity(max); }, [max]);
   useEffect(() => {
     void apiFetch(`${apiBaseUrl}/v1/teacher/services`, { credentials: 'include' })
       .then(async (response) => { if (!response.ok) throw new Error(); setCatalogue(await response.json() as ServiceCatalogueResponse); })
       .catch(() => setLoadError('The services could not be loaded. Refresh the page before creating an English course class.'));
   }, [apiBaseUrl]);
+  // "Create a class" links of the overview fill in the kind of class.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const wanted = params.get('track');
+    if (wanted !== 'support' && wanted !== 'training') return;
+    chooseTrack(wanted);
+    if (params.get('format') === 'group' || params.get('format') === 'individual') setFormat(params.get('format') as ClassFormat);
+    if (params.get('service')) setServiceId(params.get('service')!);
+    if (schoolStages.includes(params.get('stage') as SchoolStage)) setStage(params.get('stage') as SchoolStage);
+    setFormOpen(true);
+  }, []);
   const offered = catalogue?.services.filter((service) => !service.archived && service.prices[effectiveFormat] !== null) ?? [];
   const service = track === 'training' ? offered.find((item) => item.id === serviceId) : undefined;
   const candidateQuery = track === 'support'
@@ -98,7 +115,7 @@ export default function TeacherClassesPage() {
     try {
       const response = await apiFetch(`${apiBaseUrl}/v1/teacher/classes`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, track, format: effectiveFormat, schoolStage: track === 'support' ? stage : null, serviceId: service?.id ?? null, studentIds, capacity: Math.min(capacity, max), meetingUrl: meetingUrl.trim() || null, ...schedule }),
+        body: JSON.stringify({ name, track, format: effectiveFormat, schoolStage: track === 'support' ? stage : null, serviceId: service?.id ?? null, level: track === 'training' && level !== 'all' ? level : null, openToRequests: effectiveFormat === 'group' && openToRequests, studentIds, capacity: Math.min(capacity, max), meetingUrl: meetingUrl.trim() || null, ...schedule }),
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) throw new Error(errorText(payload, 'The class could not be created.', dashboard.timeZone));
@@ -123,6 +140,7 @@ export default function TeacherClassesPage() {
       {classes && !formOpen ? <button className="register-button" type="button" onClick={() => setFormOpen(true)}>+ New class</button> : null}
     </section>
 
+    <ClassRequests apiBaseUrl={apiBaseUrl} timeZone={viewerTimeZone} onAccepted={loadClasses} />
     <GoogleConnectionCard apiBaseUrl={apiBaseUrl} />
 
     {formOpen ? <section className="dashboard-section class-panel" aria-labelledby="new-class-title">
@@ -153,8 +171,15 @@ export default function TeacherClassesPage() {
             <option value="">{!catalogue ? 'Loading…' : offered.length ? 'Choose the service…' : 'No service in this format'}</option>
             {offered.map((item) => <option key={item.id} value={item.id}>{item.name} · {formatDinars(item.prices[effectiveFormat]!)} ({item.waiting[effectiveFormat]} waiting)</option>)}
           </select></label> : null}
+          {track === 'training' ? <label>English level<select required value={level} onChange={(event) => setLevel(event.target.value)}>
+            <option value="">Choose the level…</option>
+            <option value="all">All levels</option>
+            {Object.entries(levelLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label> : null}
           {max > 1 ? <label>Maximum students<input type="number" min={1} max={max} value={capacity} onChange={(event) => setCapacity(Number(event.target.value))} /></label> : <p className="teacher-muted class-form-note">One student only.</p>}
         </div>
+        {effectiveFormat === 'group' ? <label className="candidate-option"><input type="checkbox" checked={openToRequests} onChange={(event) => setOpenToRequests(event.target.checked)} />
+          <span>Open to requests<small>Students who want this kind of class see its timetable, level and price, and can ask to join. You accept or decline each request.</small></span></label> : null}
         <fieldset className="class-choice">
           <legend>Students</legend>
           <CandidatePicker url={`${apiBaseUrl}/v1/teacher/class-candidates`} query={candidateQuery} max={Math.max(1, Math.min(capacity || 1, max))} selected={studentIds} onChange={setStudentIds} />

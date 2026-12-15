@@ -52,14 +52,16 @@ export class OnboardingService {
   async saveProfile(account: StudentAccount, input: OnboardingProfileInput) {
     const displayName = `${input.firstName} ${input.lastName}`;
     const { track, schoolStage, preferredFormat, serviceIds } = input;
-    await this.db.transaction(async (client) => {
-      await this.learning.save(client, account.id, { track, schoolStage, preferredFormat, serviceIds });
+    const added = await this.db.transaction(async (client) => {
+      const wanted = await this.learning.save(client, account.id, { track, schoolStage, preferredFormat, serviceIds });
       await client.query(
         `UPDATE users SET first_name = $2, last_name = $3, display_name = $4, time_zone = $5, locale = $6,
          learning_goal = $7, onboarding_profile_completed_at = now() WHERE id = $1`,
         [account.id, input.firstName, input.lastName, displayName, input.timeZone, input.locale, input.learningGoal],
       );
+      return wanted;
     });
+    await this.learning.tellTeacher(account.id, added);
     return this.status(account);
   }
 

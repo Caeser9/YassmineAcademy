@@ -1,6 +1,6 @@
 # Plan — Services, crédits et paiements
 
-Statut : **en préparation**. Étapes 1 (services et prix), 2 (choix dans le profil) et 3 (classes) codées : migrations `019` à `022`. Services et prix reçus le 12 décembre 2026.
+Statut : **en préparation**. Étapes 1 (services et prix), 2 (choix dans le profil), 3 (classes) et 4 (crédits) codées, avec les groupes ouverts, les demandes et les disponibilités : migrations `019` à `025`. Services et prix reçus le 12 décembre 2026.
 
 ## Demandes (réunion, notées le 12 décembre 2026)
 
@@ -62,7 +62,7 @@ Prix en dinars tunisiens, **par séance** (compris comme : par élève).
 1. Services : catalogue, prix et page de gestion pour l'enseignante.
 2. Profil : choix du service par l'élève, et par le parent pour son enfant ; rattrapage des profils existants.
 3. Classes : choix du service, filtre des élèves, contrôle en base.
-4. Crédits : solde, retrait à chaque séance, bouton « Je serai absent ».
+4. Crédits : solde, retrait à chaque séance, bouton « Je serai absent ». Le service d'une classe reste modifiable : les crédits déjà retirés passent au nouveau service. Les crédits s'ajoutent à la main en attendant l'étape 5.
 5. Paiements : coordonnées de paiement, déclaration, confirmation, reçus.
 
 Chaque étape comprend ses tests de bout en bout.

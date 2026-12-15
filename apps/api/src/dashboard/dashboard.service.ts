@@ -5,6 +5,7 @@ import { basename, join } from 'node:path';
 import { lessonJoinWindow, type LessonKind, type LessonStatus, type StudentDashboardLesson, StudentDashboardProfile, StudentDashboardResponse, StudentProfileInput, TeacherDashboardResponse, TeacherLessonOverview, TeacherLessonsResponse, TeacherStudentDetailResponse, TeacherStudentOverview, TeacherUpcomingLessonsResponse, StudentLessonListResponse, TeacherStudentListResponse, lessonListQuerySchema, teacherStudentListQuerySchema } from '@yassmine/shared';
 import { SqlFilter, pageWindow } from '../common/list-query';
 import { Database } from '../db/database';
+import { availabilitySql } from '../classes/student-sql';
 import { avatarDirectory, avatarPublicPrefix } from './avatar-storage';
 import { LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, addLessonListConditions, lessonAudienceIncludes } from '../lesson/lesson.queries';
 
@@ -25,6 +26,8 @@ type LessonRow = {
   time_zone: string;
   cancellation_notice_hours: number;
   video_url: string | null;
+  announced_at: Date | null;
+  charged: boolean | null;
 };
 
 type UploadedAvatar = { buffer: Buffer; size: number; mimetype: string };
@@ -57,7 +60,7 @@ export class DashboardService {
     filter.where(lessonAudienceIncludes(filter.param(studentId)));
     // Upcoming: still scheduled. Past: ended and not cancelled (recorded or awaiting the teacher).
     filter.where(relation === 'upcoming' ? "lessons.status = 'scheduled' AND lessons.ends_at > now()" : "lessons.status <> 'cancelled' AND lessons.ends_at <= now()");
-    return this.studentLessonRows(filter, relation, 'LIMIT 12');
+    return this.studentLessonRows(studentId, filter, relation, 'LIMIT 12');
   }
 
   /** A student's sessions with search, filters and pagination (student and guardian lists). */
@@ -68,7 +71,7 @@ export class DashboardService {
     const classesFilter = new SqlFilter();
     classesFilter.where(lessonAudienceIncludes(classesFilter.param(studentId)));
     const [lessons, count, classes] = await Promise.all([
-      this.studentLessonRows(filter, query.relation, pageWindow(query)),
+      this.studentLessonRows(studentId, filter, query.relation, pageWindow(query)),
       this.db.pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM lessons ${LESSON_CONTEXT_JOINS} WHERE ${filter.sql}`, filter.params),
       this.db.pool.query<{ id: string; name: string }>(
         `SELECT DISTINCT lesson_class.id, lesson_class.name FROM lessons ${LESSON_CONTEXT_JOINS} WHERE ${classesFilter.sql} AND lesson_class.id IS NOT NULL ORDER BY lesson_class.name`, classesFilter.params),
@@ -76,21 +79,22 @@ export class DashboardService {
     return { lessons, total: count.rows[0]?.total ?? 0, page: query.page, pageSize: query.pageSize, classes: classes.rows };
   }
 
-  private async studentLessonRows(filter: SqlFilter, relation: 'upcoming' | 'past', window: string): Promise<StudentDashboardLesson[]> {
+  private async studentLessonRows(studentId: string, filter: SqlFilter, relation: 'upcoming' | 'past', window: string): Promise<StudentDashboardLesson[]> {
     const direction = relation === 'upcoming' ? 'ASC' : 'DESC';
     const result = await this.db.pool.query<LessonRow>(
       `SELECT lessons.id, lessons.starts_at, lessons.ends_at, lessons.status::text AS status, lessons.kind::text AS kind,
               ${LESSON_LEVEL} AS level, ${LESSON_GOAL} AS goal, COALESCE(lessons.video_url, lesson_class.meeting_url) AS video_url, lesson_class.name AS class_name,
-              teacher_profiles.time_zone, teacher_profiles.cancellation_notice_hours,
+              teacher_profiles.time_zone, teacher_profiles.cancellation_notice_hours, attendance.announced_at, attendance.charged,
               (COALESCE(lessons.video_url, lesson_class.meeting_url) IS NULL AND google_connections.creation_mode = 'manual') AS waits_for_teacher
        FROM lessons
        JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
        LEFT JOIN google_connections ON google_connections.teacher_id = lessons.teacher_id
        ${LESSON_CONTEXT_JOINS}
+       LEFT JOIN lesson_attendance attendance ON attendance.lesson_id = lessons.id AND attendance.student_id = $${filter.params.length + 1}
        WHERE ${filter.sql}
        ORDER BY lessons.starts_at ${direction}, lessons.id
        ${window}`,
-      filter.params,
+      [...filter.params, studentId],
     );
     return result.rows.map((lesson) => {
       const cancellationDeadline = new Date(lesson.starts_at.getTime() - lesson.cancellation_notice_hours * 60 * 60 * 1000);
@@ -105,6 +109,12 @@ export class DashboardService {
         status: lesson.status,
         kind: lesson.kind,
         className: lesson.class_name,
+        absence: lesson.class_name ? {
+          announcedAt: lesson.announced_at?.toISOString() ?? null,
+          counted: lesson.charged ?? (lesson.announced_at ?? new Date()) > cancellationDeadline,
+          freeUntil: cancellationDeadline.toISOString(),
+          canChange: lesson.status === 'scheduled' && lesson.starts_at.getTime() > Date.now(),
+        } : null,
         // The link is only sent from 5 minutes before the start until the end of the lesson.
         videoUrl: lesson.status === 'scheduled' && lessonJoinWindow(lesson.starts_at, lesson.ends_at).open ? lesson.video_url : null,
         joinOpensAt: lessonJoinWindow(lesson.starts_at, lesson.ends_at).opensAt.toISOString(),
@@ -119,7 +129,7 @@ export class DashboardService {
   }
 
   async studentDashboard(account: StudentAccount): Promise<StudentDashboardResponse> {
-    const [profile, upcomingLessons, pastLessons, homework, vocabulary, notifications, latestNote] = await Promise.all([
+    const [profile, upcomingLessons, pastLessons, homework, vocabulary, notifications, latestNote, credits] = await Promise.all([
       this.profile(account),
       this.lessons(account.id, 'upcoming'),
       this.lessons(account.id, 'past'),
@@ -131,12 +141,13 @@ export class DashboardService {
          ORDER BY starts_at DESC LIMIT 1`,
         [account.id],
       ),
+      this.db.pool.query<{ total: number }>('SELECT COALESCE(sum(delta), 0)::int AS total FROM credit_entries WHERE student_id = $1', [account.id]),
     ]);
     return {
       profile,
       upcomingLessons,
       pastLessons,
-      lessonCredits: 0,
+      lessonCredits: credits.rows[0]?.total ?? 0,
       homeworkCount: Number(homework.rows[0]?.count ?? 0),
       vocabularyToReview: Number(vocabulary.rows[0]?.count ?? 0),
       latestLessonNote: latestNote.rows[0]?.shared_notes ?? null,
@@ -269,13 +280,14 @@ export class DashboardService {
       learning_goal: string | null; estimated_level: TeacherStudentOverview['estimatedLevel']; assessment_score: number | null;
       focus_areas: TeacherStudentOverview['focusAreas'] | null; additional_needs: string | null; completed_at: Date | null; next_lesson_at: Date | null;
       track: TeacherStudentOverview['track']; school_stage: TeacherStudentOverview['schoolStage']; classes: TeacherStudentOverview['classes'];
-      preferred_format: TeacherStudentOverview['preferredFormat']; services: TeacherStudentOverview['services'];
+      preferred_format: TeacherStudentOverview['preferredFormat']; services: TeacherStudentOverview['services']; availability: TeacherStudentOverview['availability'];
     }>(
       `SELECT users.id, users.first_name, users.last_name, users.display_name, users.email, users.avatar_path, users.learning_goal,
               users.track::text AS track, users.school_stage::text AS school_stage, COALESCE(active_classes.list, '[]'::json) AS classes,
               users.preferred_format::text AS preferred_format,
               COALESCE((SELECT json_agg(json_build_object('id', services.id, 'name', services.name) ORDER BY services.created_at, services.name)
                  FROM student_services JOIN services ON services.id = student_services.service_id WHERE student_services.student_id = users.id), '[]'::json) AS services,
+              ${availabilitySql} AS availability,
               level_assessments.estimated_level, level_assessments.score AS assessment_score, level_assessments.focus_areas,
               level_assessments.additional_needs, level_assessments.completed_at,
               (SELECT lessons.starts_at FROM lessons WHERE ${lessonAudienceIncludes('users.id')}
@@ -305,6 +317,7 @@ export class DashboardService {
       schoolStage: student.school_stage,
       preferredFormat: student.preferred_format,
       services: student.services,
+      availability: student.availability,
       classes: student.classes,
     }));
   }
@@ -384,7 +397,7 @@ export class DashboardService {
   async teacherDashboard(teacherUserId: string): Promise<TeacherDashboardResponse | null> {
     const profile = await this.teacherProfileId(teacherUserId);
     if (!profile) return null;
-    const [students, upcomingLessons, [nextLesson], upcomingCount] = await Promise.all([
+    const [students, upcomingLessons, [nextLesson], upcomingCount, pendingRequests, unread] = await Promise.all([
       this.teacherStudents(teacherUserId),
       this.teacherLessons(profile.id, 'upcoming'),
       this.teacherLessons(profile.id, 'next'),
@@ -392,6 +405,11 @@ export class DashboardService {
         "SELECT count(*)::int AS total FROM lessons WHERE teacher_id = $1 AND status = 'scheduled' AND ends_at > now() AND (student_id IS NOT NULL OR class_id IS NOT NULL)",
         [profile.id],
       ),
+      this.db.pool.query<{ total: number }>(
+        "SELECT count(*)::int AS total FROM class_requests JOIN classes ON classes.id = class_requests.class_id WHERE classes.teacher_id = $1 AND class_requests.status = 'pending'",
+        [profile.id],
+      ),
+      this.db.pool.query<{ total: number }>('SELECT count(*)::int AS total FROM notifications WHERE user_id = $1 AND read_at IS NULL', [teacherUserId]),
     ]);
     return {
       teacherName: profile.display_name,
@@ -401,6 +419,8 @@ export class DashboardService {
       upcomingLessons,
       upcomingCount: upcomingCount.rows[0]?.total ?? 0,
       nextLesson: nextLesson ?? null,
+      pendingRequests: pendingRequests.rows[0]?.total ?? 0,
+      unreadNotifications: unread.rows[0]?.total ?? 0,
       recentStudents: students.slice(0, 5),
     };
   }

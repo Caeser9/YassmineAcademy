@@ -93,6 +93,8 @@ export type StudentDashboardLesson = {
   kind: LessonKind;
   /** Name of the class for a class session. */
   className?: string | null;
+  /** Class sessions only. */
+  absence?: LessonAbsence | null;
   /** When the join button opens; `videoUrl` stays null until then. */
   joinOpensAt?: string;
   /** No link yet and the teacher creates it by starting the lesson (manual mode): the student waits for her. */
@@ -106,6 +108,7 @@ export type StudentDashboardResponse = {
   profile: StudentDashboardProfile;
   upcomingLessons: StudentDashboardLesson[];
   pastLessons: StudentDashboardLesson[];
+  /** Sessions left in all, every service together. */
   lessonCredits: number;
   homeworkCount: number;
   vocabularyToReview: number;
@@ -175,6 +178,7 @@ export type TeacherStudentOverview = {
   preferredFormat: 'group' | 'individual' | null;
   /** The English course services the student wants. */
   services: { id: string; name: string }[];
+  availability: AvailabilitySlot[];
   /** The classes the student is in now: at most one per service. */
   classes: { id: string; name: string; serviceId: string | null }[];
 };
@@ -205,6 +209,9 @@ export type TeacherDashboardResponse = {
   upcomingCount: number;
   /** The very next scheduled session, including one already in progress. */
   nextLesson: TeacherLessonOverview | null;
+  /** Requests to join a group, waiting for an answer. */
+  pendingRequests: number;
+  unreadNotifications: number;
   recentStudents: TeacherStudentOverview[];
 };
 // ---------- lists: search, filters and pagination (filtered by the API) ----------
@@ -320,7 +327,7 @@ export type HomeworkCreateInput = z.input<typeof homeworkCreateSchema>;
 export type VocabularyCreateInput = z.input<typeof vocabularyCreateSchema>;
 export type LessonHomework = { id: string; title: string; instructions: string; dueAt: string | null; completedAt: string | null };
 export type LessonVocabulary = { id: string; term: string; definition: string; example: string | null; reviewedAt: string | null };
-export type LessonDetailResponse = { id: string; startsAt: string; endsAt: string; status: LessonStatus; kind: LessonKind; level: StudentDashboardLesson['level']; goal: string; teacherTimeZone: string; videoUrl: string | null; sharedNotes: string | null; privateNotes?: string | null; className?: string | null; /** When the join button opens (5 minutes before the start). `videoUrl` is null for students before then. */ joinOpensAt: string; /** Teacher only: when the students were told that the lesson started. */ studentsNotifiedAt?: string | null; /** The Meet is created when the teacher starts the lesson (manual mode) and does not exist yet. */ waitsForTeacher?: boolean; classId?: string | null; student?: { id: string; name: string; email: string }; homework: LessonHomework[]; vocabulary: LessonVocabulary[]; canCancel: boolean };
+export type LessonDetailResponse = { id: string; startsAt: string; endsAt: string; status: LessonStatus; kind: LessonKind; /** Student only, for a class session. */ absence?: LessonAbsence | null; level: StudentDashboardLesson['level']; goal: string; teacherTimeZone: string; videoUrl: string | null; sharedNotes: string | null; privateNotes?: string | null; className?: string | null; /** When the join button opens (5 minutes before the start). `videoUrl` is null for students before then. */ joinOpensAt: string; /** Teacher only: when the students were told that the lesson started. */ studentsNotifiedAt?: string | null; /** The Meet is created when the teacher starts the lesson (manual mode) and does not exist yet. */ waitsForTeacher?: boolean; classId?: string | null; student?: { id: string; name: string; email: string }; homework: LessonHomework[]; vocabulary: LessonVocabulary[]; canCancel: boolean };
 export type StudentLearningResponse = { homework: LessonHomework[]; vocabulary: LessonVocabulary[]; notes: { lessonId: string; startsAt: string; notes: string }[] };
 
 export const notificationTypes = ['google_meet', 'lesson_update', 'general'] as const;
@@ -565,6 +572,10 @@ export const classCreateSchema = z.object({
   schoolStage: z.enum(schoolStages).nullable().optional(),
   /** The service taught in an English course class. */
   serviceId: z.string().uuid().nullable().optional(),
+  /** The English level of the group; null when every level is welcome. */
+  level: z.enum(assessmentLevels).nullable().optional(),
+  /** Students can see the group and ask to join it. */
+  openToRequests: z.boolean().optional(),
   /** Students added as soon as the class is created. */
   studentIds: z.array(z.string().uuid()).max(10).optional(),
   capacity: z.number().int().min(1).max(10).optional(),
@@ -579,9 +590,13 @@ export const classCreateSchema = z.object({
   if (value.track === 'training' && value.schoolStage) context.addIssue({ code: z.ZodIssueCode.custom, path: ['schoolStage'], message: 'Training classes have no school stage.' });
   if (value.track === 'training' && !value.serviceId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['serviceId'], message: 'Choose the service of this class.' });
   if (value.track === 'support' && value.serviceId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['serviceId'], message: 'School support classes have no service.' });
+  if (value.track === 'support' && value.level) context.addIssue({ code: z.ZodIssueCode.custom, path: ['level'], message: 'School support classes use the school level.' });
+  if (value.format !== 'group' && value.openToRequests) context.addIssue({ code: z.ZodIssueCode.custom, path: ['openToRequests'], message: 'Only a group can be open to requests.' });
   if (new Set(value.studentIds ?? []).size > (value.capacity ?? max)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['studentIds'], message: 'You selected more students than the class can have.' });
 });
 
+export const classEnrolmentSchema = z.object({ level: z.enum(assessmentLevels).nullable(), openToRequests: z.boolean() }).strict();
+export type ClassEnrolmentInput = z.infer<typeof classEnrolmentSchema>;
 export const classServiceSchema = z.object({ serviceId: z.string().uuid() }).strict();
 
 /** The kind of class to find waiting students for. */
@@ -614,6 +629,9 @@ export type ClassSummary = {
   schoolStage: SchoolStage | null;
   /** Null for school support, and for English course classes created before services existed. */
   service: { id: string; name: string } | null;
+  /** The English level of the class; null when every level is welcome. */
+  level: (typeof assessmentLevels)[number] | null;
+  openToRequests: boolean;
   capacity: number;
   memberCount: number;
   startsOn: string;
@@ -629,7 +647,7 @@ export type ClassSummary = {
   unitCount: number;
 };
 export type ClassMember = { id: string; name: string; email: string | null; joinedAt: string };
-export type ClassCandidate = { id: string; name: string; email: string | null; estimatedLevel: (typeof assessmentLevels)[number] | null };
+export type ClassCandidate = { id: string; name: string; email: string | null; estimatedLevel: (typeof assessmentLevels)[number] | null; availability: AvailabilitySlot[] };
 export type ClassSession = { id: string; startsAt: string; endsAt: string; status: LessonStatus };
 export type CourseUnitFile = { id: string; name: string; mimeType: string; sizeBytes: number };
 /** A unit as a member sees it: `body` and `files` are only present once it is unlocked. */
@@ -713,3 +731,139 @@ export const learningChoiceSchema = z.object(studentTrackFields).strict().superR
 export type LearningChoiceInput = z.infer<typeof learningChoiceSchema>;
 export type LearningChoiceResponse = { track: StudentTrack | null; schoolStage: SchoolStage | null; preferredFormat: ClassFormat | null; services: { id: string; name: string }[] };
 export type LearningOptionsResponse = { services: Omit<ServiceView, 'archived' | 'waiting'>[]; supportPrices: Record<SchoolStage, number | null> };
+
+// ---------- Open groups, requests to join and free times ----------
+
+/** A weekly free time, on the academy's clock like the class timetables. */
+export type AvailabilitySlot = { weekday: number; startsAt: string; endsAt: string };
+export const availabilitySchema = z.object({
+  slots: z.array(z.object({ weekday: z.number().int().min(0).max(6), startsAt: timeOfDay, endsAt: timeOfDay }).strict()).max(14),
+}).strict().superRefine((value, context) => {
+  const ordered = [...value.slots].sort((a, b) => a.weekday - b.weekday || a.startsAt.localeCompare(b.startsAt));
+  if (ordered.some((slot) => slot.startsAt >= slot.endsAt)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['slots'], message: 'Each end time must be after its start time.' });
+  if (ordered.some((slot, index) => index > 0 && ordered[index - 1]!.weekday === slot.weekday && ordered[index - 1]!.endsAt > slot.startsAt)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['slots'], message: 'Two times overlap on the same day.' });
+  }
+});
+export const classRequestSchema = z.object({ message: z.string().trim().max(300).nullable().optional().transform((value) => value || null) }).strict();
+
+/** A group as a student sees it before joining: never the other students or the meeting link. */
+export type OpenGroup = {
+  id: string;
+  name: string;
+  track: StudentTrack;
+  serviceName: string | null;
+  level: (typeof assessmentLevels)[number] | null;
+  schoolStage: SchoolStage | null;
+  slots: ClassScheduleSlot[];
+  startsOn: string;
+  endsOn: string;
+  sessionsLeft: number;
+  nextSessionAt: string;
+  priceMillimes: number | null;
+  capacity: number;
+  placesLeft: number;
+  request: 'pending' | 'declined' | null;
+};
+export type OpenGroupsResponse = {
+  timeZone: string;
+  track: StudentTrack | null;
+  preferredFormat: ClassFormat | null;
+  estimatedLevel: (typeof assessmentLevels)[number] | null;
+  availability: AvailabilitySlot[];
+  groups: OpenGroup[];
+};
+export type ClassRequestView = {
+  id: string;
+  message: string | null;
+  createdAt: string;
+  class: { id: string; name: string; serviceName: string | null; level: (typeof assessmentLevels)[number] | null; placesLeft: number };
+  student: { id: string; name: string; email: string | null; estimatedLevel: (typeof assessmentLevels)[number] | null; learningGoal: string | null; availability: AvailabilitySlot[] };
+};
+/** A student who wants a service (or school support) and has no class for it yet: one entry per service. */
+export type WaitingStudent = {
+  id: string;
+  name: string;
+  email: string | null;
+  estimatedLevel: (typeof assessmentLevels)[number] | null;
+  availability: AvailabilitySlot[];
+  /** Null for school support. */
+  service: { id: string; name: string } | null;
+  format: ClassFormat;
+  schoolStage: SchoolStage | null;
+  since: string;
+};
+export type WaitingStudentsResponse = { students: WaitingStudent[] };
+export type ClassRequestsResponse = { requests: ClassRequestView[] };
+
+// ---------- Session credits, absences and attendance ----------
+
+/** Sessions left for a service and format, or for school support at a level. Negative: sessions to pay. */
+export type CreditBalance = {
+  /** Null for school support. */
+  service: { id: string; name: string } | null;
+  format: ClassFormat;
+  schoolStage: SchoolStage | null;
+  balance: number;
+  inClass: boolean;
+  /** Current price of one session. */
+  priceMillimes: number | null;
+};
+export type CreditBalancesResponse = { balances: CreditBalance[] };
+export type TeacherCreditRow = CreditBalance & { student: { id: string; name: string; email: string | null } };
+export type TeacherCreditsResponse = { rows: TeacherCreditRow[] };
+
+export type CreditEntry = {
+  id: string;
+  /** Positive: added or given back. Negative: used or removed. */
+  sessions: number;
+  kind: 'manual' | 'session';
+  note: string | null;
+  createdAt: string;
+  serviceName: string | null;
+  format: ClassFormat;
+  schoolStage: SchoolStage | null;
+  className: string | null;
+  lessonStartsAt: string | null;
+};
+export type CreditEntryListResponse = ListPage & { entries: CreditEntry[] };
+export const creditEntryListQuerySchema = z.object({ q: listSearch, kind: z.enum(['all', 'added', 'session']).default('all'), ...listPage }).strict();
+
+export const creditAdjustSchema = z.object({
+  serviceId: z.string().uuid().nullable().optional(),
+  schoolStage: z.enum(schoolStages).nullable().optional(),
+  format: z.enum(classFormats),
+  sessions: z.number().int().min(-100).max(100).refine((value) => value !== 0, 'Enter at least one session.'),
+  note: z.string().trim().max(300).nullable().optional().transform((value) => value || null),
+  /** Generated by the form: sending it twice adds the sessions once. */
+  requestId: z.string().uuid(),
+}).strict().superRefine((value, context) => {
+  if (Boolean(value.serviceId) === Boolean(value.schoolStage)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['serviceId'], message: 'Choose a service or a school level.' });
+  if (value.schoolStage && value.format !== 'group') context.addIssue({ code: z.ZodIssueCode.custom, path: ['format'], message: 'School support is always in a group.' });
+});
+export type CreditAdjustInput = z.infer<typeof creditAdjustSchema>;
+
+export const absenceSchema = z.object({ reason: z.string().trim().max(300).nullable().optional().transform((value) => value || null) }).strict();
+/** A student's announced absence from a class session. */
+export type LessonAbsence = {
+  announcedAt: string | null;
+  /** Once announced: the session still costs a credit. Before: it is too late for a free absence. */
+  counted: boolean;
+  /** An absence announced until then is free. */
+  freeUntil: string;
+  canChange: boolean;
+};
+
+/** `charged: null` follows the rule: counted, unless the absence was announced in time. */
+export const attendanceSchema = z.object({ attended: z.boolean().nullable(), charged: z.boolean().nullable() }).strict();
+export type AttendanceInput = z.infer<typeof attendanceSchema>;
+export type AttendanceStudent = {
+  id: string;
+  name: string;
+  attended: boolean | null;
+  charged: boolean | null;
+  /** The result: this session costs a credit. */
+  counted: boolean;
+  absence: { announcedAt: string; late: boolean; reason: string | null } | null;
+};
+export type AttendanceResponse = { credits: 'counted' | 'no_service' | 'before_credits'; students: AttendanceStudent[] };

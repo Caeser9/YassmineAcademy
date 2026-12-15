@@ -25,6 +25,9 @@ const migrations = [
   { version: '020_services_and_prices', file: '020_services_and_prices.sql' },
   { version: '021_student_services', file: '021_student_services.sql' },
   { version: '022_class_services', file: '022_class_services.sql' },
+  { version: '023_student_service_source', file: '023_student_service_source.sql' },
+  { version: '024_open_groups', file: '024_open_groups.sql' },
+  { version: '025_credits', file: '025_credits.sql' },
 ];
 
 async function migrate() {

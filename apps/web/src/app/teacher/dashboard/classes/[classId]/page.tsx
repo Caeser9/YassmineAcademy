@@ -5,7 +5,8 @@ import { apiFetch } from '@/lib/api-fetch';
 import { use, useEffect, useState, type FormEvent } from 'react';
 import type { ClassCandidatesResponse, ClassSession, CourseUnitView, GoogleConnectionStatus, ServiceCatalogueResponse, TeacherClassDetailResponse } from '@yassmine/shared';
 import { formatTeacherDate, useTeacherDashboard } from '../../components/teacher-dashboard-provider';
-import { formatLabels, stageLabels } from '../../../../components/track-fields';
+import { availabilityText } from '../../../../components/availability';
+import { formatLabels, levelLabels, stageLabels } from '../../../../components/track-fields';
 import { classKind, errorText, slotLabel } from '../class-labels';
 import { candidateDetail } from '../candidate-picker';
 import { Meter } from '../../../../components/meter';
@@ -99,6 +100,7 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   useEffect(() => { void apiFetch(`${apiBaseUrl}/v1/teacher/google`).then(async (r) => r.ok ? setGoogle(await r.json() as GoogleConnectionStatus) : undefined).catch(() => undefined); }, [apiBaseUrl]);
   const [services, setServices] = useState<ServiceCatalogueResponse['services']>([]);
   const [serviceDraft, setServiceDraft] = useState('');
+  const [enrolment, setEnrolment] = useState<{ level: string; openToRequests: boolean } | null>(null);
   useEffect(() => { void apiFetch(`${apiBaseUrl}/v1/teacher/services`).then(async (r) => r.ok ? setServices((await r.json() as ServiceCatalogueResponse).services) : undefined).catch(() => undefined); }, [apiBaseUrl]);
   const [tab, setTab] = useState<Tab>('course');
   const base = `${apiBaseUrl}/v1/teacher`;
@@ -171,10 +173,19 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   const past = detail.sessions.filter((session) => new Date(session.endsAt).getTime() <= now).reverse();
   const full = info.memberCount >= info.capacity;
 
-  const offered = services.filter((service) => !service.archived && service.prices[info.format] !== null);
+  const offered = services.filter((service) => !service.archived && service.id !== info.service?.id && service.prices[info.format] !== null);
+  const enrolmentValue = enrolment ?? { level: info.level ?? 'all', openToRequests: info.openToRequests };
+  async function saveEnrolment(event: FormEvent) {
+    event.preventDefault();
+    const body = { level: enrolmentValue.level === 'all' ? null : enrolmentValue.level, openToRequests: enrolmentValue.openToRequests };
+    if (await request(`${base}/classes/${classId}/enrolment`, json('PUT', body), 'Level and requests saved.')) setEnrolment(null);
+  }
   async function saveService(event: FormEvent) {
     event.preventDefault();
-    if (!serviceDraft) return;
+    const next = offered.find((service) => service.id === serviceDraft);
+    if (!next) return;
+    const count = `${info.memberCount} student${info.memberCount > 1 ? 's' : ''}`;
+    if (info.service && info.memberCount && !window.confirm(`Change the service from ${info.service.name} to ${next.name}? The ${count} will stay in the class.`)) return;
     if (await request(`${base}/classes/${classId}/service`, json('PUT', { serviceId: serviceDraft }), 'Service saved. Only students who want it are now listed.')) { setServiceDraft(''); loadCandidates(); }
   }
   async function addMember(event: FormEvent) {
@@ -294,7 +305,7 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
             <label>Add a student{candidateList.list.active ? ` (${candidateList.list.total} match${candidateList.list.total === 1 ? '' : 'es'})` : ''}
               <select value={selected} onChange={(event) => setSelected(event.target.value)} disabled={!candidateList.pageItems.length}>
                 <option value="">{candidates === null ? 'Loading…' : !candidates.length ? 'No student is waiting for this class' : candidateList.pageItems.length ? 'Choose a student…' : 'No student matches'}</option>
-                {candidateList.pageItems.map((student) => <option key={student.id} value={student.id}>{student.name} · {candidateDetail(student)}</option>)}
+                {candidateList.pageItems.map((student) => <option key={student.id} value={student.id}>{student.name} · {candidateDetail(student)}{student.availability.length ? ` · free ${availabilityText(student.availability)}` : ''}</option>)}
               </select>
             </label>
             <button className="register-button compact" type="submit" disabled={busy || !selected}>Add to class</button>
@@ -317,14 +328,26 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
       {info.track === 'training' ? <>
         <h3>Service</h3>
         <p>{info.service?.name ?? 'Not chosen yet.'}</p>
-        {!info.archived && (!info.service || !info.memberCount) ? <form className="class-member-form" onSubmit={(event) => void saveService(event)}>
+        {!info.archived ? <form className="class-member-form" onSubmit={(event) => void saveService(event)}>
           <label>{info.service ? 'Change the service' : 'Choose the service'}<select required value={serviceDraft} onChange={(event) => setServiceDraft(event.target.value)}>
-            <option value="">{offered.length ? 'Choose…' : 'No service in this format'}</option>
+            <option value="">{offered.length ? 'Choose…' : 'No other service in this format'}</option>
             {offered.map((service) => <option key={service.id} value={service.id}>{service.name}</option>)}
           </select></label>
           <button className="register-button compact" type="submit" disabled={busy || !serviceDraft}>Save service</button>
         </form> : null}
-        {!info.service && info.memberCount ? <p className="teacher-muted">This service will also be added to the choices of the {info.memberCount} student{info.memberCount > 1 ? 's' : ''} already in the class. You cannot change it while the class has students.</p> : null}
+        {!info.archived && info.memberCount ? <p className="teacher-muted">The {info.memberCount} student{info.memberCount > 1 ? 's' : ''} already in the class will stay, and the new service will be added to their choices. The timetable and the course plan do not change. Credits already used in this class move to the new service.</p> : null}
+      </> : null}
+      {!info.archived && (info.track === 'training' || info.format === 'group') ? <>
+        <h3>{info.format === 'group' ? 'Level and requests' : 'Level'}</h3>
+        <form className="class-form" onSubmit={(event) => void saveEnrolment(event)}>
+          {info.track === 'training' ? <label>English level<select value={enrolmentValue.level} onChange={(event) => setEnrolment({ ...enrolmentValue, level: event.target.value })}>
+            <option value="all">All levels</option>
+            {Object.entries(levelLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label> : null}
+          {info.format === 'group' ? <label className="candidate-option"><input type="checkbox" checked={enrolmentValue.openToRequests} onChange={(event) => setEnrolment({ ...enrolmentValue, openToRequests: event.target.checked })} />
+            <span>Open to requests<small>Students who want this kind of class see its timetable, level and price, and can ask to join. Closing it cancels the requests waiting for an answer.</small></span></label> : null}
+          <div><button className="register-button compact" type="submit" disabled={busy || !enrolment}>Save</button></div>
+        </form>
       </> : null}
       <h3>Meeting link</h3>
       <p className="teacher-muted">{google?.connected

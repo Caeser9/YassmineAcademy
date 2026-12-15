@@ -161,14 +161,14 @@ export class GuardianService {
     return Boolean(student && !student.has_login);
   }
 
-  private async assertView(guardianId: string, studentId: string) {
+  async assertView(guardianId: string, studentId: string) {
     if (!await this.canView(guardianId, studentId)) {
       throw new ForbiddenException({ error: { code: 'GUARDIAN_ACCESS_DENIED', message: 'This student is not linked to your account.' } });
     }
     return this.requireStudent(studentId);
   }
 
-  private async assertManage(guardianId: string, studentId: string) {
+  async assertManage(guardianId: string, studentId: string) {
     if (!await this.canManage(guardianId, studentId)) {
       throw new ForbiddenException({ error: { code: 'GUARDIAN_MANAGEMENT_DENIED', message: 'You can view this student but only the student manages their account.' } });
     }
@@ -238,7 +238,7 @@ export class GuardianService {
     const syntheticEmail = `child-${randomUUID().replace(/-/g, '')}@yassmine.invalid`;
     const displayName = `${input.firstName} ${input.lastName}`;
 
-    const created = await this.db.transaction(async (client) => {
+    const { created, added } = await this.db.transaction(async (client) => {
       const user = await client.query<{ id: string }>(
         `INSERT INTO users (
            email, role, time_zone, locale, date_of_birth, terms_accepted_at, terms_version,
@@ -251,14 +251,15 @@ export class GuardianService {
       );
       const studentId = user.rows[0]!.id;
       const { track, schoolStage, preferredFormat, serviceIds } = input;
-      await this.learning.save(client, studentId, { track, schoolStage, preferredFormat, serviceIds });
+      const added = await this.learning.save(client, studentId, { track, schoolStage, preferredFormat, serviceIds });
       await client.query(
         `INSERT INTO student_guardians (guardian_id, student_id, relationship, status, consented_at, terms_version)
          VALUES ($1, $2, $3, 'active', now(), $4)`,
         [guardian.id, studentId, input.relationship ?? null, TERMS_VERSION],
       );
-      return studentId;
+      return { created: studentId, added };
     });
+    await this.learning.tellTeacher(created, added);
 
     const row = await this.requireStudent(created);
     const link = await this.linkRow(guardian.id, created);

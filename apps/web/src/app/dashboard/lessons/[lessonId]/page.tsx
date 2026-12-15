@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api-fetch';
 import { use, useCallback, useEffect, useState } from 'react';
 import type { ApiError, LessonDetailResponse } from '@yassmine/shared';
 import { formatDateTime, levelLabel, useStudentDashboard } from '../../components/student-dashboard-provider';
+import { AbsenceControl } from '../../../components/absence-control';
 import { JoinLessonButton } from '../../../components/join-lesson-button';
 
 const statusLabels: Record<LessonDetailResponse['status'], string> = { scheduled: 'Scheduled', cancelled: 'Cancelled', completed: 'Done', no_show: 'Missed' };
@@ -44,12 +45,12 @@ export default function StudentLessonDetailPage({ params }: { params: Promise<{ 
       </article>
 
       <article>
-        <p className="dashboard-card-label">Cancellation</p>
+        <p className="dashboard-card-label">{isClassSession ? 'Absence' : 'Cancellation'}</p>
         <h2>Need to change plans?</h2>
         <p>{isClassSession
-          ? 'This is a class session. If you cannot attend, please tell your teacher.'
+          ? 'If you cannot attend, announce your absence here: your teacher is told at once.'
           : lesson.canCancel ? 'You can still cancel this lesson.' : 'Online cancellation is no longer available.'}</p>
-        {isClassSession ? null : <button className="text-button" disabled={!lesson.canCancel} type="button" onClick={() => void cancel()}>Cancel lesson</button>}
+        {isClassSession ? lesson.absence && lesson.status === 'scheduled' ? <AbsenceControl path={`/lessons/${lesson.id}/absence`} absence={lesson.absence} timeZone={viewerTimeZone} onChange={(absence) => setLesson({ ...lesson, absence })} /> : null : <button className="text-button" disabled={!lesson.canCancel} type="button" onClick={() => void cancel()}>Cancel lesson</button>}
       </article>
     </section>
 

@@ -55,7 +55,7 @@ export default function DashboardOverviewPage() {
     <GuardianRequests />
 
     <section className="dashboard-summary" aria-label="Learning summary">
-      <a href="/dashboard/lessons"><span className="dashboard-stat-number">{dashboard.lessonCredits}</span><span>Lesson credits</span></a>
+      <a href="/dashboard/credits"><span className="dashboard-stat-number">{dashboard.lessonCredits}</span><span>{dashboard.lessonCredits < 0 ? 'Session balance (to pay)' : 'Sessions left'}</span></a>
       <a href="/dashboard/lessons"><span className="dashboard-stat-number">{pastLessons.length}</span><span>Past lessons</span></a>
       <a href="/dashboard/homework"><span className="dashboard-stat-number">{dashboard.homeworkCount}</span><span>Homework to do</span></a>
       <a href="/dashboard/vocabulary"><span className="dashboard-stat-number">{dashboard.vocabularyToReview}</span><span>Words to review</span></a>
@@ -63,7 +63,7 @@ export default function DashboardOverviewPage() {
 
     <section className="dashboard-section" aria-labelledby="next-lesson-title">
       <div className="dashboard-section-heading"><div><p className="dashboard-card-label">Your schedule</p><h2 id="next-lesson-title">Next lesson</h2></div><a href="/dashboard/lessons">See all lessons</a></div>
-      {nextLesson ? <article className="lesson-card lesson-card-upcoming"><div><p className="dashboard-card-label">{lessonLabel(nextLesson)}</p><h3>{formatDateTime(nextLesson.startsAt, viewerTimeZone)}</h3><p>60 min · Video call · {levelLabel(nextLesson.level)}</p></div><div className="lesson-card-action"><span>Shown in {viewerTimeZone}</span><p>{nextLesson.canCancel ? `Cancellation available until ${formatDateTime(nextLesson.cancellationDeadline!, viewerTimeZone)}.` : 'Online cancellation is no longer available.'}</p></div></article> : <article className="dashboard-empty"><h3>No upcoming lessons</h3><p>Choose a time for your first 60-minute lesson.</p><a className="home-primary-action" href="/book-trial">Book your free trial lesson</a></article>}
+      {nextLesson ? <article className="lesson-card lesson-card-upcoming"><div><p className="dashboard-card-label">{lessonLabel(nextLesson)}</p><h3>{formatDateTime(nextLesson.startsAt, viewerTimeZone)}</h3><p>60 min · Video call · {levelLabel(nextLesson.level)}</p></div><div className="lesson-card-action"><span>Shown in {viewerTimeZone}</span><p>{nextLesson.canCancel ? `Cancellation available until ${formatDateTime(nextLesson.cancellationDeadline!, viewerTimeZone)}.` : 'Online cancellation is no longer available.'}</p></div></article> : <article className="dashboard-empty"><h3>No upcoming lessons</h3><p>Choose a group that suits you, or tell your teacher when you are free.</p><a className="home-primary-action" href="/dashboard/groups">Find a group</a></article>}
     </section>
 
     <div className="dashboard-two-columns">

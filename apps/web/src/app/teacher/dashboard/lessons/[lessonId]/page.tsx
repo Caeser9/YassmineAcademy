@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api-fetch';
 import { use, useCallback, useEffect, useState } from 'react';
 import type { ApiError, GoogleConnectionStatus, LessonDetailResponse } from '@yassmine/shared';
 import { formatTeacherDate, useTeacherDashboard } from '../../components/teacher-dashboard-provider';
+import { ClassAttendance } from '../../components/class-attendance';
 import { StartLessonPanel } from '../../components/start-lesson-panel';
 
 const statusLabels: Record<LessonDetailResponse['status'], string> = { scheduled: 'Scheduled', cancelled: 'Cancelled', completed: 'Done', no_show: 'Absent' };
@@ -83,17 +84,20 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
 
       <article>
         <p className="dashboard-card-label">Lesson status</p>
-        <h2>Attendance</h2>
+        <h2>{lesson.classId ? 'Did it take place?' : 'Attendance'}</h2>
         <label>Status
           <select disabled={!recordable} value={outcome} onChange={(e) => setOutcome(e.target.value as typeof outcome)}>
             <option value="pending" disabled={outcome !== 'pending'}>Not recorded yet</option>
-            <option value="completed">Attended</option>
-            <option value="no_show">Did not show up</option>
+            <option value="completed">{lesson.classId ? 'Yes' : 'Attended'}</option>
+            <option value="no_show">{lesson.classId ? 'Nobody came' : 'Did not show up'}</option>
           </select>
         </label>
         <button className="text-button" type="button" disabled={!lesson.canCancel} onClick={() => void cancel()}>Cancel lesson</button>
+        {lesson.classId && finished && lesson.canCancel ? <p className="teacher-muted">If this session did not take place, cancel it: the credits are given back.</p> : null}
       </article>
     </section>
+
+    {lesson.classId ? <ClassAttendance key={lesson.status} apiBaseUrl={apiBaseUrl} lessonId={lesson.id} finished={finished} cancelled={lesson.status === 'cancelled'} timeZone={viewerTimeZone} /> : null}
 
     <section className="dashboard-section">
       <p className="dashboard-card-label">After the lesson</p>

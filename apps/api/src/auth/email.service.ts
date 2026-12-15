@@ -86,6 +86,25 @@ export class EmailService {
     await this.sendEmail(to, 'Verify your Yassmine Academy email address', htmlContent, textContent);
   }
 
+  /** A short French message made of plain lines. Returns false when it could not be sent. */
+  async sendUpdate(to: string, subject: string, name: string, lines: string[]) {
+    if (!this.config) {
+      this.logger.warn('Email not configured. Skipping a class update.');
+      return false;
+    }
+    const escape = (value: string) => value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+    const loginUrl = `${this.config.publicUrl}/login`;
+    const html = `<p>Bonjour ${escape(name)},</p>${lines.map((line) => `<p>${escape(line)}</p>`).join('')}<p><a href="${loginUrl}">Ouvrir mon espace</a></p><p>— L'équipe Yassmine Academy</p>`;
+    const text = `Bonjour ${name},\n\n${lines.join('\n')}\n\nOuvrir mon espace : ${loginUrl}\n\n— L'équipe Yassmine Academy`;
+    try {
+      // Names can come from users: a subject never contains a line break.
+      await this.sendEmail(to, subject.replace(/\s+/g, ' '), html, text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async sendGoogleMeetNotification(
     to: string,
     studentName: string,

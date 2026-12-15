@@ -1,0 +1,206 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { formatDinars } from '@yassmine/shared';
+import { EmailService } from '../auth/email.service';
+import { Database } from '../db/database';
+import { NotificationsService } from '../notifications/notifications.service';
+import { studentName } from './student-sql';
+
+const days = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+const levels: Record<string, string> = { beginner: 'débutant', elementary: 'élémentaire', intermediate: 'intermédiaire', upper_intermediate: 'intermédiaire avancé', advanced: 'avancé' };
+const webUrl = () => (process.env.WEB_PUBLIC_URL?.trim() || 'http://localhost:3000').replace(/\/$/, '');
+const stages: Record<string, string> = { primary: 'primaire', middle: 'collège', secondary: 'secondaire', baccalaureate: 'baccalauréat' };
+
+/** The price of one session of a class: the latest price of its service and format, or of its school level. */
+export const classPriceSql = `(SELECT amount_millimes FROM session_prices
+  WHERE (classes.track = 'training' AND session_prices.service_id = classes.service_id AND session_prices.format = classes.format)
+     OR (classes.track = 'support' AND session_prices.school_stage = classes.school_stage)
+  ORDER BY session_prices.id DESC LIMIT 1)`;
+
+/**
+ * Tells students, guardians and the teacher what happens with groups. Always called after the
+ * change is saved: a message that cannot be sent is logged and never undoes the change.
+ */
+@Injectable()
+export class ClassMessagesService {
+  private readonly logger = new Logger(ClassMessagesService.name);
+
+  constructor(
+    @Inject(Database) private readonly db: Database,
+    @Inject(NotificationsService) private readonly notifications: NotificationsService,
+    @Inject(EmailService) private readonly email: EmailService,
+  ) {}
+
+  /** The details a family needs: what, when and how much. */
+  private async describe(classId: string) {
+    const result = await this.db.pool.query<{
+      name: string; service_name: string | null; level: string | null; school_stage: string | null; track: string; starts_on: string; price: number | null; time_zone: string;
+      slots: { weekday: number; start: string; minutes: number }[] | null;
+    }>(
+      `SELECT classes.name, services.name AS service_name, classes.level, classes.school_stage::text AS school_stage, classes.track::text AS track,
+              to_char(classes.starts_on, 'DD/MM/YYYY') AS starts_on, ${classPriceSql} AS price, teacher_profiles.time_zone,
+              (SELECT json_agg(json_build_object('weekday', weekday, 'start', to_char(start_time, 'HH24:MI'), 'minutes', duration_minutes) ORDER BY weekday, start_time)
+                 FROM class_schedule_slots WHERE class_id = classes.id) AS slots
+       FROM classes JOIN teacher_profiles ON teacher_profiles.id = classes.teacher_id LEFT JOIN services ON services.id = classes.service_id
+       WHERE classes.id = $1`, [classId],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    const subject = row.track === 'support' ? `Soutien scolaire, ${stages[row.school_stage ?? ''] ?? ''}` : `${row.service_name ?? "Cours d'anglais"}, ${row.level ? `niveau ${levels[row.level]}` : 'tous niveaux'}`;
+    const times = (row.slots ?? []).map((slot) => `${days[slot.weekday]} à ${slot.start} (${slot.minutes} min)`).join(', ');
+    return {
+      name: row.name,
+      lines: [
+        subject,
+        `Séances : ${times}, heure de ${row.time_zone}`,
+        `Début de la classe : ${row.starts_on}`,
+        ...(row.price === null ? [] : [`Prix : ${formatDinars(row.price)} par séance`]),
+      ],
+    };
+  }
+
+  /** A notification for each student, and an email to them or to the guardians of a child profile. */
+  private async tellStudents(studentIds: string[], title: string, lines: string[]) {
+    if (!studentIds.length) return;
+    const contacts = await this.db.pool.query<{ id: string; name: string; emails: string[] }>(
+      `SELECT users.id, ${studentName} AS name,
+              CASE WHEN users.email LIKE '%@yassmine.invalid'
+                THEN ARRAY(SELECT guardian.email FROM student_guardians JOIN users guardian ON guardian.id = student_guardians.guardian_id
+                           WHERE student_guardians.student_id = users.id AND student_guardians.status = 'active')
+                ELSE ARRAY[users.email] END AS emails
+       FROM users WHERE users.id = ANY($1::uuid[])`, [studentIds],
+    );
+    for (const contact of contacts.rows) {
+      await this.notifications.create({ userId: contact.id, type: 'general', title, message: lines.join('\n').slice(0, 1000) });
+      for (const email of new Set(contact.emails)) await this.email.sendUpdate(email, title, contact.name, lines);
+    }
+  }
+
+  private async safely(work: () => Promise<void>) {
+    try { await work(); } catch (error) { this.logger.error(`Class message failed: ${error instanceof Error ? error.message : 'Unknown'}`); }
+  }
+
+  private async creditLabel(pocket: { service_id: string | null; school_stage: string | null; format: string }) {
+    if (!pocket.service_id) return `Soutien scolaire, ${stages[pocket.school_stage ?? ''] ?? ''}`;
+    const service = await this.db.pool.query<{ name: string }>('SELECT name FROM services WHERE id = $1', [pocket.service_id]);
+    return `${service.rows[0]?.name ?? "Cours d'anglais"}, ${pocket.format === 'individual' ? 'en individuel' : 'en groupe'}`;
+  }
+
+  /** After a session is counted: only tells the family when the credits are about to run out, or just did. */
+  balance(studentId: string, pocket: { service_id: string | null; school_stage: string | null; format: string }, left: number) {
+    return this.safely(async () => {
+      if (left > 1 || left < -1) return;
+      const label = await this.creditLabel(pocket);
+      const line = left === 1 ? 'Il vous reste 1 séance.' : left === 0 ? "Vous n'avez plus de séance d'avance." : 'Votre dernière séance reste à régler.';
+      await this.tellStudents([studentId], `Crédits : ${label}`.slice(0, 160), [line, 'Contactez votre professeur pour ajouter des séances.']);
+    });
+  }
+
+  creditsAdded(studentId: string, pocket: { service_id: string | null; school_stage: string | null; format: string }, sessions: number, left: number) {
+    return this.safely(async () => {
+      const label = await this.creditLabel(pocket);
+      await this.tellStudents([studentId], `Séances ajoutées : ${label}`.slice(0, 160), [`Séances ajoutées : ${sessions}`, `Solde actuel : ${left}`]);
+    });
+  }
+
+  /** Tells the teacher that a student will miss a session, or comes after all. */
+  absence(lessonId: string, studentId: string, change: { absent: boolean; counted: boolean; reason: string | null; email: boolean }) {
+    return this.safely(async () => {
+      const result = await this.db.pool.query<{ teacher_id: string; email: string; teacher_name: string; class_name: string; starts_at: Date; time_zone: string; student_name: string }>(
+        `SELECT teacher.id AS teacher_id, teacher.email, teacher_profiles.display_name AS teacher_name, classes.name AS class_name, lessons.starts_at, teacher_profiles.time_zone,
+                (SELECT ${studentName} FROM users WHERE users.id = $2) AS student_name
+         FROM lessons JOIN classes ON classes.id = lessons.class_id JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
+         JOIN users teacher ON teacher.id = teacher_profiles.user_id WHERE lessons.id = $1`, [lessonId, studentId],
+      );
+      const row = result.rows[0];
+      if (!row) return;
+      const when = new Intl.DateTimeFormat('fr-FR', { timeZone: row.time_zone, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(row.starts_at);
+      const title = `${change.absent ? 'Absence annoncée' : 'Absence annulée'} : ${row.student_name}`.slice(0, 160);
+      const lines = [
+        `${row.class_name}, ${when}`,
+        ...(change.absent ? [change.counted ? 'Annoncée trop tard : la séance est comptée.' : "Annoncée à temps : la séance n'est pas comptée."] : ["L'élève viendra finalement."]),
+        ...(change.reason ? [`Motif : ${change.reason}`] : []),
+      ];
+      await this.notifications.create({ userId: row.teacher_id, lessonId, type: 'lesson_update', title, message: lines.join('\n').slice(0, 1000), linkUrl: `${webUrl()}/teacher/dashboard/lessons/${lessonId}` });
+      if (change.email) await this.email.sendUpdate(row.email, title, row.teacher_name, lines);
+    });
+  }
+
+  added(classId: string, studentIds: string[]) {
+    return this.safely(async () => {
+      const details = studentIds.length ? await this.describe(classId) : null;
+      if (details) await this.tellStudents(studentIds, `Inscription confirmée : ${details.name}`.slice(0, 160), details.lines);
+    });
+  }
+
+  declined(classId: string, studentId: string) {
+    return this.safely(async () => {
+      const details = await this.describe(classId);
+      if (details) await this.tellStudents([studentId], `Demande non retenue : ${details.name}`.slice(0, 160), ["Votre professeur ne peut pas vous accueillir dans ce groupe. Vous pouvez choisir un autre groupe ou indiquer vos disponibilités dans votre espace."]);
+    });
+  }
+
+  closed(classId: string, studentIds: string[]) {
+    return this.safely(async () => {
+      const details = studentIds.length ? await this.describe(classId) : null;
+      if (details) await this.tellStudents(studentIds, `Groupe indisponible : ${details.name}`.slice(0, 160), ["Ce groupe a changé ou n'est plus ouvert, votre demande est annulée. Vous pouvez choisir un autre groupe dans votre espace."]);
+    });
+  }
+
+  private studentLink(studentId: string) {
+    return `${webUrl()}/teacher/dashboard/students/${studentId}`;
+  }
+
+  /**
+   * Tells the teacher that a student now waits for a class: `serviceIds` are the services just
+   * chosen (empty for school support). Those already taught to the student are left out.
+   */
+  waiting(studentId: string, serviceIds: string[]) {
+    return this.safely(async () => {
+      const result = await this.db.pool.query<{ teacher_id: string; name: string; track: string; format: string | null; school_stage: string | null; level: string | null; goal: string | null; services: string[] }>(
+        `SELECT teacher_profiles.user_id AS teacher_id, ${studentName} AS name, users.track::text AS track, users.preferred_format::text AS format,
+                users.school_stage::text AS school_stage, level_assessments.estimated_level AS level, users.learning_goal AS goal,
+                ARRAY(SELECT services.name FROM student_services JOIN services ON services.id = student_services.service_id
+                      WHERE student_services.student_id = users.id AND services.id = ANY($2::uuid[]) AND NOT EXISTS (
+                        SELECT 1 FROM class_members JOIN classes ON classes.id = class_members.class_id
+                        WHERE class_members.student_id = users.id AND class_members.left_at IS NULL AND classes.service_id = services.id)
+                      ORDER BY services.created_at, services.name) AS services
+         FROM users CROSS JOIN teacher_profiles LEFT JOIN level_assessments ON level_assessments.user_id = users.id
+         WHERE users.id = $1 AND teacher_profiles.is_default AND teacher_profiles.user_id IS NOT NULL`, [studentId, serviceIds],
+      );
+      const row = result.rows[0];
+      if (!row || (row.track === 'training' && !row.services.length)) return;
+      const wants = row.track === 'support'
+        ? `Soutien scolaire, ${stages[row.school_stage ?? ''] ?? ''}`
+        : `${row.services.join(', ')}, ${row.format === 'individual' ? 'en individuel' : 'en groupe'}`;
+      const title = `Élève en attente : ${row.name}`.slice(0, 160);
+      const message = [`Demande : ${wants}`, `Niveau d'anglais estimé : ${row.level ? levels[row.level] : 'test pas encore passé'}`, ...(row.goal ? [`Objectif : ${row.goal}`] : [])].join('\n').slice(0, 1000);
+      // A student who changes their mind back and forth does not fill the list.
+      const repeated = await this.db.pool.query("SELECT 1 FROM notifications WHERE user_id = $1 AND link_url = $2 AND message = $3 AND created_at > now() - interval '1 day' LIMIT 1", [row.teacher_id, this.studentLink(studentId), message]);
+      if (!repeated.rowCount) await this.notifications.create({ userId: row.teacher_id, type: 'general', title, message, linkUrl: this.studentLink(studentId) });
+    });
+  }
+
+  /** Tells the teacher about a new request, in the platform and by email. */
+  requested(classId: string, studentId: string, message: string | null) {
+    return this.safely(async () => {
+      const result = await this.db.pool.query<{ teacher_id: string; email: string; teacher_name: string; class_name: string; student_name: string; level: string | null }>(
+        `SELECT teacher.id AS teacher_id, teacher.email, teacher_profiles.display_name AS teacher_name, classes.name AS class_name, level_assessments.estimated_level AS level,
+                (SELECT ${studentName} FROM users WHERE users.id = $2) AS student_name
+         FROM classes JOIN teacher_profiles ON teacher_profiles.id = classes.teacher_id JOIN users teacher ON teacher.id = teacher_profiles.user_id
+         LEFT JOIN level_assessments ON level_assessments.user_id = $2
+         WHERE classes.id = $1`, [classId, studentId],
+      );
+      const row = result.rows[0];
+      if (!row) return;
+      const title = `Nouvelle demande : ${row.student_name} pour ${row.class_name}`.slice(0, 160);
+      const lines = [
+        `${row.student_name} demande à rejoindre « ${row.class_name} ».`,
+        `Niveau d'anglais estimé : ${row.level ? levels[row.level] : 'test pas encore passé'}`,
+        ...(message ? [`Message : ${message}`] : []),
+        "Acceptez ou refusez la demande depuis l'accueil ou la page Classes.",
+      ];
+      await this.notifications.create({ userId: row.teacher_id, type: 'general', title, message: lines.join('\n').slice(0, 1000), linkUrl: this.studentLink(studentId) });
+      await this.email.sendUpdate(row.email, title, row.teacher_name, lines);
+    });
+  }
+}

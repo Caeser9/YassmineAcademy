@@ -5,12 +5,15 @@ import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import {
   maxClassCapacity, sessionMinutes,
-  type ClassCandidatesQuery, type ClassCandidatesResponse, type ClassCreateInput, type ClassFormat, type ClassMember, type ClassScheduleConflict, type ClassScheduleInput,
+  type ClassCandidatesQuery, type ClassCandidatesResponse, type ClassCreateInput, type ClassEnrolmentInput, type ClassFormat, type ClassMember, type ClassScheduleConflict, type ClassScheduleInput,
   type ClassScheduleSlot, type ClassScheduleTime, type ClassSession, type ClassSummary, type CourseUnitFile, type CourseUnitInput, type CourseUnitView,
   type SchoolStage, type StudentCourseResponse, type StudentTrack, type TeacherClassDetailResponse,
 } from '@yassmine/shared';
 import { Database } from '../db/database';
 import { ServicesService } from '../services/services.service';
+import { CreditsService } from '../credits/credits.service';
+import { ClassMessagesService } from './class-messages.service';
+import { availabilitySql, studentName, visibleEmail } from './student-sql';
 import { addCivilDays, timeParts, zonedDate } from '../common/zoned-time';
 import { courseFileMaxBytes, courseFilesDirectory, detectCourseFileType, safeFileName } from './course-files';
 
@@ -18,7 +21,7 @@ type Account = { id: string; role: string };
 type ClassRow = {
   id: string; teacher_id: string; name: string; track: StudentTrack; format: ClassFormat; school_stage: SchoolStage | null;
   capacity: number; starts_on: string; ends_on: string; archived_at: Date | null; time_zone: string; meeting_url: string | null;
-  service_id: string | null; service_name: string | null;
+  service_id: string | null; service_name: string | null; level: ClassSummary['level']; open_to_requests: boolean;
 };
 type UploadedCourseFile = { buffer: Buffer; size: number; originalname: string };
 
@@ -34,13 +37,11 @@ const memberError: Record<string, { code: string; message: string }> = {
   class_members_once_per_class: { code: 'STUDENT_ALREADY_IN_CLASS', message: 'This student is already in this class.' },
 };
 
-/** Student names for display; child profiles have a synthetic email that is never shown. */
-const studentName = `COALESCE(users.display_name, NULLIF(btrim(concat_ws(' ', users.first_name, users.last_name)), ''), users.email)`;
-const visibleEmail = `CASE WHEN users.email LIKE '%@yassmine.invalid' THEN NULL ELSE users.email END`;
-
 @Injectable()
 export class ClassesService {
-  constructor(@Inject(Database) private readonly db: Database, @Inject(ServicesService) private readonly services: ServicesService) {}
+  constructor(@Inject(Database) private readonly db: Database, @Inject(ServicesService) private readonly services: ServicesService,
+    @Inject(ClassMessagesService) private readonly messages: ClassMessagesService,
+    @Inject(CreditsService) private readonly credits: CreditsService) {}
 
   // ---------- reading ----------
 
@@ -56,7 +57,7 @@ export class ClassesService {
       `SELECT classes.id, classes.teacher_id, classes.name, classes.track::text AS track, classes.format::text AS format,
               classes.school_stage::text AS school_stage, classes.capacity, classes.starts_on::text AS starts_on,
               classes.ends_on::text AS ends_on, classes.archived_at, teacher_profiles.time_zone, classes.meeting_url,
-              classes.service_id, services.name AS service_name
+              classes.service_id, services.name AS service_name, classes.level, classes.open_to_requests
        FROM classes JOIN teacher_profiles ON teacher_profiles.id = classes.teacher_id
        LEFT JOIN services ON services.id = classes.service_id
        WHERE classes.id = $1`,
@@ -100,6 +101,7 @@ export class ClassesService {
     return {
       id: row.id, name: row.name, track: row.track, format: row.format, schoolStage: row.school_stage, capacity: row.capacity,
       service: row.service_id ? { id: row.service_id, name: row.service_name! } : null,
+      level: row.level, openToRequests: row.open_to_requests,
       memberCount: count.members, startsOn: row.starts_on, endsOn: row.ends_on, archived: row.archived_at !== null,
       timeZone: row.time_zone, slots, meetingUrl: row.meeting_url, nextSessionAt: count.next_session?.toISOString() ?? null,
       sessionsDone: count.done, sessionsTotal: count.total, unitCount: count.units,
@@ -182,8 +184,8 @@ export class ClassesService {
   /** Students who want this kind of class and have none yet. Mirrors the class_members_guard trigger. */
   async waitingStudents(query: ClassCandidatesQuery): Promise<ClassCandidatesResponse> {
     const support = query.track === 'support';
-    const result = await this.db.pool.query<{ id: string; name: string; email: string | null; estimated_level: ClassCandidatesResponse['students'][number]['estimatedLevel'] }>(
-      `SELECT users.id, ${studentName} AS name, ${visibleEmail} AS email, level_assessments.estimated_level
+    const result = await this.db.pool.query<{ id: string; name: string; email: string | null; estimated_level: ClassCandidatesResponse['students'][number]['estimatedLevel']; availability: ClassCandidatesResponse['students'][number]['availability'] }>(
+      `SELECT users.id, ${studentName} AS name, ${visibleEmail} AS email, level_assessments.estimated_level, ${availabilitySql} AS availability
        FROM users LEFT JOIN level_assessments ON level_assessments.user_id = users.id
        WHERE users.role = 'student' AND users.track = $1::student_track
          AND ${support ? 'users.school_stage = $2::school_stage' : `users.preferred_format = $2::class_format
@@ -195,7 +197,7 @@ export class ClassesService {
        ORDER BY name, users.id`,
       query.track === 'support' ? [query.track, query.schoolStage] : [query.track, query.format, query.serviceId],
     );
-    return { students: result.rows.map((student) => ({ id: student.id, name: student.name, email: student.email, estimatedLevel: student.estimated_level })) };
+    return { students: result.rows.map((student) => ({ id: student.id, name: student.name, email: student.email, estimatedLevel: student.estimated_level, availability: student.availability })) };
   }
 
   // ---------- classes and schedule ----------
@@ -269,9 +271,9 @@ export class ClassesService {
     if (input.serviceId) await this.services.assertOffered(input.serviceId, input.format);
     const classId = await this.db.transaction(async (client) => {
       const inserted = await client.query<{ id: string }>(
-        `INSERT INTO classes (teacher_id, name, track, format, school_stage, capacity, starts_on, ends_on, meeting_url, service_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-        [profile.id, input.name, input.track, input.format, input.track === 'support' ? input.schoolStage : null, capacity, input.startsOn, input.endsOn, input.meetingUrl ?? null, input.serviceId ?? null],
+        `INSERT INTO classes (teacher_id, name, track, format, school_stage, capacity, starts_on, ends_on, meeting_url, service_id, level, open_to_requests)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+        [profile.id, input.name, input.track, input.format, input.track === 'support' ? input.schoolStage : null, capacity, input.startsOn, input.endsOn, input.meetingUrl ?? null, input.serviceId ?? null, input.level ?? null, input.openToRequests ?? false],
       );
       const id = inserted.rows[0]!.id;
       await this.replaceSlots(client, id, input.track, input.slots);
@@ -280,6 +282,7 @@ export class ClassesService {
       for (const studentId of [...new Set(input.studentIds ?? [])].sort()) await this.insertMember(client, id, studentId);
       return id;
     });
+    await this.messages.added(classId, [...new Set(input.studentIds ?? [])]);
     return this.detail(teacherUserId, classId);
   }
 
@@ -289,9 +292,23 @@ export class ClassesService {
       const row = await this.ownedClass(teacherUserId, classId, client);
       if (row.archived_at) throw new ConflictException({ error: { code: 'CLASS_ARCHIVED', message: 'This class is archived.' } });
       await client.query('UPDATE classes SET starts_on = $2, ends_on = $3 WHERE id = $1', [classId, input.startsOn, input.endsOn]);
+      // Sessions are created again: an absence already announced is kept when its time does not change.
+      const absences = await client.query<{ rows: string }>(
+        `SELECT COALESCE(json_agg(json_build_object('starts_at', lessons.starts_at, 'student_id', attendance.student_id, 'announced_at', attendance.announced_at,
+                  'announced_by', attendance.announced_by, 'reason', attendance.reason, 'charged', attendance.charged)), '[]')::text AS rows
+         FROM lesson_attendance attendance JOIN lessons ON lessons.id = attendance.lesson_id
+         WHERE lessons.class_id = $1 AND lessons.status = 'scheduled' AND lessons.starts_at > now()`, [classId],
+      );
       await client.query("DELETE FROM lessons WHERE class_id = $1 AND status = 'scheduled' AND starts_at > now()", [classId]);
       await this.replaceSlots(client, classId, row.track, input.slots);
       await this.generateSessions(client, await this.classRow(classId, client), input.slots);
+      await client.query(
+        `INSERT INTO lesson_attendance (lesson_id, student_id, announced_at, announced_by, reason, charged)
+         SELECT lessons.id, kept.student_id, kept.announced_at, kept.announced_by, kept.reason, kept.charged
+         FROM json_to_recordset($2::json) AS kept (starts_at timestamptz, student_id uuid, announced_at timestamptz, announced_by uuid, reason text, charged boolean)
+         JOIN lessons ON lessons.class_id = $1 AND lessons.starts_at = kept.starts_at AND lessons.status = 'scheduled'
+         ON CONFLICT DO NOTHING`, [classId, absences.rows[0]!.rows],
+      );
     });
     return this.detail(teacherUserId, classId);
   }
@@ -304,9 +321,9 @@ export class ClassesService {
 
   /** Archives the class: members leave it and future sessions are cancelled. History is kept. */
   async archive(teacherUserId: string, classId: string): Promise<TeacherClassDetailResponse> {
-    await this.db.transaction(async (client) => {
+    const told = await this.db.transaction(async (client) => {
       const row = await this.ownedClass(teacherUserId, classId, client);
-      if (row.archived_at) return;
+      if (row.archived_at) return [];
       await client.query(
         `UPDATE lessons SET status = 'cancelled', cancelled_at = now(), cancelled_by = 'teacher'
          WHERE class_id = $1 AND status = 'scheduled' AND starts_at > now()`,
@@ -314,52 +331,94 @@ export class ClassesService {
       );
       await client.query('UPDATE class_members SET left_at = now() WHERE class_id = $1 AND left_at IS NULL', [classId]);
       await client.query('UPDATE classes SET archived_at = now() WHERE id = $1', [classId]);
+      return this.closeRequests(client, classId);
     });
+    await this.messages.closed(classId, told);
     return this.detail(teacherUserId, classId);
   }
 
   async addMember(teacherUserId: string, classId: string, studentId: string): Promise<TeacherClassDetailResponse> {
     await this.ownedClass(teacherUserId, classId);
-    await this.insertMember(this.db.pool, classId, studentId);
+    await this.db.transaction((client) => this.insertMember(client, classId, studentId));
+    await this.messages.added(classId, [studentId]);
     return this.detail(teacherUserId, classId);
   }
 
-  private async insertMember(query: Database['pool'] | PoolClient, classId: string, studentId: string) {
+  /** Adds a student inside the caller's transaction, and settles their requests for this service. */
+  async insertMember(client: PoolClient, classId: string, studentId: string) {
     try {
-      await query.query('INSERT INTO class_members (class_id, student_id) VALUES ($1, $2)', [classId, studentId]);
+      await client.query('INSERT INTO class_members (class_id, student_id) VALUES ($1, $2)', [classId, studentId]);
     } catch (error) {
       const known = memberError[(error as { constraint?: string }).constraint ?? ''];
       if (known) throw new ConflictException({ error: known });
       if ((error as { code?: string }).code === '23503') throw new NotFoundException({ error: { code: 'STUDENT_NOT_FOUND', message: 'Student not found.' } });
       throw error;
     }
+    await client.query(
+      `UPDATE class_requests SET status = CASE WHEN class_requests.class_id = $1 THEN 'accepted' ELSE 'cancelled' END, resolved_at = now()
+       FROM classes other, classes joined
+       WHERE other.id = class_requests.class_id AND joined.id = $1 AND class_requests.student_id = $2 AND class_requests.status = 'pending'
+         AND other.track = joined.track AND other.service_id IS NOT DISTINCT FROM joined.service_id`, [classId, studentId],
+    );
+  }
+
+  /** Cancels the pending requests of a class that changed or closed, and returns who to tell. */
+  private async closeRequests(client: PoolClient, classId: string) {
+    const closed = await client.query<{ student_id: string }>(
+      "UPDATE class_requests SET status = 'cancelled', resolved_at = now() WHERE class_id = $1 AND status = 'pending' RETURNING student_id", [classId],
+    );
+    return closed.rows.map((request) => request.student_id);
+  }
+
+  /** The level shown to students, and whether they can ask to join. */
+  async setEnrolment(teacherUserId: string, classId: string, input: ClassEnrolmentInput): Promise<TeacherClassDetailResponse> {
+    const row = await this.ownedClass(teacherUserId, classId);
+    if (row.archived_at) throw new ConflictException({ error: memberError.class_members_open_class! });
+    if (input.level && row.track !== 'training') throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'School support classes use the school level.' } });
+    if (input.openToRequests && row.format !== 'group') throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Only a group can be open to requests.' } });
+    const told = await this.db.transaction(async (client) => {
+      await client.query('UPDATE classes SET level = $2, open_to_requests = $3 WHERE id = $1', [classId, input.level, input.openToRequests]);
+      return input.openToRequests ? [] : this.closeRequests(client, classId);
+    });
+    await this.messages.closed(classId, told);
+    return this.detail(teacherUserId, classId);
   }
 
   /**
-   * Sets the service of an English course class that has none yet, or has no student.
-   * Students already in the class get this service in their choices: they are being taught it.
+   * Sets or corrects the service of an English course class. Its students stay, and get the new
+   * service in their choices. The old one is removed only if it came from this class: a service
+   * the student chose themself is kept, and they wait for a class again.
    */
   async setService(teacherUserId: string, classId: string, serviceId: string): Promise<TeacherClassDetailResponse> {
     const row = await this.ownedClass(teacherUserId, classId);
     if (row.track !== 'training') throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'School support classes have no service.' } });
     if (row.archived_at) throw new ConflictException({ error: memberError.class_members_open_class! });
     await this.services.assertOffered(serviceId, row.format);
-    await this.db.transaction(async (client) => {
+    const told = await this.db.transaction(async (client) => {
       const locked = await client.query<{ service_id: string | null }>('SELECT service_id FROM classes WHERE id = $1 FOR UPDATE', [classId]);
       const members = await client.query<{ student_id: string }>('SELECT student_id FROM class_members WHERE class_id = $1 AND left_at IS NULL', [classId]);
       const ids = members.rows.map((member) => member.student_id);
-      if (locked.rows[0]?.service_id && ids.length) {
-        throw new ConflictException({ error: { code: 'CLASS_SERVICE_LOCKED', message: 'This class already has students for its service. Create another class for a different service.' } });
-      }
-      const elsewhere = await client.query(
-        `SELECT 1 FROM class_members JOIN classes ON classes.id = class_members.class_id
-         WHERE class_members.student_id = ANY($1::uuid[]) AND class_members.left_at IS NULL AND classes.id <> $2 AND classes.service_id = $3 LIMIT 1`,
+      const previous = locked.rows[0]?.service_id ?? null;
+      if (previous === serviceId) return [];
+      // Same lock and order as adding members, so no other class can take these students meanwhile.
+      await client.query('SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE', [ids]);
+      const elsewhere = await client.query<{ name: string }>(
+        `SELECT ${studentName} AS name FROM class_members JOIN classes ON classes.id = class_members.class_id JOIN users ON users.id = class_members.student_id
+         WHERE class_members.student_id = ANY($1::uuid[]) AND class_members.left_at IS NULL AND classes.id <> $2 AND classes.service_id = $3 ORDER BY name`,
         [ids, classId, serviceId],
       );
-      if (elsewhere.rowCount) throw new ConflictException({ error: { code: 'STUDENT_ALREADY_IN_CLASS', message: 'A student of this class is already in another class for this service.' } });
+      if (elsewhere.rowCount) {
+        const names = elsewhere.rows.map((student) => student.name).join(', ');
+        throw new ConflictException({ error: { code: 'STUDENT_ALREADY_IN_CLASS', message: `Already in another class for this service: ${names}. Remove them from one of the two classes first.` } });
+      }
       await client.query('UPDATE classes SET service_id = $2 WHERE id = $1', [classId, serviceId]);
-      await client.query('INSERT INTO student_services (student_id, service_id) SELECT unnest($1::uuid[]), $2 ON CONFLICT DO NOTHING', [ids, serviceId]);
+      await client.query('DELETE FROM student_services WHERE added_by_class_id = $1 AND service_id = $2', [classId, previous]);
+      await client.query('INSERT INTO student_services (student_id, service_id, added_by_class_id) SELECT unnest($1::uuid[]), $2, $3 ON CONFLICT DO NOTHING', [ids, serviceId, classId]);
+      await this.credits.moveClass(client, classId, ids);
+      // They asked for the previous service.
+      return this.closeRequests(client, classId);
     });
+    await this.messages.closed(classId, told);
     return this.detail(teacherUserId, classId);
   }
 

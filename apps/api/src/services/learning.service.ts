@@ -2,12 +2,14 @@ import { BadRequestException, ConflictException, Inject, Injectable } from '@nes
 import type { PoolClient } from 'pg';
 import type { ApiError, ClassFormat, LearningChoiceInput, LearningChoiceResponse, LearningOptionsResponse, SchoolStage, StudentTrack } from '@yassmine/shared';
 import { Database } from '../db/database';
+import { ClassMessagesService } from '../classes/class-messages.service';
 import { ServicesService } from './services.service';
 
 /** What a student wants to learn: the track, then a school level, or a format and one or more services. */
 @Injectable()
 export class LearningService {
-  constructor(@Inject(Database) private readonly db: Database, @Inject(ServicesService) private readonly services: ServicesService) {}
+  constructor(@Inject(Database) private readonly db: Database, @Inject(ServicesService) private readonly services: ServicesService,
+    @Inject(ClassMessagesService) private readonly messages: ClassMessagesService) {}
 
   /** The active services and the current prices, for students and guardians. */
   async options(): Promise<LearningOptionsResponse> {
@@ -32,11 +34,16 @@ export class LearningService {
     return { track: row?.track ?? null, schoolStage: row?.school_stage ?? null, preferredFormat: row?.preferred_format ?? null, services: services.rows };
   }
 
-  /** Saves the choice inside the caller's transaction. */
-  async save(client: PoolClient, studentId: string, input: LearningChoiceInput) {
+  /**
+   * Saves the choice inside the caller's transaction. Returns the services that are new for the
+   * student (none for school support), or null when nothing new is wanted: the caller passes it to
+   * `tellTeacher` once the transaction is committed.
+   */
+  async save(client: PoolClient, studentId: string, input: LearningChoiceInput): Promise<string[] | null> {
     const training = input.track === 'training';
-    const current = await client.query<{ track: StudentTrack | null; in_class: boolean }>(
-      `SELECT track::text AS track,
+    const current = await client.query<{ track: StudentTrack | null; school_stage: SchoolStage | null; preferred_format: ClassFormat | null; services: string[]; in_class: boolean }>(
+      `SELECT track::text AS track, school_stage::text AS school_stage, preferred_format::text AS preferred_format,
+              ARRAY(SELECT service_id FROM student_services WHERE student_id = users.id) AS services,
               EXISTS (SELECT 1 FROM class_members WHERE student_id = users.id AND left_at IS NULL) AS in_class
        FROM users WHERE id = $1 FOR UPDATE`, [studentId],
     );
@@ -70,10 +77,26 @@ export class LearningService {
       [studentId, input.track, training ? null : input.schoolStage, training ? input.preferredFormat : null]);
     await client.query('DELETE FROM student_services WHERE student_id = $1 AND service_id <> ALL($2::uuid[])', [studentId, serviceIds]);
     await client.query('INSERT INTO student_services (student_id, service_id) SELECT $1, unnest($2::uuid[]) ON CONFLICT DO NOTHING', [studentId, serviceIds]);
+    // A request for a group that no longer matches the choice would only confuse the teacher.
+    await client.query(
+      `UPDATE class_requests SET status = 'cancelled', resolved_at = now() FROM classes
+       WHERE classes.id = class_requests.class_id AND class_requests.student_id = $1 AND class_requests.status = 'pending'
+         AND NOT CASE WHEN $2 = 'support' THEN classes.track = 'support' AND classes.school_stage::text = $3
+                      ELSE classes.track = 'training' AND classes.format::text = $4 AND classes.service_id = ANY($5::uuid[]) END`,
+      [studentId, input.track, input.schoolStage ?? null, input.preferredFormat ?? null, serviceIds],
+    );
+    if (!training) return row?.track !== 'support' || (row.school_stage !== input.schoolStage && !row.in_class) ? [] : null;
+    const added = row?.preferred_format === input.preferredFormat ? serviceIds.filter((id) => !row!.services.includes(id)) : serviceIds;
+    return added.length ? added : null;
+  }
+
+  /** Call after the transaction of `save`, with what it returned. */
+  async tellTeacher(studentId: string, added: string[] | null) {
+    if (added) await this.messages.waiting(studentId, added);
   }
 
   async update(studentId: string, input: LearningChoiceInput) {
-    await this.db.transaction((client) => this.save(client, studentId, input));
+    await this.tellTeacher(studentId, await this.db.transaction((client) => this.save(client, studentId, input)));
     return this.choice(studentId);
   }
 }
