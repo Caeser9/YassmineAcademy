@@ -16,14 +16,14 @@ import { LessonController } from './lesson/lesson.controller';
 import { LessonService } from './lesson/lesson.service';
 import { NotificationsController } from './notifications/notifications.controller';
 import { NotificationsService } from './notifications/notifications.service';
-import { GuardianController } from './guardian/guardian.controller';
-import { GuardianService } from './guardian/guardian.service';
 import { ClassesService } from './classes/classes.service';
 import { ClassMessagesService } from './classes/class-messages.service';
 import { GroupsService } from './classes/groups.service';
 import { GroupsController } from './classes/groups.controller';
 import { CreditsService } from './credits/credits.service';
 import { CreditsController } from './credits/credits.controller';
+import { PaymentsService } from './payments/payments.service';
+import { PaymentsController } from './payments/payments.controller';
 import { GoogleMeetService } from './google/google-meet.service';
 import { GoogleController } from './google/google.controller';
 import { ServicesService } from './services/services.service';
@@ -37,7 +37,7 @@ const ttl = Number(process.env.SIGNUP_RATE_WINDOW_MS ?? 60_000);
 
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl, limit }])],
-  controllers: [AuthController, DashboardController, OnboardingController, TeacherController, LessonController, NotificationsController, GuardianController, TeacherClassesController, CourseController, GoogleController, TeacherServicesController, LearningController, GroupsController, CreditsController],
-  providers: [AuthService, AuditService, EmailService, DashboardService, OnboardingService, TeacherScheduleService, LessonService, NotificationsService, GuardianService, ClassesService, ClassMessagesService, GroupsService, CreditsService, ServicesService, LearningService, GoogleMeetService, Database, { provide: APP_GUARD, useClass: ThrottlerGuard }],
+  controllers: [AuthController, DashboardController, OnboardingController, TeacherController, LessonController, NotificationsController, TeacherClassesController, CourseController, GoogleController, TeacherServicesController, LearningController, GroupsController, CreditsController, PaymentsController],
+  providers: [AuthService, AuditService, EmailService, DashboardService, OnboardingService, TeacherScheduleService, LessonService, NotificationsService, ClassesService, ClassMessagesService, GroupsService, CreditsService, PaymentsService, ServicesService, LearningService, GoogleMeetService, Database, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}

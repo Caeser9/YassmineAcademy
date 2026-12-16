@@ -3,12 +3,12 @@ import { lessonJoinWindow, LESSON_JOIN_LEAD_MINUTES, type HomeworkCreateInput, t
 import { Database } from '../db/database';
 import { EmailService } from '../auth/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { GuardianService } from '../guardian/guardian.service';
+import { ClassMessagesService } from '../classes/class-messages.service';
 import { CreditsService } from '../credits/credits.service';
 import { GoogleMeetService } from '../google/google-meet.service';
 import { LESSON_CONTACT_EMAIL, LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, lessonAudienceIncludes } from './lesson.queries';
 
-type Account = { id: string; role: 'student' | 'teacher' | 'admin' | 'guardian' };
+type Account = { id: string; role: 'student' | 'teacher' | 'admin' };
 type LessonRow = {
   id: string; teacher_id: string; starts_at: Date; ends_at: Date; status: LessonStatus; kind: LessonKind;
   level: LessonDetailResponse['level']; goal: string; time_zone: string; cancellation_notice_hours: number;
@@ -26,9 +26,9 @@ export class LessonService {
     @Inject(Database) private readonly db: Database,
     @Inject(EmailService) private readonly email: EmailService,
     @Inject(NotificationsService) private readonly notifications: NotificationsService,
-    @Inject(GuardianService) private readonly guardians: GuardianService,
     @Inject(GoogleMeetService) private readonly google: GoogleMeetService,
     @Inject(CreditsService) private readonly credits: CreditsService,
+    @Inject(ClassMessagesService) private readonly messages: ClassMessagesService,
   ) {}
 
   private async lessonRow(lessonId: string): Promise<LessonRow> {
@@ -78,11 +78,6 @@ export class LessonService {
   private async assertAccess(lesson: LessonRow, account: Account) {
     if (account.role === 'teacher' && await this.isTeacherOwner(lesson.id, account.id)) return;
     if (account.role === 'student' && await this.audience(lesson.id, account.id)) return;
-    if (account.role === 'guardian') {
-      for (const studentId of await this.classAttendees(lesson)) {
-        if (await this.guardians.canView(account.id, studentId)) return;
-      }
-    }
     throw new ForbiddenException({ error: { code: 'LESSON_ACCESS_DENIED', message: 'You do not have access to this lesson.' } });
   }
 
@@ -130,23 +125,22 @@ export class LessonService {
     }
     await this.assertAccess(lesson, account);
     const isTeacher = account.role === 'teacher';
-    const isGuardian = account.role === 'guardian';
-    // Guardians see the schedule only, not learning materials or notes (ADR 0001).
-    const materials = isGuardian ? { homework: [], vocabulary: [] } : await this.materials(lessonId, isTeacher ? null : account.id);
+    const materials = await this.materials(lessonId, isTeacher ? null : account.id);
     // Class sessions affect the whole group: only the teacher cancels them.
     const canCancel = lesson.status === 'scheduled' && (isTeacher || (!lesson.class_id && Date.now() <= this.cancellationDeadline(lesson)));
-    // Students and guardians get the meeting link only from 5 minutes before the start until the end.
+    // Students get the meeting link only from 5 minutes before the start until the end.
     const join = lessonJoinWindow(lesson.starts_at, lesson.ends_at);
-    const videoUrl = isTeacher || (join.open && lesson.status === 'scheduled') ? lesson.video_url : null;
+        const paymentRequired = account.role === 'student' && lesson.status === 'scheduled' && !join.ended && (await this.credits.withoutCredit(lessonId, [account.id])).length > 0;
+    const videoUrl = isTeacher || (join.open && lesson.status === 'scheduled' && !paymentRequired) ? lesson.video_url : null;
     const waitsForTeacher = !lesson.video_url && lesson.status === 'scheduled' && await this.google.creationMode(lesson.teacher_id) === 'manual';
     return {
       id: lesson.id, startsAt: lesson.starts_at.toISOString(), endsAt: lesson.ends_at.toISOString(), status: lesson.status, kind: lesson.kind,
       level: lesson.level, goal: lesson.goal, teacherTimeZone: lesson.time_zone, videoUrl, joinOpensAt: join.opensAt.toISOString(), waitsForTeacher, classId: lesson.class_id,
-      sharedNotes: isGuardian ? null : lesson.shared_notes,
+      sharedNotes: lesson.shared_notes,
       className: lesson.class_name,
       ...(isTeacher ? { privateNotes: lesson.private_notes, studentsNotifiedAt: lesson.students_notified_at?.toISOString() ?? null } : {}),
       ...(isTeacher && lesson.student_id ? { student: { id: lesson.student_id, name: lesson.student_name ?? lesson.contact_email ?? 'Student', email: lesson.contact_email ?? '' } } : {}),
-      ...(account.role === 'student' && lesson.class_id ? { absence: await this.credits.absence(lessonId, account.id) } : {}),
+      ...(account.role === 'student' && lesson.class_id ? { absence: await this.credits.absence(lessonId, account.id), paymentRequired } : {}),
       ...materials, canCancel,
     };
   }
@@ -191,7 +185,7 @@ export class LessonService {
     if (!claimed.rowCount) {
       return {
         success: true, meetUrl, emailSent: false, notified: false, notifiedAt: lesson.students_notified_at?.toISOString() ?? null,
-        message: 'Meeting reopened. Your students were already notified.',
+        message: 'Meeting reopened. Your students were already notified.', withoutCredit: 0,
       };
     }
     try {
@@ -258,19 +252,16 @@ export class LessonService {
       }
     }
 
-    // Every attending student is notified. Emails go to the student's address, or to the
-    // guardians of a child profile (whose address is synthetic); a trial goes to its contact.
+    // Every attending student is notified, by email too; a trial goes to its contact.
     // Students who said they will be absent are not called to the meeting.
     const away = await this.db.pool.query<{ student_id: string }>('SELECT student_id FROM lesson_attendance WHERE lesson_id = $1 AND announced_at IS NOT NULL', [lessonId]);
-    const attendees = (await this.classAttendees(lesson)).filter((studentId) => !away.rows.some((row) => row.student_id === studentId));
-    const contacts = await this.db.pool.query<{ id: string; name: string; email: string | null; guardian_emails: string[] }>(
-      `SELECT users.id, COALESCE(users.display_name, users.first_name, 'Student') AS name,
-              CASE WHEN users.email LIKE '%@yassmine.invalid' THEN NULL ELSE users.email END AS email,
-              ARRAY(SELECT guardian.email FROM student_guardians
-                    JOIN users guardian ON guardian.id = student_guardians.guardian_id
-                    WHERE student_guardians.student_id = users.id AND student_guardians.status = 'active') AS guardian_emails
-       FROM users WHERE users.id = ANY($1::uuid[])`,
-      [attendees],
+    const expected = (await this.classAttendees(lesson)).filter((studentId) => !away.rows.some((row) => row.student_id === studentId));
+    // The link never goes to a student without credit: they are told to pay instead.
+    const withoutCredit = await this.credits.withoutCredit(lessonId, expected);
+    const attendees = expected.filter((studentId) => !withoutCredit.includes(studentId));
+    await this.messages.lockedOut(lessonId, withoutCredit);
+    const contacts = await this.db.pool.query<{ id: string; name: string; email: string }>(
+      "SELECT id, COALESCE(display_name, first_name, 'Student') AS name, email FROM users WHERE id = ANY($1::uuid[])", [attendees],
     );
 
     let notificationId: string | undefined;
@@ -285,10 +276,8 @@ export class LessonService {
         linkUrl: meetUrl,
       });
       notificationId ??= created;
-      const recipients = !lesson.class_id && lesson.contact_email ? [lesson.contact_email] : contact.email ? [contact.email] : contact.guardian_emails;
-      for (const recipient of new Set(recipients)) {
-        emailSent = await this.email.sendGoogleMeetNotification(recipient, contact.name, meetUrl, lesson.starts_at, lesson.time_zone, teacherName) || emailSent;
-      }
+      const recipient = !lesson.class_id && lesson.contact_email ? lesson.contact_email : contact.email;
+      emailSent = await this.email.sendGoogleMeetNotification(recipient, contact.name, meetUrl, lesson.starts_at, lesson.time_zone, teacherName) || emailSent;
     }
     if (!contacts.rowCount && lesson.contact_email) {
       emailSent = await this.email.sendGoogleMeetNotification(lesson.contact_email, lesson.contact_email.split('@')[0] || 'Student', meetUrl, lesson.starts_at, lesson.time_zone, teacherName);
@@ -301,6 +290,7 @@ export class LessonService {
       notificationId,
       notified: true,
       notifiedAt: notifiedAt.toISOString(),
+      withoutCredit: withoutCredit.length,
       message: emailSent
         ? 'Réunion Google Meet lancée avec succès ! L\'élève a reçu un email et une notification.'
         : 'Réunion Google Meet lancée avec succès ! La notification a été enregistrée sur le tableau de bord.',
@@ -348,9 +338,6 @@ export class LessonService {
   async cancel(lessonId: string, account: Account) {
     const lesson = await this.lessonRow(lessonId);
     await this.assertAccess(lesson, account);
-    if (account.role === 'guardian' && (!lesson.student_id || !await this.guardians.canManage(account.id, lesson.student_id))) {
-      throw new ForbiddenException({ error: { code: 'GUARDIAN_MANAGEMENT_DENIED', message: 'You can view this student but only the student manages their account.' } });
-    }
     if (lesson.status !== 'scheduled') throw new ConflictException({ error: { code: 'LESSON_NOT_SCHEDULED', message: 'Only a scheduled lesson can be cancelled.' } });
     if (lesson.class_id && account.role !== 'teacher') {
       throw new ForbiddenException({ error: { code: 'CLASS_SESSION_TEACHER_ONLY', message: 'Class sessions can only be cancelled by the teacher.' } });
@@ -359,7 +346,7 @@ export class LessonService {
     if (account.role !== 'teacher' && late) {
       throw new ConflictException({ error: { code: 'CANCELLATION_DEADLINE_PASSED', message: `This lesson can no longer be cancelled online within ${lesson.cancellation_notice_hours} hours of its start.` } });
     }
-    const cancelledBy = account.role === 'teacher' ? 'teacher' : account.role === 'guardian' ? 'guardian' : 'student';
+    const cancelledBy = account.role === 'teacher' ? 'teacher' : 'student';
     await this.db.transaction(async (client) => {
       await this.credits.lock(client, lessonId);
       await client.query(

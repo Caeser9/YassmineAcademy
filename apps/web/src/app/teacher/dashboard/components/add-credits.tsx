@@ -3,10 +3,10 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { useRef, useState, type FormEvent } from 'react';
-import { formatDinars, type ApiError, type CreditBalance, type CreditBalancesResponse } from '@yassmine/shared';
+import { type ApiError, type CreditBalance, type CreditBalancesResponse } from '@yassmine/shared';
 import { creditKey, creditLabel } from '../../../components/credits-view';
 
-/** Adds the sessions a student paid, or removes some to fix a mistake. */
+/** Corrects a balance by hand, without a payment: a free session, or a mistake. */
 export function AddCredits({ apiBaseUrl, studentId, balances, onSaved }: { apiBaseUrl: string; studentId: string; balances: CreditBalance[]; onSaved: (balances: CreditBalance[]) => void }) {
   const [key, setKey] = useState('');
   const [mode, setMode] = useState<'add' | 'remove'>('add');
@@ -48,7 +48,7 @@ export function AddCredits({ apiBaseUrl, studentId, balances, onSaved }: { apiBa
 
   if (!balances.length) return null;
   return <form className="class-form credit-form" onSubmit={(event) => void save(event)}>
-    <h3>Add or remove sessions</h3>
+    <p className="teacher-muted">For a free session or a mistake. It creates no payment and no receipt.</p>
     <div className="class-form-row">
       <label>For<select required value={target ? creditKey(target) : ''} onChange={(event) => { edited(); setKey(event.target.value); }}>
         <option value="">Choose…</option>
@@ -57,8 +57,7 @@ export function AddCredits({ apiBaseUrl, studentId, balances, onSaved }: { apiBa
       <label>Action<select value={mode} onChange={(event) => { edited(); setMode(event.target.value as typeof mode); }}><option value="add">Add</option><option value="remove">Remove</option></select></label>
       <label>Sessions<input type="number" required min={1} max={100} value={count} onChange={(event) => { edited(); setCount(event.target.value); }} /></label>
     </div>
-    <label>Note (optional)<small>The family can see it.</small><input maxLength={300} value={note} placeholder="e.g. Cash, 15 December" onChange={(event) => { edited(); setNote(event.target.value); }} /></label>
-    {mode === 'add' && target?.priceMillimes && sessions > 0 ? <p className="teacher-muted">{sessions} × {formatDinars(target.priceMillimes)} = <strong>{formatDinars(sessions * target.priceMillimes)}</strong></p> : null}
+    <label>Note (optional)<small>The family can see it.</small><input maxLength={300} value={note} placeholder="e.g. Free session" onChange={(event) => { edited(); setNote(event.target.value); }} /></label>
     {notice ? <p className={`class-notice ${notice.ok ? 'class-notice-success' : 'class-notice-error'}`} role={notice.ok ? 'status' : 'alert'}>{notice.text}</p> : null}
     <div><button className="register-button compact" type="submit" disabled={busy || !target || sessions < 1}>{busy ? 'Saving…' : mode === 'add' ? 'Add sessions' : 'Remove sessions'}</button></div>
   </form>;

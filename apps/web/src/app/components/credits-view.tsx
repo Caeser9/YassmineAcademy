@@ -22,13 +22,14 @@ export function balanceText(item: Pick<CreditBalance, 'balance' | 'priceMillimes
 export const balanceTone = (balance: number) => balance < 0 ? 'credit-owed' : balance <= 1 ? 'credit-low' : 'credit-good';
 
 function entryTitle(entry: CreditEntry) {
+  if (entry.kind === 'payment') return entry.sessions > 0 ? 'Payment confirmed' : 'Payment cancelled';
   if (entry.kind === 'session') return entry.sessions < 0 ? `Session: ${entry.className ?? 'class'}` : `Session given back: ${entry.className ?? 'class'}`;
   return entry.sessions > 0 ? 'Sessions added by the teacher' : 'Sessions removed by the teacher';
 }
 
 /**
- * Sessions left for each service, and the history. `path` is `/learning`, `/guardian/students/:id`
- * or `/teacher/students/:id`; `children` adds the teacher's form.
+ * Sessions left for each service, and the history. `path` is `/learning` or
+ * `/teacher/students/:id`; `children` adds the teacher's form.
  */
 export function CreditsView({ path, timeZone, children }: {
   path: string; timeZone: string; children?: (balances: CreditBalance[], onSaved: (balances: CreditBalance[]) => void) => ReactNode;
@@ -64,7 +65,7 @@ export function CreditsView({ path, timeZone, children }: {
       <p className="dashboard-card-label">History</p>
       <h2 id="credit-history-title">Credits added and used</h2>
       <ListToolbar list={list} placeholder="Class, service or note">
-        <FilterSelect label="Show" value={list.filters.kind} options={[['all', 'Everything'], ['added', 'Added by the teacher'], ['session', 'Sessions']]} onChange={(value) => list.setFilter('kind', value)} />
+        <FilterSelect label="Show" value={list.filters.kind} options={[['all', 'Everything'], ['added', 'Payments and corrections'], ['session', 'Sessions']]} onChange={(value) => list.setFilter('kind', value)} />
       </ListToolbar>
       {error ? <p className="class-notice class-notice-error" role="alert">{error}</p> : null}
       <ListSummary list={list} noun="line" />

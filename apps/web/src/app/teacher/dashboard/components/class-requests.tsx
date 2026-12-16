@@ -9,8 +9,8 @@ import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClien
 import { levelLabels } from '../../../components/track-fields';
 import { formatTeacherDate } from './teacher-dashboard-provider';
 
-/** Students asking to join a group. Nothing is shown while there is no request. */
-export function ClassRequests({ apiBaseUrl, timeZone, onAccepted }: { apiBaseUrl: string; timeZone: string; onAccepted?: () => void }) {
+/** Students asking to join a group. Without a request, nothing is shown unless `showEmpty` is set. */
+export function ClassRequests({ apiBaseUrl, timeZone, showEmpty = false, onAccepted }: { apiBaseUrl: string; timeZone: string; showEmpty?: boolean; onAccepted?: () => void }) {
   const url = `${apiBaseUrl}/v1/teacher/class-requests`;
   const [requests, setRequests] = useState<ClassRequestView[] | null>(null);
   const [busy, setBusy] = useState('');
@@ -49,7 +49,7 @@ export function ClassRequests({ apiBaseUrl, timeZone, onAccepted }: { apiBaseUrl
     pageSize: 5,
   });
 
-  if (!notice && !requests?.length) return null;
+  if (!notice && !requests?.length && !(showEmpty && requests)) return null;
   return <section className="dashboard-section class-panel" aria-labelledby="class-requests-title">
     <p className="dashboard-card-label">To answer</p>
     <h2 id="class-requests-title">Requests to join a group</h2>
@@ -70,7 +70,8 @@ export function ClassRequests({ apiBaseUrl, timeZone, onAccepted }: { apiBaseUrl
         <a className="text-button" href={`/teacher/dashboard/students/${request.student.id}`} aria-label={`View the profile of ${request.student.name}`}>View profile</a>
         <button className="link-button danger" type="button" disabled={Boolean(busy)} onClick={() => void answer(request, 'decline')} aria-label={`Decline ${request.student.name}`}>Decline</button>
       </div>
-    </li>)}</ul> : requests?.length ? <ListEmpty list={list} title="No request" text="" /> : null}
+    </li>)}</ul> : requests?.length ? <ListEmpty list={list} title="No request" text="" />
+      : requests && showEmpty ? <p className="teacher-muted">No request to answer. Students can ask to join the groups marked “Open to requests”.</p> : null}
     <Pagination list={list} label="Request pages" />
   </section>;
 }

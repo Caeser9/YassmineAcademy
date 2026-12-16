@@ -8,7 +8,6 @@ import {
 } from '@yassmine/shared';
 import { AuthService } from '../auth/auth.service';
 import { parseListQuery } from '../common/list-query';
-import { GuardianService } from '../guardian/guardian.service';
 import { CreditsService } from './credits.service';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -26,17 +25,16 @@ function parse<T>(schema: ZodType<T, ZodTypeDef, unknown>, body: unknown, messag
 
 const reasonTooLong = 'The reason is too long.';
 
-/** Credits and absences, for a student (`/learning`, `/lessons`), a guardian's child, and the teacher. */
+/** Credits and absences, for a student (`/learning`, `/lessons`) and the teacher. */
 @Controller()
 @SkipThrottle()
 export class CreditsController {
   constructor(
     @Inject(AuthService) private readonly auth: AuthService,
-    @Inject(GuardianService) private readonly guardians: GuardianService,
     @Inject(CreditsService) private readonly credits: CreditsService,
   ) {}
 
-  private account(request: Request, role: 'student' | 'guardian' | 'teacher') {
+  private account(request: Request, role: 'student' | 'teacher') {
     const account = this.auth.accountFromRequest(request);
     if (!account || account.role !== role) throw new UnauthorizedException({ error: { code: 'AUTHENTICATION_REQUIRED', message: 'Sign in to continue.' } } satisfies ApiError);
     return account.id;
@@ -57,43 +55,12 @@ export class CreditsController {
   @Post('lessons/:lessonId/absence')
   @HttpCode(200)
   async absent(@Req() request: Request, @Param('lessonId') lessonId: string, @Body() body: unknown): Promise<LessonAbsence> {
-    const studentId = this.account(request, 'student');
-    return this.credits.setAbsence(id(lessonId), studentId, studentId, true, parse(absenceSchema, body, reasonTooLong).reason);
+    return this.credits.setAbsence(id(lessonId), this.account(request, 'student'), true, parse(absenceSchema, body, reasonTooLong).reason);
   }
 
   @Delete('lessons/:lessonId/absence')
   async present(@Req() request: Request, @Param('lessonId') lessonId: string): Promise<LessonAbsence> {
-    const studentId = this.account(request, 'student');
-    return this.credits.setAbsence(id(lessonId), studentId, studentId, false, null);
-  }
-
-  // ---------- guardian ----------
-
-  @Get('guardian/students/:studentId/credits')
-  async child(@Req() request: Request, @Param('studentId') studentId: string): Promise<CreditBalancesResponse> {
-    await this.guardians.assertView(this.account(request, 'guardian'), id(studentId));
-    return { balances: await this.credits.balances(studentId) };
-  }
-
-  @Get('guardian/students/:studentId/credits/entries')
-  async childEntries(@Req() request: Request, @Param('studentId') studentId: string, @Query() query: Record<string, unknown>): Promise<CreditEntryListResponse> {
-    await this.guardians.assertView(this.account(request, 'guardian'), id(studentId));
-    return this.credits.entries(studentId, parseListQuery(creditEntryListQuerySchema, query));
-  }
-
-  @Post('guardian/students/:studentId/lessons/:lessonId/absence')
-  @HttpCode(200)
-  async childAbsent(@Req() request: Request, @Param('studentId') studentId: string, @Param('lessonId') lessonId: string, @Body() body: unknown): Promise<LessonAbsence> {
-    const guardianId = this.account(request, 'guardian');
-    await this.guardians.assertManage(guardianId, id(studentId));
-    return this.credits.setAbsence(id(lessonId), studentId, guardianId, true, parse(absenceSchema, body, reasonTooLong).reason);
-  }
-
-  @Delete('guardian/students/:studentId/lessons/:lessonId/absence')
-  async childPresent(@Req() request: Request, @Param('studentId') studentId: string, @Param('lessonId') lessonId: string): Promise<LessonAbsence> {
-    const guardianId = this.account(request, 'guardian');
-    await this.guardians.assertManage(guardianId, id(studentId));
-    return this.credits.setAbsence(id(lessonId), studentId, guardianId, false, null);
+    return this.credits.setAbsence(id(lessonId), this.account(request, 'student'), false, null);
   }
 
   // ---------- teacher ----------

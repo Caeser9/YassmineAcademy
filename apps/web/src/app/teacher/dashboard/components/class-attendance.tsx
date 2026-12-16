@@ -50,9 +50,11 @@ export function ClassAttendance({ apiBaseUrl, lessonId, finished, cancelled, tim
       <div>
         <strong><a href={`/teacher/dashboard/students/${student.id}`}>{student.name}</a></strong>
         {student.absence ? <span>Absence announced {formatTeacherDate(student.absence.announcedAt, timeZone)} ({student.absence.late ? 'too late' : 'in time'}){student.absence.reason ? `: “${student.absence.reason}”` : ''}</span> : null}
+        {student.withoutCredit ? <span className="credit-balance credit-owed">{finished ? 'No credit: could not join' : 'No credit left: cannot join'}</span> : student.joinAllowed ? <span className="credit-balance credit-low">Allowed to join without credit</span> : null}
         {counts ? <span className={`credit-balance ${student.counted ? 'credit-used' : 'credit-good'}`}>{student.counted ? (finished ? '1 credit used' : 'Will use 1 credit') : 'Not counted'}</span> : null}
       </div>
       {cancelled ? null : <div className="attendance-fields">
+        {!finished && (student.withoutCredit || student.joinAllowed) ? <button className="text-button" type="button" disabled={Boolean(busy)} onClick={() => void save(student, { joinAllowed: !student.joinAllowed })} aria-label={`${student.joinAllowed ? 'Stop allowing' : 'Let'} ${student.name} ${student.joinAllowed ? 'to join' : 'join this session'}`}>{student.joinAllowed ? 'Remove the permission' : 'Let them join'}</button> : null}
         {finished ? <label>Attendance<select disabled={Boolean(busy)} value={choice(student.attended)} onChange={(event) => void save(student, { attended: parse(event.target.value) })}>
           <option value="">Not recorded</option><option value="yes">Present</option><option value="no">Absent</option>
         </select></label> : null}

@@ -32,7 +32,7 @@ export default function TeacherCreditsPage() {
   const amount = owed.reduce((sum, row) => sum - row.balance * (row.priceMillimes ?? 0), 0);
 
   return <>
-    <section className="dashboard-hero"><p className="home-eyebrow">Credits</p><h1>Sessions left for each student.</h1><p>One session uses one credit when it ends. Open a student to add the sessions they paid.</p></section>
+    <section className="dashboard-hero"><p className="home-eyebrow">Credits</p><h1>Sessions left for each student.</h1><p>One session uses one credit when it ends. Open a student to record a payment.</p></section>
     <section className="dashboard-section" aria-label="Student credits">
       {failed ? <p className="class-notice class-notice-error" role="alert">The credits could not be loaded. Refresh the page.</p> : !rows ? <p role="status">Loading the credits…</p> : <>
         {owed.length ? <p className="class-notice class-notice-warning">{owed.reduce((sum, row) => sum - row.balance, 0)} session(s) to pay, about {formatDinars(amount)} at the current prices.</p> : null}
@@ -44,7 +44,7 @@ export default function TeacherCreditsPage() {
         {pageItems.length ? <ul className="teacher-lesson-list">{pageItems.map((row) => <li key={`${row.student.id}-${creditKey(row)}`}>
           <div><strong><a href={`/teacher/dashboard/students/${row.student.id}#credits`}>{row.student.name}</a></strong><span>{creditLabel(row)}{row.inClass ? '' : ' · not in a class now'}</span></div>
           <span className={`credit-balance ${balanceTone(row.balance)}`}>{balanceText(row)}</span>
-          <a className="text-button" href={`/teacher/dashboard/students/${row.student.id}#credits`} aria-label={`Add sessions for ${row.student.name}`}>Add sessions</a>
+          <a className="text-button" href={`/teacher/dashboard/students/${row.student.id}#credits`} aria-label={`Record a payment for ${row.student.name}`}>Record a payment</a>
         </li>)}</ul> : <ListEmpty list={list} title="No balance yet" text="Students appear here once they are in a class." />}
         <Pagination list={list} label="Credit pages" />
       </>}

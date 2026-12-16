@@ -36,7 +36,7 @@ export function AuthNavigation() {
   }
   return <>
     <span className="home-nav-status" title={user.email}>Signed in</span>
-    <a className="home-nav-cta" href={user.role === 'teacher' ? '/teacher/dashboard' : user.role === 'guardian' ? '/guardian/dashboard' : '/onboarding'}>Dashboard</a>
+    <a className="home-nav-cta" href={user.role === 'teacher' ? '/teacher/dashboard' : '/onboarding'}>Dashboard</a>
     <button className="home-nav-cta home-logout" type="button" onClick={() => void logout()}>Sign out</button>
   </>;
 }

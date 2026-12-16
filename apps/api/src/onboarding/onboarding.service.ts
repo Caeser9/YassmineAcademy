@@ -3,7 +3,7 @@ import type { LevelAssessmentInput, LevelAssessmentResponse, LevelTestQuestion, 
 import { Database } from '../db/database';
 import { LearningService } from '../services/learning.service';
 
-type StudentAccount = { id: string; email: string; role: 'student' | 'teacher' | 'admin' | 'guardian' };
+type StudentAccount = { id: string; email: string; role: 'student' | 'teacher' | 'admin' };
 
 const questions: Array<LevelTestQuestion & { correctAnswer: number }> = [
   { id: 'q1', prompt: 'Choose the correct sentence.', choices: ['She go to work every day.', 'She goes to work every day.', 'She going to work every day.', 'She gone to work every day.'], correctAnswer: 1 },
@@ -31,7 +31,6 @@ export class OnboardingService {
   constructor(@Inject(Database) private readonly db: Database, @Inject(LearningService) private readonly learning: LearningService) {}
 
   async status(account: StudentAccount): Promise<OnboardingStatusResponse> {
-    if (account.role === 'guardian') return { profileCompleted: true, assessmentCompleted: true, nextPath: '/guardian' };
     if (account.role !== 'student') return { profileCompleted: true, assessmentCompleted: true, nextPath: '/teacher/dashboard' };
     const result = await this.db.pool.query<{ profile_completed: boolean; needs_service: boolean; assessment_completed: boolean }>(
       // Students created before tracks existed go back to the profile step to choose one.

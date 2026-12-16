@@ -50,7 +50,7 @@ export function CandidatePicker({ url, query, max, selected, onChange }: {
       const checked = selected.includes(student.id);
       return <li key={student.id}><label className="candidate-option">
         <input type="checkbox" checked={checked} disabled={!checked && selected.length >= max} onChange={() => onChange(checked ? selected.filter((id) => id !== student.id) : [...selected, student.id])} />
-        <span><strong>{student.name}</strong><small>{candidateDetail(student)}{student.email ? ` · ${student.email}` : ' · child profile'}</small>{student.availability.length ? <small>Free: {availabilityText(student.availability)}</small> : null}</span>
+        <span><strong>{student.name}</strong><small>{candidateDetail(student)} · {student.email}</small>{student.availability.length ? <small>Free: {availabilityText(student.availability)}</small> : null}</span>
       </label></li>;
     })}</ul> : <ListEmpty list={list} title="No student" text="" />}
     <Pagination list={list} label="Waiting student pages" />

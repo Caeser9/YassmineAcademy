@@ -2,7 +2,7 @@
 
 ## Statut
 
-Accepté — implémenté dans la migration `011_guardians` et le module `apps/api/src/guardian`.
+Remplacé par l'[ADR 0004](0004-no-guardian-accounts.md) : le rôle parent a été supprimé (migration `026`).
 
 ## Contexte
 

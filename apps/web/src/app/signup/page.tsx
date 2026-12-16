@@ -2,14 +2,14 @@
 
 import Image from 'next/image';
 import { FormEvent, useEffect, useState } from 'react';
-import { signupSchema, supportedLocales, type ApiError, type SignupResponse } from '@yassmine/shared';
+import { isMinor, signupSchema, supportedLocales, type ApiError, type SignupResponse } from '@yassmine/shared';
 
 const months = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
-type FieldName = 'email' | 'password' | 'passwordConfirmation' | 'dateOfBirth' | 'termsAccepted';
+type FieldName = 'email' | 'password' | 'passwordConfirmation' | 'dateOfBirth' | 'parentName' | 'parentPhone' | 'termsAccepted';
 type SignupValues = {
   email: string;
   password: string;
@@ -17,13 +17,15 @@ type SignupValues = {
   birthMonth: string;
   birthDay: string;
   birthYear: string;
+  parentName: string;
+  parentPhone: string;
   termsAccepted: boolean;
   timeZone: string;
   locale: (typeof supportedLocales)[number];
 };
 
 const initialValues: SignupValues = {
-  email: '', password: '', passwordConfirmation: '', birthMonth: '', birthDay: '', birthYear: '',
+  email: '', password: '', passwordConfirmation: '', birthMonth: '', birthDay: '', birthYear: '', parentName: '', parentPhone: '',
   termsAccepted: false, timeZone: 'UTC', locale: 'en',
 };
 
@@ -45,18 +47,21 @@ export default function SignupPage() {
     }
   }, []);
 
+  const dateOfBirth = [values.birthYear.padStart(4, '0'), values.birthMonth.padStart(2, '0'), values.birthDay.padStart(2, '0')].join('-');
+  const minor = /^(19|20)\d{2}$/.test(values.birthYear) && Boolean(values.birthMonth) && /^\d{1,2}$/.test(values.birthDay) && isMinor(dateOfBirth);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isSubmitting) return;
     setFormError('');
     setSuccessMessage('');
 
-    const dateOfBirth = [values.birthYear.padStart(4, '0'), values.birthMonth.padStart(2, '0'), values.birthDay.padStart(2, '0')].join('-');
     const parsed = signupSchema.safeParse({
       email: values.email,
       password: values.password,
       passwordConfirmation: values.passwordConfirmation,
       dateOfBirth,
+      ...(minor ? { parentName: values.parentName, parentPhone: values.parentPhone } : {}),
       termsAccepted: values.termsAccepted,
       timeZone: values.timeZone,
       locale: values.locale,
@@ -132,6 +137,7 @@ export default function SignupPage() {
           <p className="signup-intro">
             You need a <a href="#account">YasmineAcademy account</a> to access our services.
             If you already have an account you can <a href="/login">sign in</a>.
+            Registering your child? Use your own email address and your child&apos;s date of birth.
           </p>
 
           {successMessage ? (
@@ -197,6 +203,20 @@ export default function SignupPage() {
                 {errors.dateOfBirth && <p className="field-error" id="birth-date-error">{errors.dateOfBirth}</p>}
               </fieldset>
 
+              {minor ? <>
+                <p className="date-help" role="status">This student is under 18. Tell us which parent the teacher can contact.</p>
+                <div className="form-field">
+                  <label htmlFor="parent-name">Parent&apos;s full name</label>
+                  <input id="parent-name" name="parentName" autoComplete="off" required maxLength={120} value={values.parentName} onChange={(event) => update('parentName', event.target.value)} aria-invalid={Boolean(errors.parentName)} aria-describedby={errors.parentName ? 'parent-name-error' : undefined} />
+                  {errors.parentName && <p className="field-error" id="parent-name-error">{errors.parentName}</p>}
+                </div>
+                <div className="form-field">
+                  <label htmlFor="parent-phone">Parent&apos;s phone number</label>
+                  <input id="parent-phone" name="parentPhone" type="tel" autoComplete="off" required maxLength={20} value={values.parentPhone} onChange={(event) => update('parentPhone', event.target.value)} aria-invalid={Boolean(errors.parentPhone)} aria-describedby={errors.parentPhone ? 'parent-phone-error' : undefined} />
+                  {errors.parentPhone && <p className="field-error" id="parent-phone-error">{errors.parentPhone}</p>}
+                </div>
+              </> : null}
+
               <label className="terms-check" htmlFor="terms">
                 <input id="terms" name="termsAccepted" type="checkbox" checked={values.termsAccepted} onChange={(event) => update('termsAccepted', event.target.checked)} aria-invalid={Boolean(errors.termsAccepted)} aria-describedby={errors.termsAccepted ? 'terms-error' : undefined} />
                 <span>I agree to the account registration <a href="#terms-of-use">Terms of use</a>.</span>
@@ -208,7 +228,6 @@ export default function SignupPage() {
                 {isSubmitting ? 'Registering…' : 'Register for an account'}
               </button>
               <p className="go-back">If you’re not ready, you can <a href="/">go back</a>.</p>
-          <p className="go-back">Are you a parent or legal guardian of a student under 18? <a href="/guardian/signup">Create a guardian account</a>.</p>
             </form>
           )}
         </section>

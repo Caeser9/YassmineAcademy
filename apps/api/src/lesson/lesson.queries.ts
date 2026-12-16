@@ -11,7 +11,7 @@ export const LESSON_CONTEXT_JOINS = `
 
 export const LESSON_LEVEL = `COALESCE(trial_details.level, lesson_assessment.estimated_level::text, 'unsure')`;
 export const LESSON_GOAL = `COALESCE(trial_details.goal, lesson_student.learning_goal, lesson_class.name, '')`;
-/** Where lesson emails go: the trial contact (the guardian for a child), else the student account. */
+/** Where lesson emails go: the trial contact, else the student account. */
 export const LESSON_CONTACT_EMAIL = `COALESCE(trial_details.email, lesson_student.email)`;
 
 /**
@@ -23,6 +23,25 @@ export function lessonAudienceIncludes(param: string) {
     SELECT 1 FROM class_members audience
     WHERE audience.class_id = lessons.class_id AND audience.student_id = ${param}
       AND audience.joined_at <= lessons.ends_at AND (audience.left_at IS NULL OR audience.left_at > lessons.starts_at)))`;
+}
+
+/**
+ * True when the student given by the SQL expression `student` has no credit left for this class
+ * session, and the teacher neither allowed the session nor made it free. Their meeting link is
+ * then hidden everywhere. Sessions without credits (individual, older, class without a service)
+ * are never blocked, nor are those already counted.
+ */
+export function lacksCredit(student: string) {
+  return `(lessons.uses_credits AND lessons.credits_settled_at IS NULL AND EXISTS (
+    SELECT 1 FROM classes paid_class
+    WHERE paid_class.id = lessons.class_id AND (paid_class.service_id IS NOT NULL OR paid_class.school_stage IS NOT NULL)
+      AND COALESCE((SELECT sum(credit_entries.delta) FROM credit_entries
+                    WHERE credit_entries.student_id = ${student} AND credit_entries.format = paid_class.format
+                      AND credit_entries.service_id IS NOT DISTINCT FROM paid_class.service_id
+                      AND credit_entries.school_stage IS NOT DISTINCT FROM paid_class.school_stage), 0) <= 0)
+    AND NOT EXISTS (
+      SELECT 1 FROM lesson_attendance permission
+      WHERE permission.lesson_id = lessons.id AND permission.student_id = ${student} AND (permission.join_allowed OR permission.charged IS FALSE)))`;
 }
 
 type LessonListFilters = {

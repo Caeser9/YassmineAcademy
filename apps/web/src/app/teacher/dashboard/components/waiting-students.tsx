@@ -17,15 +17,15 @@ const createLink = (item: WaitingStudent) => `/teacher/dashboard/classes?${item.
   ? new URLSearchParams({ track: 'training', format: item.format, service: item.service.id })
   : new URLSearchParams({ track: 'support', stage: item.schoolStage ?? '' })}`;
 
-/** Who waits for a class, newest first, with their profile and a link to create the right class. */
-export function WaitingStudents({ apiBaseUrl }: { apiBaseUrl: string }) {
+/** Who waits for a class, newest first, with their profile and a link to create the right class. Change `reloadKey` to load again. */
+export function WaitingStudents({ apiBaseUrl, reloadKey = 0 }: { apiBaseUrl: string; reloadKey?: number }) {
   const [students, setStudents] = useState<WaitingStudent[] | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     void apiFetch(`${apiBaseUrl}/v1/teacher/waiting-students`, { credentials: 'include' })
       .then(async (response) => { if (!response.ok) throw new Error(); setStudents((await response.json() as WaitingStudentsResponse).students); })
       .catch(() => setFailed(true));
-  }, [apiBaseUrl]);
+  }, [apiBaseUrl, reloadKey]);
 
   const kinds = new Map<string, { label: string; count: number; ready: boolean; link: string }>();
   for (const item of students ?? []) {

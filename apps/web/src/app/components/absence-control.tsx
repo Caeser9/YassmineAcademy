@@ -7,10 +7,10 @@ import type { ApiError, LessonAbsence } from '@yassmine/shared';
 
 /**
  * "I will be absent" for a class session, with what it costs. `path` is the session's absence
- * route: `/lessons/:id/absence`, or the guardian's one for a child.
+ * route: `/lessons/:id/absence`.
  */
-export function AbsenceControl({ path, absence, timeZone, canAct = true, onChange }: {
-  path: string; absence: LessonAbsence; timeZone: string; canAct?: boolean; onChange: (absence: LessonAbsence) => void;
+export function AbsenceControl({ path, absence, timeZone, onChange }: {
+  path: string; absence: LessonAbsence; timeZone: string; onChange: (absence: LessonAbsence) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
@@ -47,10 +47,10 @@ export function AbsenceControl({ path, absence, timeZone, canAct = true, onChang
   const message = error ? <p className="field-error" role="alert">{error}</p> : null;
   if (absence.announcedAt) return <div className="absence-control">
     <p className="absence-state"><strong>Absence announced.</strong> {absence.counted ? 'This session is counted.' : 'This session is not counted.'}</p>
-    {absence.canChange && canAct ? <button className="link-button" type="button" disabled={busy} onClick={withdraw}>Coming after all</button> : null}
+    {absence.canChange ? <button className="link-button" type="button" disabled={busy} onClick={withdraw}>Coming after all</button> : null}
     {message}
   </div>;
-  if (!absence.canChange || !canAct) return null;
+  if (!absence.canChange) return null;
   if (!open) return <div className="absence-control"><button className="link-button" type="button" onClick={() => setOpen(true)}>Announce an absence</button></div>;
   return <form className="absence-control absence-form" onSubmit={(event: FormEvent) => { event.preventDefault(); void send('POST'); }}>
     <p className={`class-notice${tooLate ? ' class-notice-warning' : ''}`}>{tooLate

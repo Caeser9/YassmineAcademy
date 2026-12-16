@@ -13,11 +13,24 @@ function isCalendarDate(value: string) {
   return year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= monthLengths[month - 1]!;
 }
 
+/** True when someone born on this date (YYYY-MM-DD) is under 18. */
+export function isMinor(dateOfBirth: string, today = new Date()) {
+  const [year, month, day] = dateOfBirth.split('-').map(Number);
+  return new Date(Date.UTC(year! + 18, month! - 1, day!)) > today;
+}
+
+const parentName = z.string().trim().min(2, 'Enter the name of a parent.').max(120);
+const parentPhone = z.string().trim().regex(/^\+?[\d\s().-]{8,19}$/, 'Enter a valid phone number.');
+const emptyToNull = (value: unknown) => typeof value === 'string' && !value.trim() ? null : value;
+
 export const signupSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password: z.string().min(12).max(128),
   passwordConfirmation: z.string().min(1),
   dateOfBirth: z.string().refine(isCalendarDate, 'Enter a valid date of birth.'),
+  /** Required for a student under 18: who the teacher contacts. */
+  parentName: z.preprocess(emptyToNull, parentName.nullable().optional()),
+  parentPhone: z.preprocess(emptyToNull, parentPhone.nullable().optional()),
   termsAccepted: z.boolean().refine((accepted) => accepted, 'Accept the Terms of use to continue.'),
   timeZone: z.string().min(1).max(64).refine((value) => {
     try { new Intl.DateTimeFormat('en', { timeZone: value }); return true; } catch { return false; }
@@ -25,6 +38,10 @@ export const signupSchema = z.object({
   locale: z.enum(supportedLocales),
 }).strict().refine((value) => value.password === value.passwordConfirmation, {
   path: ['passwordConfirmation'], message: 'Passwords do not match.',
+}).superRefine((value, context) => {
+  if (!isMinor(value.dateOfBirth)) return;
+  if (!value.parentName) context.addIssue({ code: z.ZodIssueCode.custom, path: ['parentName'], message: 'Enter the name of a parent.' });
+  if (!value.parentPhone) context.addIssue({ code: z.ZodIssueCode.custom, path: ['parentPhone'], message: 'Enter the phone number of a parent.' });
 });
 
 export type SignupInput = z.input<typeof signupSchema>;
@@ -44,7 +61,7 @@ export const loginSchema = z.object({
 }).strict();
 
 export type LoginInput = z.input<typeof loginSchema>;
-export type SessionUser = { email: string; role: 'student' | 'teacher' | 'admin' | 'guardian' };
+export type SessionUser = { email: string; role: 'student' | 'teacher' | 'admin' };
 export type LoginResponse =
   | { mfaRequired?: false; message: string; user: SessionUser; mfaEnrollmentRequired: boolean }
   | { mfaRequired: true; message: string };
@@ -70,6 +87,8 @@ export const studentProfileSchema = z.object({
   }, 'Choose a valid IANA time zone.'),
   locale: z.enum(supportedLocales),
   learningGoal: z.string().trim().min(2).max(500),
+  parentName: z.preprocess(emptyToNull, parentName.nullable().optional()),
+  parentPhone: z.preprocess(emptyToNull, parentPhone.nullable().optional()),
 }).strict();
 
 export type StudentProfileInput = z.input<typeof studentProfileSchema>;
@@ -80,6 +99,10 @@ export type StudentDashboardProfile = {
   timeZone: string;
   locale: (typeof supportedLocales)[number];
   learningGoal: string | null;
+  /** Under 18: the contact of a parent is expected. */
+  minor: boolean;
+  parentName: string | null;
+  parentPhone: string | null;
 };
 
 export type StudentDashboardLesson = {
@@ -95,6 +118,8 @@ export type StudentDashboardLesson = {
   className?: string | null;
   /** Class sessions only. */
   absence?: LessonAbsence | null;
+  /** No credit left for this class session: no link until it is paid or allowed by the teacher. */
+  paymentRequired?: boolean;
   /** When the join button opens; `videoUrl` stays null until then. */
   joinOpensAt?: string;
   /** No link yet and the teacher creates it by starting the lesson (manual mode): the student waits for her. */
@@ -156,7 +181,7 @@ export const levelAssessmentSchema = z.object({
 export type OnboardingProfileInput = z.input<typeof onboardingProfileSchema>;
 export type LevelAssessmentInput = z.input<typeof levelAssessmentSchema>;
 export type LevelTestQuestion = { id: string; prompt: string; choices: string[] };
-export type OnboardingStatusResponse = { profileCompleted: boolean; assessmentCompleted: boolean; nextPath: '/onboarding/profile' | '/onboarding/course' | '/onboarding/level-test' | '/dashboard' | '/teacher/dashboard' | '/guardian' };
+export type OnboardingStatusResponse = { profileCompleted: boolean; assessmentCompleted: boolean; nextPath: '/onboarding/profile' | '/onboarding/course' | '/onboarding/level-test' | '/dashboard' | '/teacher/dashboard' };
 export type LevelTestResponse = { questions: LevelTestQuestion[] };
 export type LevelAssessmentResponse = { estimatedLevel: (typeof assessmentLevels)[number]; score: number; message: string };
 export type TeacherStudentOverview = {
@@ -167,6 +192,8 @@ export type TeacherStudentOverview = {
   email: string;
   avatarPath: string | null;
   learningGoal: string | null;
+  parentName: string | null;
+  parentPhone: string | null;
   estimatedLevel: (typeof assessmentLevels)[number] | null;
   assessmentScore: number | null;
   focusAreas: (typeof learningFocusAreas)[number][];
@@ -211,6 +238,8 @@ export type TeacherDashboardResponse = {
   nextLesson: TeacherLessonOverview | null;
   /** Requests to join a group, waiting for an answer. */
   pendingRequests: number;
+  /** Payments declared by families, waiting for an answer. */
+  pendingPayments: number;
   unreadNotifications: number;
   recentStudents: TeacherStudentOverview[];
 };
@@ -225,7 +254,7 @@ const listPage = {
 export type ListPage = { total: number; page: number; pageSize: number };
 
 /**
- * Sessions of one audience (the teacher's, a student's, a guardian's child's).
+ * Sessions of one audience (the teacher's or a student's).
  * upcoming: not finished yet, soonest first; past: finished, latest first.
  * Cancelled sessions only appear with status "cancelled".
  */
@@ -317,7 +346,7 @@ export const teacherLessonUpdateSchema = z.object({
   outcome: z.enum(lessonOutcomes).optional(),
   /** Visible to the student. */
   sharedNotes: z.string().trim().max(4000).nullable().optional(),
-  /** Teacher only; never returned to students or guardians. */
+  /** Teacher only; never returned to students. */
   privateNotes: z.string().trim().max(4000).nullable().optional(),
 }).strict();
 export const homeworkCreateSchema = z.object({ title: z.string().trim().min(2).max(160), instructions: z.string().trim().min(2).max(2000), dueAt: z.string().refine(isCalendarDate, 'Enter a valid due date.').nullable().optional() }).strict();
@@ -327,7 +356,7 @@ export type HomeworkCreateInput = z.input<typeof homeworkCreateSchema>;
 export type VocabularyCreateInput = z.input<typeof vocabularyCreateSchema>;
 export type LessonHomework = { id: string; title: string; instructions: string; dueAt: string | null; completedAt: string | null };
 export type LessonVocabulary = { id: string; term: string; definition: string; example: string | null; reviewedAt: string | null };
-export type LessonDetailResponse = { id: string; startsAt: string; endsAt: string; status: LessonStatus; kind: LessonKind; /** Student only, for a class session. */ absence?: LessonAbsence | null; level: StudentDashboardLesson['level']; goal: string; teacherTimeZone: string; videoUrl: string | null; sharedNotes: string | null; privateNotes?: string | null; className?: string | null; /** When the join button opens (5 minutes before the start). `videoUrl` is null for students before then. */ joinOpensAt: string; /** Teacher only: when the students were told that the lesson started. */ studentsNotifiedAt?: string | null; /** The Meet is created when the teacher starts the lesson (manual mode) and does not exist yet. */ waitsForTeacher?: boolean; classId?: string | null; student?: { id: string; name: string; email: string }; homework: LessonHomework[]; vocabulary: LessonVocabulary[]; canCancel: boolean };
+export type LessonDetailResponse = { id: string; startsAt: string; endsAt: string; status: LessonStatus; kind: LessonKind; /** Student only, for a class session. */ absence?: LessonAbsence | null; /** Student only: no credit left, so no link. */ paymentRequired?: boolean; level: StudentDashboardLesson['level']; goal: string; teacherTimeZone: string; videoUrl: string | null; sharedNotes: string | null; privateNotes?: string | null; className?: string | null; /** When the join button opens (5 minutes before the start). `videoUrl` is null for students before then. */ joinOpensAt: string; /** Teacher only: when the students were told that the lesson started. */ studentsNotifiedAt?: string | null; /** The Meet is created when the teacher starts the lesson (manual mode) and does not exist yet. */ waitsForTeacher?: boolean; classId?: string | null; student?: { id: string; name: string; email: string }; homework: LessonHomework[]; vocabulary: LessonVocabulary[]; canCancel: boolean };
 export type StudentLearningResponse = { homework: LessonHomework[]; vocabulary: LessonVocabulary[]; notes: { lessonId: string; startsAt: string; notes: string }[] };
 
 export const notificationTypes = ['google_meet', 'lesson_update', 'general'] as const;
@@ -353,84 +382,6 @@ export type NotificationsResponse = {
   pageSize?: number;
 };
 
-export const guardianSignupSchema = z.object({
-  firstName: z.string().trim().min(2).max(80),
-  lastName: z.string().trim().min(2).max(80),
-  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
-  password: z.string().min(12).max(128),
-  passwordConfirmation: z.string().min(1),
-  termsAccepted: z.boolean().refine((accepted) => accepted, 'Accept the Terms of use to continue.'),
-  timeZone: z.string().min(1).max(64).refine((value) => {
-    try { new Intl.DateTimeFormat('en', { timeZone: value }); return true; } catch { return false; }
-  }, 'Choose a valid IANA time zone.'),
-  locale: z.enum(supportedLocales),
-}).strict().refine((value) => value.password === value.passwordConfirmation, {
-  path: ['passwordConfirmation'], message: 'Passwords do not match.',
-});
-
-export type GuardianSignupInput = z.input<typeof guardianSignupSchema>;
-
-const guardianRelationship = z.string().trim().min(2).max(60).optional();
-
-export const guardianStudentCreateSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('existing'),
-    email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
-    relationship: guardianRelationship,
-  }).strict(),
-  z.object({
-    kind: z.literal('child'),
-    firstName: z.string().trim().min(2).max(80),
-    lastName: z.string().trim().min(2).max(80),
-    dateOfBirth: z.string().refine(isCalendarDate, 'Enter a valid date of birth.'),
-    relationship: guardianRelationship,
-    learningGoal: z.string().trim().min(2).max(500).nullable().optional(),
-    track: z.enum(['support', 'training']),
-    schoolStage: z.enum(['primary', 'middle', 'secondary', 'baccalaureate']).nullable().optional(),
-    preferredFormat: z.enum(['group', 'individual']).nullable().optional(),
-    serviceIds: z.array(z.string().uuid()).max(20).optional(),
-  }).strict(),
-]).superRefine((value, context) => { if (value.kind === 'child') refineStudentTrack(value, context); });
-
-
-export type GuardianStudentCreateInput = z.input<typeof guardianStudentCreateSchema>;
-export type StudentAgeCategory = 'child' | 'minor' | 'adult';
-
-export type GuardianStudent = {
-  id: string;
-  displayName: string | null;
-  firstName: string | null;
-  lastName: string | null;
-  email: string;
-  ageCategory: StudentAgeCategory;
-  hasLogin: boolean;
-  relationship: string | null;
-  status: 'active' | 'pending';
-  nextLessonAt: string | null;
-};
-
-export type GuardianDashboardResponse = {
-  guardianName: string;
-  timeZone: string;
-  students: GuardianStudent[];
-};
-
-export type GuardianStudentLessonsResponse = {
-  student: GuardianStudent;
-  upcomingLessons: StudentDashboardLesson[];
-  pastLessons: StudentDashboardLesson[];
-};
-
-export type StudentGuardianLink = {
-  id: string;
-  guardianName: string;
-  guardianEmail: string;
-  status: 'pending' | 'active' | 'declined';
-  createdAt: string;
-};
-
-export type StudentGuardiansResponse = { guardians: StudentGuardianLink[] };
-
 export const startMeetSchema = z.object({
   meetUrl: z.string().url().max(2000).refine((value) => value.startsWith('https://'), 'Use an HTTPS link.').optional(),
 }).strict();
@@ -446,6 +397,8 @@ export type StartMeetResponse = {
   notified: boolean;
   /** When the students were (last) told that the lesson started. */
   notifiedAt: string | null;
+  /** Students who were not given the link because they have no credit left. */
+  withoutCredit: number;
 };
 
 /** Students and the teacher can join a lesson from this many minutes before it starts. */
@@ -646,8 +599,8 @@ export type ClassSummary = {
   sessionsTotal: number;
   unitCount: number;
 };
-export type ClassMember = { id: string; name: string; email: string | null; joinedAt: string };
-export type ClassCandidate = { id: string; name: string; email: string | null; estimatedLevel: (typeof assessmentLevels)[number] | null; availability: AvailabilitySlot[] };
+export type ClassMember = { id: string; name: string; email: string; joinedAt: string };
+export type ClassCandidate = { id: string; name: string; email: string; estimatedLevel: (typeof assessmentLevels)[number] | null; availability: AvailabilitySlot[] };
 export type ClassSession = { id: string; startsAt: string; endsAt: string; status: LessonStatus };
 export type CourseUnitFile = { id: string; name: string; mimeType: string; sizeBytes: number };
 /** A unit as a member sees it: `body` and `files` are only present once it is unlocked. */
@@ -726,7 +679,7 @@ export function formatDinars(millimes: number) {
   return `${millimes % 1000 ? (millimes / 1000).toFixed(3) : millimes / 1000} DT`;
 }
 
-/** What a student wants to learn; a guardian sends the same for a managed child. */
+/** What a student wants to learn. */
 export const learningChoiceSchema = z.object(studentTrackFields).strict().superRefine(refineStudentTrack);
 export type LearningChoiceInput = z.infer<typeof learningChoiceSchema>;
 export type LearningChoiceResponse = { track: StudentTrack | null; schoolStage: SchoolStage | null; preferredFormat: ClassFormat | null; services: { id: string; name: string }[] };
@@ -778,13 +731,13 @@ export type ClassRequestView = {
   message: string | null;
   createdAt: string;
   class: { id: string; name: string; serviceName: string | null; level: (typeof assessmentLevels)[number] | null; placesLeft: number };
-  student: { id: string; name: string; email: string | null; estimatedLevel: (typeof assessmentLevels)[number] | null; learningGoal: string | null; availability: AvailabilitySlot[] };
+  student: { id: string; name: string; email: string; estimatedLevel: (typeof assessmentLevels)[number] | null; learningGoal: string | null; availability: AvailabilitySlot[] };
 };
 /** A student who wants a service (or school support) and has no class for it yet: one entry per service. */
 export type WaitingStudent = {
   id: string;
   name: string;
-  email: string | null;
+  email: string;
   estimatedLevel: (typeof assessmentLevels)[number] | null;
   availability: AvailabilitySlot[];
   /** Null for school support. */
@@ -810,14 +763,14 @@ export type CreditBalance = {
   priceMillimes: number | null;
 };
 export type CreditBalancesResponse = { balances: CreditBalance[] };
-export type TeacherCreditRow = CreditBalance & { student: { id: string; name: string; email: string | null } };
+export type TeacherCreditRow = CreditBalance & { student: { id: string; name: string; email: string } };
 export type TeacherCreditsResponse = { rows: TeacherCreditRow[] };
 
 export type CreditEntry = {
   id: string;
   /** Positive: added or given back. Negative: used or removed. */
   sessions: number;
-  kind: 'manual' | 'session';
+  kind: 'manual' | 'session' | 'payment';
   note: string | null;
   createdAt: string;
   serviceName: string | null;
@@ -855,7 +808,7 @@ export type LessonAbsence = {
 };
 
 /** `charged: null` follows the rule: counted, unless the absence was announced in time. */
-export const attendanceSchema = z.object({ attended: z.boolean().nullable(), charged: z.boolean().nullable() }).strict();
+export const attendanceSchema = z.object({ attended: z.boolean().nullable(), charged: z.boolean().nullable(), /** Lets a student without credit join this session; left unchanged when absent. */ joinAllowed: z.boolean().optional() }).strict();
 export type AttendanceInput = z.infer<typeof attendanceSchema>;
 export type AttendanceStudent = {
   id: string;
@@ -864,6 +817,80 @@ export type AttendanceStudent = {
   charged: boolean | null;
   /** The result: this session costs a credit. */
   counted: boolean;
+  /** No credit left: cannot join (or could not, once finished), and is not charged. */
+  withoutCredit: boolean;
+  joinAllowed: boolean;
   absence: { announcedAt: string; late: boolean; reason: string | null } | null;
 };
 export type AttendanceResponse = { credits: 'counted' | 'no_service' | 'before_credits'; students: AttendanceStudent[] };
+
+// ---------- Payments made by hand ----------
+
+export const paymentMethodKinds = ['cash', 'postal_order', 'bank_transfer', 'd17', 'flouci'] as const;
+export type PaymentMethodKind = (typeof paymentMethodKinds)[number];
+/** `details` is written by the teacher: where to send the money. */
+export type PaymentMethod = { kind: PaymentMethodKind; details: string; enabled: boolean };
+export type PaymentMethodsResponse = { methods: PaymentMethod[] };
+export const paymentMethodsSchema = z.object({
+  methods: z.array(z.object({ kind: z.enum(paymentMethodKinds), details: z.string().trim().max(1000), enabled: z.boolean() }).strict()).min(1).max(paymentMethodKinds.length),
+}).strict().superRefine((value, context) => value.methods.forEach((method, index) => {
+  if (method.enabled && method.kind !== 'cash' && !method.details) context.addIssue({ code: z.ZodIssueCode.custom, path: ['methods', index, 'details'], message: 'Write where to send the money.' });
+}));
+export type PaymentMethodsInput = z.infer<typeof paymentMethodsSchema>;
+
+const paymentFields = {
+  serviceId: z.string().uuid().nullable().optional(),
+  schoolStage: z.enum(schoolStages).nullable().optional(),
+  format: z.enum(classFormats),
+  sessions: z.number().int().min(1, 'Enter at least one session.').max(100),
+  method: z.enum(paymentMethodKinds),
+  /** Transaction or order number. */
+  reference: z.string().trim().max(120).nullable().optional().transform((value) => value || null),
+  // One day of margin for time zones.
+  paidOn: calendarDate.refine((value) => new Date(`${value}T00:00:00Z`).getTime() <= Date.now() + 86_400_000, 'The payment date cannot be in the future.'),
+  /** Generated by the form: sending it twice creates one payment. */
+  requestId: z.string().uuid(),
+};
+function refinePaymentTarget(value: { serviceId?: string | null; schoolStage?: SchoolStage | null }, context: z.RefinementCtx) {
+  if (Boolean(value.serviceId) === Boolean(value.schoolStage)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['serviceId'], message: 'Choose a service or a school level.' });
+}
+const paymentAmount = z.number().int().min(1).max(10_000_000);
+export const paymentDeclareSchema = z.object(paymentFields).strict().superRefine(refinePaymentTarget);
+export type PaymentDeclareInput = z.infer<typeof paymentDeclareSchema>;
+export const paymentRecordSchema = z.object({ ...paymentFields, amountMillimes: paymentAmount }).strict().superRefine(refinePaymentTarget);
+export type PaymentRecordInput = z.infer<typeof paymentRecordSchema>;
+/** What was really received: the teacher can correct the declaration. */
+export const paymentConfirmSchema = z.object({ sessions: paymentFields.sessions, amountMillimes: paymentAmount }).strict();
+export type PaymentConfirmInput = z.infer<typeof paymentConfirmSchema>;
+export const paymentReasonSchema = z.object({ reason: z.string().trim().min(2).max(300) }).strict();
+
+export const paymentStatuses = ['pending', 'confirmed', 'declined', 'withdrawn', 'cancelled'] as const;
+export type PaymentStatus = (typeof paymentStatuses)[number];
+export type PaymentView = {
+  id: string;
+  student: { id: string; name: string };
+  /** Null for school support. */
+  serviceName: string | null;
+  schoolStage: SchoolStage | null;
+  format: ClassFormat;
+  sessions: number;
+  amountMillimes: number;
+  method: PaymentMethodKind;
+  reference: string | null;
+  paidOn: string;
+  declaredBy: 'student' | 'teacher';
+  status: PaymentStatus;
+  reason: string | null;
+  createdAt: string;
+  /** Receipt number once confirmed; it stays after a cancellation. */
+  receipt: string | null;
+  /** The family joined a screenshot or photo. */
+  hasProof: boolean;
+};
+/** Largest proof of payment: a JPEG, PNG or WebP image, or a PDF. */
+export const PAYMENT_PROOF_MAX_BYTES = 5 * 1024 * 1024;
+export type PaymentDeclareResponse = { id: string };
+export const paymentListQuerySchema = z.object({ q: listSearch, status: z.enum(['all', ...paymentStatuses]).default('all'), method: z.enum(['all', ...paymentMethodKinds]).default('all'), ...listPage }).strict();
+export type PaymentListResponse = ListPage & { payments: PaymentView[] };
+/** `monthMillimes`: confirmed payments dated this month. */
+export type TeacherPaymentListResponse = PaymentListResponse & { pending: number; monthMillimes: number };

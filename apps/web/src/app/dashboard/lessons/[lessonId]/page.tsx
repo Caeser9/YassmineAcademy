@@ -41,7 +41,7 @@ export default function StudentLessonDetailPage({ params }: { params: Promise<{ 
         <p className="dashboard-card-label">Online classroom</p>
         <h2>Join the lesson</h2>
         <p>The button opens {lesson.videoUrl?.includes('meet.google.com') ? 'Google Meet' : 'the video meeting'} in a new tab. It becomes active 5 minutes before the start.</p>
-        <JoinLessonButton startsAt={lesson.startsAt} endsAt={lesson.endsAt} status={lesson.status} url={lesson.videoUrl} timeZone={viewerTimeZone} onWindowOpen={load} waitsForTeacher={lesson.waitsForTeacher} />
+        <JoinLessonButton startsAt={lesson.startsAt} endsAt={lesson.endsAt} status={lesson.status} url={lesson.videoUrl} timeZone={viewerTimeZone} onWindowOpen={load} waitsForTeacher={lesson.waitsForTeacher} paymentRequired={lesson.paymentRequired} />
       </article>
 
       <article>

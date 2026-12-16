@@ -11,7 +11,7 @@ export class LearningService {
   constructor(@Inject(Database) private readonly db: Database, @Inject(ServicesService) private readonly services: ServicesService,
     @Inject(ClassMessagesService) private readonly messages: ClassMessagesService) {}
 
-  /** The active services and the current prices, for students and guardians. */
+  /** The active services and the current prices, for students. */
   async options(): Promise<LearningOptionsResponse> {
     const catalogue = await this.services.catalogue();
     return {

@@ -5,7 +5,7 @@ import { learningChoiceSchema, type ApiError, type LearningChoiceResponse, type 
 import { AuthService } from '../auth/auth.service';
 import { LearningService } from './learning.service';
 
-export function parseLearningChoice(body: unknown) {
+function parseLearningChoice(body: unknown) {
   const parsed = learningChoiceSchema.safeParse(body);
   if (!parsed.success) {
     throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Complete your choice and try again.', fields: parsed.error.flatten().fieldErrors } } satisfies ApiError);
@@ -18,25 +18,25 @@ export function parseLearningChoice(body: unknown) {
 export class LearningController {
   constructor(@Inject(AuthService) private readonly auth: AuthService, @Inject(LearningService) private readonly learning: LearningService) {}
 
-  private account(request: Request, roles: string[]) {
+  private account(request: Request) {
     const account = this.auth.accountFromRequest(request);
-    if (!account || !roles.includes(account.role)) throw new UnauthorizedException({ error: { code: 'AUTHENTICATION_REQUIRED', message: 'Sign in to continue.' } } satisfies ApiError);
+    if (!account || account.role !== 'student') throw new UnauthorizedException({ error: { code: 'AUTHENTICATION_REQUIRED', message: 'Sign in to continue.' } } satisfies ApiError);
     return account.id;
   }
 
   @Get('options')
   async options(@Req() request: Request): Promise<LearningOptionsResponse> {
-    this.account(request, ['student', 'guardian']);
+    this.account(request);
     return this.learning.options();
   }
 
   @Get('choice')
   async choice(@Req() request: Request): Promise<LearningChoiceResponse> {
-    return this.learning.choice(this.account(request, ['student']));
+    return this.learning.choice(this.account(request));
   }
 
   @Put('choice')
   async update(@Req() request: Request, @Body() body: unknown): Promise<LearningChoiceResponse> {
-    return this.learning.update(this.account(request, ['student']), parseLearningChoice(body));
+    return this.learning.update(this.account(request), parseLearningChoice(body));
   }
 }

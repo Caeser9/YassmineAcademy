@@ -1,6 +1,6 @@
 # Plan — Services, crédits et paiements
 
-Statut : **en préparation**. Étapes 1 (services et prix), 2 (choix dans le profil), 3 (classes) et 4 (crédits) codées, avec les groupes ouverts, les demandes et les disponibilités : migrations `019` à `025`. Services et prix reçus le 12 décembre 2026.
+Statut : **codé**. Étapes 1 (services et prix), 2 (choix dans le profil), 3 (classes), 4 (crédits) et 5 (paiements) codées, avec les groupes ouverts, les demandes et les disponibilités : migrations `019` à `029`. Le rôle parent a été supprimé ensuite (migration `026`, ADR 0004) : les familles n'ont qu'un compte élève. Services et prix reçus le 12 décembre 2026.
 
 ## Demandes (réunion, notées le 12 décembre 2026)
 
@@ -13,6 +13,7 @@ Statut : **en préparation**. Étapes 1 (services et prix), 2 (choix dans le pro
 - Même méthode de paiement pour le soutien et la formation.
 - Absence sans prévenir au moins 12 h avant : la séance est due.
 - Les crédits n'expirent pas pour le moment.
+- Sans crédit, l'élève ne peut pas rejoindre la séance ; l'enseignante peut l'autoriser au cas par cas.
 - Durée d'une séance : 1 h 30 proposée pour le soutien scolaire, 1 h pour les cours d'anglais. L'enseignante peut la changer pour chaque créneau.
 - Un élève peut suivre plusieurs services en même temps. Il peut donc être dans plusieurs classes, une par service.
 
@@ -45,7 +46,7 @@ Prix en dinars tunisiens, **par séance** (compris comme : par élève).
 - Un service de cours d'anglais a un prix par format ; le soutien a un prix par niveau. L'enseignante peut modifier les deux.
 - Les crédits sont liés à ce qui a été acheté (service et format, ou niveau), car les prix diffèrent.
 - Un prix modifié ne change pas les achats déjà faits.
-- L'élève ou son parent peut demander un autre service plus tard ; s'il est déjà dans une classe, l'enseignante décide du changement.
+- L'élève peut demander un autre service plus tard ; s'il est déjà dans une classe, l'enseignante décide du changement.
 - Le filtre des élèves porte sur le service **et** le format. L'enseignante voit combien d'élèves attendent chaque service.
 
 ## Écart avec le code actuel
@@ -60,9 +61,9 @@ Prix en dinars tunisiens, **par séance** (compris comme : par élève).
 ## Étapes
 
 1. Services : catalogue, prix et page de gestion pour l'enseignante.
-2. Profil : choix du service par l'élève, et par le parent pour son enfant ; rattrapage des profils existants.
+2. Profil : choix du service par l'élève ; rattrapage des profils existants.
 3. Classes : choix du service, filtre des élèves, contrôle en base.
-4. Crédits : solde, retrait à chaque séance, bouton « Je serai absent ». Le service d'une classe reste modifiable : les crédits déjà retirés passent au nouveau service. Les crédits s'ajoutent à la main en attendant l'étape 5.
-5. Paiements : coordonnées de paiement, déclaration, confirmation, reçus.
+4. Crédits : solde, retrait à chaque séance, bouton « Je serai absent ». Le service d'une classe reste modifiable : les crédits déjà retirés passent au nouveau service. Les crédits s'ajoutent en confirmant un paiement, ou à la main pour une correction.
+5. Paiements : coordonnées de paiement, déclaration, confirmation, reçus. Nombre libre de séances au prix actuel, sans pack ni remise automatique ; l'enseignante peut ajuster le montant.
 
 Chaque étape comprend ses tests de bout en bout.

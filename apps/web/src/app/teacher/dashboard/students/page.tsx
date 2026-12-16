@@ -58,7 +58,7 @@ export default function TeacherStudentsPage() {
         ? <div className={`teacher-student-list${list.loading ? ' is-loading' : ''}`}>{data.students.map((student) => <article className="teacher-student-card" key={student.id}>
             <div className="teacher-student-heading">
               <span className="teacher-avatar">{student.avatarPath ? <img src={`${apiBaseUrl}${student.avatarPath}`} alt="" /> : studentName(student).charAt(0).toUpperCase()}</span>
-              <div><h2>{studentName(student)}</h2><p>{student.email.endsWith('@yassmine.invalid') ? 'Child profile, managed by a parent' : student.email}</p></div>
+              <div><h2>{studentName(student)}</h2><p>{student.email}</p></div>
               <span className="teacher-level">{student.estimatedLevel?.replace('_', '-') ?? 'Assessment pending'}</span>
             </div>
             <dl>

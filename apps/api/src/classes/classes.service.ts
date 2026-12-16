@@ -13,7 +13,7 @@ import { Database } from '../db/database';
 import { ServicesService } from '../services/services.service';
 import { CreditsService } from '../credits/credits.service';
 import { ClassMessagesService } from './class-messages.service';
-import { availabilitySql, studentName, visibleEmail } from './student-sql';
+import { availabilitySql, studentName } from './student-sql';
 import { addCivilDays, timeParts, zonedDate } from '../common/zoned-time';
 import { courseFileMaxBytes, courseFilesDirectory, detectCourseFileType, safeFileName } from './course-files';
 
@@ -118,8 +118,8 @@ export class ClassesService {
   }
 
   private async members(classId: string): Promise<ClassMember[]> {
-    const result = await this.db.pool.query<{ id: string; name: string; email: string | null; joined_at: Date }>(
-      `SELECT users.id, ${studentName} AS name, ${visibleEmail} AS email, class_members.joined_at
+    const result = await this.db.pool.query<{ id: string; name: string; email: string; joined_at: Date }>(
+      `SELECT users.id, ${studentName} AS name, users.email, class_members.joined_at
        FROM class_members JOIN users ON users.id = class_members.student_id
        WHERE class_members.class_id = $1 AND class_members.left_at IS NULL
        ORDER BY name`,
@@ -184,8 +184,8 @@ export class ClassesService {
   /** Students who want this kind of class and have none yet. Mirrors the class_members_guard trigger. */
   async waitingStudents(query: ClassCandidatesQuery): Promise<ClassCandidatesResponse> {
     const support = query.track === 'support';
-    const result = await this.db.pool.query<{ id: string; name: string; email: string | null; estimated_level: ClassCandidatesResponse['students'][number]['estimatedLevel']; availability: ClassCandidatesResponse['students'][number]['availability'] }>(
-      `SELECT users.id, ${studentName} AS name, ${visibleEmail} AS email, level_assessments.estimated_level, ${availabilitySql} AS availability
+    const result = await this.db.pool.query<{ id: string; name: string; email: string; estimated_level: ClassCandidatesResponse['students'][number]['estimatedLevel']; availability: ClassCandidatesResponse['students'][number]['availability'] }>(
+      `SELECT users.id, ${studentName} AS name, users.email, level_assessments.estimated_level, ${availabilitySql} AS availability
        FROM users LEFT JOIN level_assessments ON level_assessments.user_id = users.id
        WHERE users.role = 'student' AND users.track = $1::student_track
          AND ${support ? 'users.school_stage = $2::school_stage' : `users.preferred_format = $2::class_format
@@ -295,7 +295,7 @@ export class ClassesService {
       // Sessions are created again: an absence already announced is kept when its time does not change.
       const absences = await client.query<{ rows: string }>(
         `SELECT COALESCE(json_agg(json_build_object('starts_at', lessons.starts_at, 'student_id', attendance.student_id, 'announced_at', attendance.announced_at,
-                  'announced_by', attendance.announced_by, 'reason', attendance.reason, 'charged', attendance.charged)), '[]')::text AS rows
+                  'announced_by', attendance.announced_by, 'reason', attendance.reason, 'charged', attendance.charged, 'join_allowed', attendance.join_allowed)), '[]')::text AS rows
          FROM lesson_attendance attendance JOIN lessons ON lessons.id = attendance.lesson_id
          WHERE lessons.class_id = $1 AND lessons.status = 'scheduled' AND lessons.starts_at > now()`, [classId],
       );
@@ -303,9 +303,9 @@ export class ClassesService {
       await this.replaceSlots(client, classId, row.track, input.slots);
       await this.generateSessions(client, await this.classRow(classId, client), input.slots);
       await client.query(
-        `INSERT INTO lesson_attendance (lesson_id, student_id, announced_at, announced_by, reason, charged)
-         SELECT lessons.id, kept.student_id, kept.announced_at, kept.announced_by, kept.reason, kept.charged
-         FROM json_to_recordset($2::json) AS kept (starts_at timestamptz, student_id uuid, announced_at timestamptz, announced_by uuid, reason text, charged boolean)
+        `INSERT INTO lesson_attendance (lesson_id, student_id, announced_at, announced_by, reason, charged, join_allowed)
+         SELECT lessons.id, kept.student_id, kept.announced_at, kept.announced_by, kept.reason, kept.charged, kept.join_allowed
+         FROM json_to_recordset($2::json) AS kept (starts_at timestamptz, student_id uuid, announced_at timestamptz, announced_by uuid, reason text, charged boolean, join_allowed boolean)
          JOIN lessons ON lessons.class_id = $1 AND lessons.starts_at = kept.starts_at AND lessons.status = 'scheduled'
          ON CONFLICT DO NOTHING`, [classId, absences.rows[0]!.rows],
       );

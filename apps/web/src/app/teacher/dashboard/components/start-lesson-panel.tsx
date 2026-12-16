@@ -45,7 +45,7 @@ export function StartLessonPanel({ lesson, google, apiBaseUrl, timeZone, compact
       if (tab) { tab.opener = null; tab.location.href = result.meetUrl; } else window.open(result.meetUrl, '_blank', 'noopener,noreferrer');
       onChange({ videoUrl: result.meetUrl, studentsNotifiedAt: result.notifiedAt });
       onMessage(!result.notified ? 'Meeting reopened. Your students were already notified, so nothing was sent again.'
-        : result.emailSent ? 'Lesson started: your students were notified by email and on their dashboard.' : 'Lesson started: your students were notified on their dashboard.');
+        : `${result.emailSent ? 'Lesson started: your students were notified by email and on their dashboard.' : 'Lesson started.'}${result.withoutCredit ? ` ${result.withoutCredit} student${result.withoutCredit > 1 ? 's have' : ' has'} no credit left and did not get the link. You can let them in from the session page.` : ''}`);
     } catch (error) {
       tab?.close();
       onMessage(error instanceof Error ? error.message : 'The lesson could not be started.');

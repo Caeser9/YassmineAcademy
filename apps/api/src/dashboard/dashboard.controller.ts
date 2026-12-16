@@ -1,11 +1,10 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Param, Post, Put, Query, Req, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Inject, Post, Put, Query, Req, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
 import type { Request } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { lessonListQuerySchema, studentProfileSchema, type StudentLessonListResponse, type ApiError, type StudentDashboardResponse, type StudentGuardiansResponse, type UpdateStudentAvatarResponse, type UpdateStudentProfileResponse } from '@yassmine/shared';
+import { lessonListQuerySchema, studentProfileSchema, type StudentLessonListResponse, type ApiError, type StudentDashboardResponse, type UpdateStudentAvatarResponse, type UpdateStudentProfileResponse } from '@yassmine/shared';
 import { AuthService } from '../auth/auth.service';
 import { DashboardService } from './dashboard.service';
-import { GuardianService } from '../guardian/guardian.service';
 import { parseListQuery } from '../common/list-query';
 
 const avatarMaxBytes = 2 * 1024 * 1024;
@@ -17,7 +16,6 @@ export class DashboardController {
   constructor(
     @Inject(AuthService) private readonly auth: AuthService,
     @Inject(DashboardService) private readonly dashboard: DashboardService,
-    @Inject(GuardianService) private readonly guardianService: GuardianService,
   ) {}
 
   private async studentAccount(request: Request) {
@@ -26,13 +24,6 @@ export class DashboardController {
       throw new UnauthorizedException({ error: { code: 'AUTHENTICATION_REQUIRED', message: 'Sign in to view your dashboard.' } } satisfies ApiError);
     }
     return account;
-  }
-
-  private linkId(value: string) {
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
-      throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Invalid guardian request identifier.' } } satisfies ApiError);
-    }
-    return value;
   }
 
   @Get('student')
@@ -58,24 +49,6 @@ export class DashboardController {
     }
     const profile = await this.dashboard.updateStudentProfile(await this.studentAccount(request), parsed.data);
     return { profile };
-  }
-
-  @Get('student/guardians')
-  @SkipThrottle()
-  async guardians(@Req() request: Request): Promise<StudentGuardiansResponse> {
-    return { guardians: await this.guardianService.studentLinks((await this.studentAccount(request)).id) };
-  }
-
-  @Post('student/guardians/:linkId/accept')
-  @HttpCode(200)
-  async acceptGuardian(@Req() request: Request, @Param('linkId') linkId: string): Promise<StudentGuardiansResponse> {
-    return this.guardianService.respondToLink((await this.studentAccount(request)).id, this.linkId(linkId), true);
-  }
-
-  @Post('student/guardians/:linkId/decline')
-  @HttpCode(200)
-  async declineGuardian(@Req() request: Request, @Param('linkId') linkId: string): Promise<StudentGuardiansResponse> {
-    return this.guardianService.respondToLink((await this.studentAccount(request)).id, this.linkId(linkId), false);
   }
 
   @Post('student/avatar')

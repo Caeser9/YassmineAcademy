@@ -10,15 +10,14 @@ const toValue = (choice: LearningChoiceResponse): TrackValue => ({
   track: choice.track ?? undefined, schoolStage: choice.schoolStage, preferredFormat: choice.preferredFormat, serviceIds: choice.services.map((service) => service.id),
 });
 
-/** True when an English course student (or a child) still has to choose a service. */
+/** True when an English course student still has to choose a service. */
 const incomplete = (choice: LearningChoiceResponse) => !choice.track || (choice.track === 'training' && !choice.services.length);
 
 /** Shows what a student wants to learn and lets them change it. `path` is the API route of the choice. */
-export function LearningChoice({ path, idPrefix, startOpen = false, readOnly = false, saveLabel = 'Save', onSaved }: {
+export function LearningChoice({ path, idPrefix, startOpen = false, saveLabel = 'Save', onSaved }: {
   path: string;
   idPrefix: string;
   startOpen?: boolean;
-  readOnly?: boolean;
   saveLabel?: string;
   onSaved?: () => void;
 }) {
@@ -81,6 +80,6 @@ export function LearningChoice({ path, idPrefix, startOpen = false, readOnly = f
     {choice.services.length ? <ul className="class-slot-chips" aria-label="Chosen services">{choice.services.map((service) => <li key={service.id}>{service.name}</li>)}</ul> : null}
     {incomplete(choice) ? <p className="class-notice class-notice-warning">{choice.track ? 'Choose at least one service, so the teacher can prepare the right class.' : 'Choose school support or an English course.'}</p> : null}
     {feedback}
-    {!readOnly ? <button className="text-button" type="button" onClick={() => { setMessage(null); setDraft(toValue(choice)); }}>{incomplete(choice) ? 'Choose now' : 'Change'}</button> : null}
+    <button className="text-button" type="button" onClick={() => { setMessage(null); setDraft(toValue(choice)); }}>{incomplete(choice) ? 'Choose now' : 'Change'}</button>
   </div>;
 }

@@ -7,7 +7,7 @@ import { SqlFilter, pageWindow } from '../common/list-query';
 import { Database } from '../db/database';
 import { availabilitySql } from '../classes/student-sql';
 import { avatarDirectory, avatarPublicPrefix } from './avatar-storage';
-import { LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, addLessonListConditions, lessonAudienceIncludes } from '../lesson/lesson.queries';
+import { LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, addLessonListConditions, lacksCredit, lessonAudienceIncludes } from '../lesson/lesson.queries';
 
 type LessonListQueryParsed = ReturnType<typeof lessonListQuerySchema.parse>;
 type StudentListQueryParsed = ReturnType<typeof teacherStudentListQuerySchema.parse>;
@@ -28,7 +28,11 @@ type LessonRow = {
   video_url: string | null;
   announced_at: Date | null;
   charged: boolean | null;
+  without_credit: boolean;
 };
+
+const profileColumns = `email, display_name AS "displayName", avatar_path AS "avatarPath", time_zone AS "timeZone", locale, learning_goal AS "learningGoal",
+  COALESCE(date_of_birth > current_date - interval '18 years', FALSE) AS minor, parent_name AS "parentName", parent_phone AS "parentPhone"`;
 
 type UploadedAvatar = { buffer: Buffer; size: number; mimetype: string };
 type AvatarFormat = { extension: 'jpg' | 'png' | 'webp'; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' };
@@ -47,14 +51,14 @@ export class DashboardService {
 
   async profile(account: StudentAccount): Promise<StudentDashboardProfile> {
     const result = await this.db.pool.query<ProfileRow>(
-      `SELECT email, display_name AS "displayName", avatar_path AS "avatarPath", time_zone AS "timeZone", locale, learning_goal AS "learningGoal"
+      `SELECT ${profileColumns}
        FROM users WHERE id = $1`,
       [account.id],
     );
-    return result.rows[0] ?? { email: account.email, displayName: null, avatarPath: null, timeZone: 'UTC', locale: 'en', learningGoal: null };
+    return result.rows[0] ?? { email: account.email, displayName: null, avatarPath: null, timeZone: 'UTC', locale: 'en', learningGoal: null, minor: false, parentName: null, parentPhone: null };
   }
 
-  /** Student or guardian view: the next 12 upcoming, or the last 12 past sessions. */
+  /** A student's next 12 upcoming, or the last 12 past sessions. */
   async lessons(studentId: string, relation: 'upcoming' | 'past'): Promise<StudentDashboardLesson[]> {
     const filter = new SqlFilter();
     filter.where(lessonAudienceIncludes(filter.param(studentId)));
@@ -63,7 +67,7 @@ export class DashboardService {
     return this.studentLessonRows(studentId, filter, relation, 'LIMIT 12');
   }
 
-  /** A student's sessions with search, filters and pagination (student and guardian lists). */
+  /** A student's sessions with search, filters and pagination . */
   async studentLessonPage(studentId: string, query: LessonListQueryParsed): Promise<StudentLessonListResponse> {
     const filter = new SqlFilter();
     filter.where(lessonAudienceIncludes(filter.param(studentId)));
@@ -84,13 +88,13 @@ export class DashboardService {
     const result = await this.db.pool.query<LessonRow>(
       `SELECT lessons.id, lessons.starts_at, lessons.ends_at, lessons.status::text AS status, lessons.kind::text AS kind,
               ${LESSON_LEVEL} AS level, ${LESSON_GOAL} AS goal, COALESCE(lessons.video_url, lesson_class.meeting_url) AS video_url, lesson_class.name AS class_name,
-              teacher_profiles.time_zone, teacher_profiles.cancellation_notice_hours, attendance.announced_at, attendance.charged,
+              teacher_profiles.time_zone, teacher_profiles.cancellation_notice_hours, attendance.announced_at, attendance.charged, ${lacksCredit(`$${filter.params.length + 1}::uuid`)} AS without_credit,
               (COALESCE(lessons.video_url, lesson_class.meeting_url) IS NULL AND google_connections.creation_mode = 'manual') AS waits_for_teacher
        FROM lessons
        JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
        LEFT JOIN google_connections ON google_connections.teacher_id = lessons.teacher_id
        ${LESSON_CONTEXT_JOINS}
-       LEFT JOIN lesson_attendance attendance ON attendance.lesson_id = lessons.id AND attendance.student_id = $${filter.params.length + 1}
+       LEFT JOIN lesson_attendance attendance ON attendance.lesson_id = lessons.id AND attendance.student_id = $${filter.params.length + 1}::uuid
        WHERE ${filter.sql}
        ORDER BY lessons.starts_at ${direction}, lessons.id
        ${window}`,
@@ -116,7 +120,8 @@ export class DashboardService {
           canChange: lesson.status === 'scheduled' && lesson.starts_at.getTime() > Date.now(),
         } : null,
         // The link is only sent from 5 minutes before the start until the end of the lesson.
-        videoUrl: lesson.status === 'scheduled' && lessonJoinWindow(lesson.starts_at, lesson.ends_at).open ? lesson.video_url : null,
+        paymentRequired: upcoming && lesson.without_credit,
+        videoUrl: lesson.status === 'scheduled' && !lesson.without_credit && lessonJoinWindow(lesson.starts_at, lesson.ends_at).open ? lesson.video_url : null,
         joinOpensAt: lessonJoinWindow(lesson.starts_at, lesson.ends_at).opensAt.toISOString(),
         waitsForTeacher: lesson.status === 'scheduled' && lesson.waits_for_teacher === true,
         ...(relation === 'upcoming' && upcoming ? {
@@ -158,10 +163,10 @@ export class DashboardService {
   async updateStudentProfile(account: StudentAccount, input: StudentProfileInput): Promise<StudentDashboardProfile> {
     const result = await this.db.pool.query<ProfileRow>(
       `UPDATE users
-       SET display_name = $2, time_zone = $3, locale = $4, learning_goal = $5
+       SET display_name = $2, time_zone = $3, locale = $4, learning_goal = $5, parent_name = $6, parent_phone = $7
        WHERE id = $1
-       RETURNING email, display_name AS "displayName", avatar_path AS "avatarPath", time_zone AS "timeZone", locale, learning_goal AS "learningGoal"`,
-      [account.id, input.displayName, input.timeZone, input.locale, input.learningGoal],
+       RETURNING ${profileColumns}`,
+      [account.id, input.displayName, input.timeZone, input.locale, input.learningGoal, input.parentName ?? null, input.parentPhone ?? null],
     );
     return result.rows[0] ?? await this.profile(account);
   }
@@ -188,7 +193,7 @@ export class DashboardService {
         const previous = await client.query<{ avatar_path: string | null }>('SELECT avatar_path FROM users WHERE id = $1 FOR UPDATE', [account.id]);
         const result = await client.query<ProfileRow>(
           `UPDATE users SET avatar_path = $2 WHERE id = $1
-           RETURNING email, display_name AS "displayName", avatar_path AS "avatarPath", time_zone AS "timeZone", locale, learning_goal AS "learningGoal"`,
+           RETURNING ${profileColumns}`,
           [account.id, avatarPath],
         );
         return { profile: result.rows[0], previousPath: previous.rows[0]?.avatar_path };
@@ -277,12 +282,12 @@ export class DashboardService {
   private async teacherStudentRows(filter: SqlFilter, window: string): Promise<TeacherStudentOverview[]> {
     const result = await this.db.pool.query<{
       id: string; first_name: string | null; last_name: string | null; display_name: string | null; email: string; avatar_path: string | null;
-      learning_goal: string | null; estimated_level: TeacherStudentOverview['estimatedLevel']; assessment_score: number | null;
+      learning_goal: string | null; parent_name: string | null; parent_phone: string | null; estimated_level: TeacherStudentOverview['estimatedLevel']; assessment_score: number | null;
       focus_areas: TeacherStudentOverview['focusAreas'] | null; additional_needs: string | null; completed_at: Date | null; next_lesson_at: Date | null;
       track: TeacherStudentOverview['track']; school_stage: TeacherStudentOverview['schoolStage']; classes: TeacherStudentOverview['classes'];
       preferred_format: TeacherStudentOverview['preferredFormat']; services: TeacherStudentOverview['services']; availability: TeacherStudentOverview['availability'];
     }>(
-      `SELECT users.id, users.first_name, users.last_name, users.display_name, users.email, users.avatar_path, users.learning_goal,
+      `SELECT users.id, users.first_name, users.last_name, users.display_name, users.email, users.avatar_path, users.learning_goal, users.parent_name, users.parent_phone,
               users.track::text AS track, users.school_stage::text AS school_stage, COALESCE(active_classes.list, '[]'::json) AS classes,
               users.preferred_format::text AS preferred_format,
               COALESCE((SELECT json_agg(json_build_object('id', services.id, 'name', services.name) ORDER BY services.created_at, services.name)
@@ -307,6 +312,8 @@ export class DashboardService {
       email: student.email,
       avatarPath: student.avatar_path,
       learningGoal: student.learning_goal,
+      parentName: student.parent_name,
+      parentPhone: student.parent_phone,
       estimatedLevel: student.estimated_level,
       assessmentScore: student.assessment_score,
       focusAreas: student.focus_areas ?? [],
@@ -397,7 +404,7 @@ export class DashboardService {
   async teacherDashboard(teacherUserId: string): Promise<TeacherDashboardResponse | null> {
     const profile = await this.teacherProfileId(teacherUserId);
     if (!profile) return null;
-    const [students, upcomingLessons, [nextLesson], upcomingCount, pendingRequests, unread] = await Promise.all([
+    const [students, upcomingLessons, [nextLesson], upcomingCount, pendingRequests, unread, pendingPayments] = await Promise.all([
       this.teacherStudents(teacherUserId),
       this.teacherLessons(profile.id, 'upcoming'),
       this.teacherLessons(profile.id, 'next'),
@@ -410,6 +417,7 @@ export class DashboardService {
         [profile.id],
       ),
       this.db.pool.query<{ total: number }>('SELECT count(*)::int AS total FROM notifications WHERE user_id = $1 AND read_at IS NULL', [teacherUserId]),
+      this.db.pool.query<{ total: number }>("SELECT count(*)::int AS total FROM payments WHERE status = 'pending'"),
     ]);
     return {
       teacherName: profile.display_name,
@@ -420,6 +428,7 @@ export class DashboardService {
       upcomingCount: upcomingCount.rows[0]?.total ?? 0,
       nextLesson: nextLesson ?? null,
       pendingRequests: pendingRequests.rows[0]?.total ?? 0,
+      pendingPayments: pendingPayments.rows[0]?.total ?? 0,
       unreadNotifications: unread.rows[0]?.total ?? 0,
       recentStudents: students.slice(0, 5),
     };

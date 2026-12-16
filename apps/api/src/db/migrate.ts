@@ -28,6 +28,10 @@ const migrations = [
   { version: '023_student_service_source', file: '023_student_service_source.sql' },
   { version: '024_open_groups', file: '024_open_groups.sql' },
   { version: '025_credits', file: '025_credits.sql' },
+  { version: '026_remove_guardians', file: '026_remove_guardians.sql' },
+  { version: '027_payments', file: '027_payments.sql' },
+  { version: '028_payment_proofs', file: '028_payment_proofs.sql' },
+  { version: '029_join_without_credit', file: '029_join_without_credit.sql' },
 ];
 
 async function migrate() {

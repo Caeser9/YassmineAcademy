@@ -1,7 +1,7 @@
 import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, HttpStatus, Inject, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
-import { signupSchema, guardianSignupSchema, verifyEmailSchema, loginSchema, loginMfaSchema, totpCodeSchema, ApiError, LoginResponse, SessionResponse, SignupResponse, TotpEnableResponse, TotpSetupResponse, VerifyEmailResponse } from '@yassmine/shared';
+import { signupSchema, verifyEmailSchema, loginSchema, loginMfaSchema, totpCodeSchema, ApiError, LoginResponse, SessionResponse, SignupResponse, TotpEnableResponse, TotpSetupResponse, VerifyEmailResponse } from '@yassmine/shared';
 import { AuthService } from './auth.service';
 import { ACCESS_COOKIE, clearAuthCookies, MFA_COOKIE, readCookie, REFRESH_COOKIE, setAuthCookies, setMfaCookie } from './tokens';
 
@@ -20,25 +20,6 @@ export class AuthController {
       throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Please check the highlighted fields.', fields } } satisfies ApiError);
     }
     const result = await this.auth.signup(parsed.data);
-    if (result === 'email_exists') {
-      throw new ConflictException({ error: {
-        code: 'EMAIL_ALREADY_REGISTERED',
-        message: 'An account already exists for this email address.',
-        fields: { email: ['An account already exists for this email address.'] },
-      } } satisfies ApiError);
-    }
-    return { message: 'Check your inbox for a verification link.' } satisfies SignupResponse;
-  }
-
-  @Post('signup-guardian')
-  @HttpCode(HttpStatus.CREATED)
-  async signupGuardian(@Body() body: unknown) {
-    const parsed = guardianSignupSchema.safeParse(body);
-    if (!parsed.success) {
-      const fields = parsed.error.flatten().fieldErrors;
-      throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Please check the highlighted fields.', fields } } satisfies ApiError);
-    }
-    const result = await this.auth.signupGuardian(parsed.data);
     if (result === 'email_exists') {
       throw new ConflictException({ error: {
         code: 'EMAIL_ALREADY_REGISTERED',

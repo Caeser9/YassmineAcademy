@@ -26,7 +26,7 @@ function countdown(ms: number) {
  * lets the page reload the lesson at that moment. The teacher passes `onStart` instead of a link:
  * starting notifies the students, then opens the meeting.
  */
-export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, timeZone, onWindowOpen, onStart, starting, startBlocked, compact, missingLinkHint, waitsForTeacher }: {
+export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, timeZone, onWindowOpen, onStart, starting, startBlocked, compact, missingLinkHint, waitsForTeacher, paymentRequired }: {
   startsAt: string;
   endsAt: string;
   status?: string;
@@ -41,6 +41,8 @@ export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, 
   missingLinkHint?: ReactNode;
   /** The meeting is created when the teacher starts the lesson (manual mode). */
   waitsForTeacher?: boolean;
+  /** The student has no credit left: the API sends no link until the session is paid or allowed. */
+  paymentRequired?: boolean;
 }) {
   const [now, setNow] = useState(() => Date.now());
   const window = lessonJoinWindow(startsAt, endsAt, now);
@@ -68,6 +70,11 @@ export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, 
   const className = `join-lesson${compact ? ' join-lesson-compact' : ''}`;
   if (status === 'cancelled') return <div className={className}><span className="join-lesson-state">This lesson was cancelled.</span></div>;
   if (window.ended || status === 'completed' || status === 'no_show') return <div className={className}><span className="join-lesson-state">This lesson has ended.</span></div>;
+
+  if (paymentRequired) return <div className={className}>
+    <button className="join-lesson-button" type="button" disabled>Join lesson</button>
+    <span className="join-lesson-state" role="status">You have no session left for this class. <a href="/dashboard/payments">Pay to join</a>, or ask your teacher to let you in. This page updates by itself.</span>
+  </div>;
 
   if (!window.open) {
     const opens = window.opensAt;

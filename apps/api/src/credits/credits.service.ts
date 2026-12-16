@@ -4,13 +4,13 @@ import type { AttendanceInput, AttendanceResponse, ClassFormat, CreditAdjustInpu
 import { SqlFilter, pageWindow } from '../common/list-query';
 import { Database } from '../db/database';
 import { ClassMessagesService } from '../classes/class-messages.service';
-import { studentName, visibleEmail } from '../classes/student-sql';
-import { lessonAudienceIncludes } from '../lesson/lesson.queries';
+import { studentName } from '../classes/student-sql';
+import { lacksCredit, lessonAudienceIncludes } from '../lesson/lesson.queries';
 
 type EntryQuery = ReturnType<typeof creditEntryListQuerySchema.parse>;
 /** What a credit pays for. */
 type Pocket = { service_id: string | null; school_stage: SchoolStage | null; format: ClassFormat };
-type LockedLesson = Pocket & { id: string; class_id: string | null; status: string; starts_at: Date; ended: boolean; uses_credits: boolean };
+type LockedLesson = Pocket & { id: string; class_id: string | null; status: string; starts_at: Date; ended: boolean; uses_credits: boolean; settled: boolean };
 
 const samePocket = (a: Pocket, b: Pocket) => a.service_id === b.service_id && a.school_stage === b.school_stage && a.format === b.format;
 const lessonNotFound = () => new NotFoundException({ error: { code: 'LESSON_NOT_FOUND', message: 'Lesson not found.' } });
@@ -21,9 +21,10 @@ const FREE_UNTIL = `(lessons.starts_at - teacher_profiles.cancellation_notice_ho
 const LATE = `(attendance.announced_at IS NULL OR attendance.announced_at > ${FREE_UNTIL})`;
 /**
  * Does this session cost the student a credit? The teacher's decision comes first; otherwise it
- * does, unless the absence was announced in time and the student did not come after all.
+ * does, unless the student could not join for lack of credit, or announced the absence in time,
+ * and did not come after all.
  */
-const COUNTED = `COALESCE(attendance.charged, attendance.attended IS TRUE OR ${LATE})`;
+const COUNTED = `COALESCE(attendance.charged, attendance.attended IS TRUE OR (attendance.locked_out IS NOT TRUE AND ${LATE}))`;
 /** Members of the class when the session took place, with their attendance ($1 = lesson id). */
 const ATTENDEES = `FROM lessons
   JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
@@ -84,7 +85,7 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
   async lock(client: PoolClient, lessonId: string): Promise<LockedLesson> {
     await client.query('SELECT 1 FROM classes WHERE id = (SELECT class_id FROM lessons WHERE id = $1) FOR SHARE', [lessonId]);
     const result = await client.query<LockedLesson>(
-      `SELECT lessons.id, lessons.class_id, lessons.status::text AS status, lessons.starts_at, lessons.ends_at <= now() AS ended, lessons.uses_credits,
+      `SELECT lessons.id, lessons.class_id, lessons.status::text AS status, lessons.starts_at, lessons.ends_at <= now() AS ended, lessons.uses_credits, lessons.credits_settled_at IS NOT NULL AS settled,
               classes.service_id, classes.school_stage::text AS school_stage, classes.format::text AS format
        FROM lessons LEFT JOIN classes ON classes.id = lessons.class_id WHERE lessons.id = $1 FOR UPDATE OF lessons`, [lessonId],
     );
@@ -102,6 +103,13 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
     const lesson = await this.lock(client, lessonId);
     if (!lesson.class_id || !lesson.uses_credits || !lesson.ended || (!lesson.service_id && !lesson.school_stage)) return [];
     const target: Pocket = { service_id: lesson.service_id, school_stage: lesson.school_stage, format: lesson.format };
+    if (!lesson.settled && lesson.status !== 'cancelled') {
+      // Decided once, with the credits each student had during the session.
+      await client.query(
+        `INSERT INTO lesson_attendance (lesson_id, student_id, locked_out) SELECT lessons.id, users.id, TRUE ${ATTENDEES} AND ${lacksCredit('users.id')}
+         ON CONFLICT (lesson_id, student_id) DO UPDATE SET locked_out = TRUE`, [lessonId],
+      );
+    }
     const attendees = await client.query<{ id: string; counted: boolean }>(
       `SELECT users.id, ${COUNTED} AS counted ${ATTENDEES} AND ($2::uuid[] IS NULL OR users.id = ANY($2::uuid[]))`, [lessonId, students],
     );
@@ -145,7 +153,7 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
   /** Every service with credits, a class, or a wish of the student (of every student without an id). */
   private async balanceRows(studentId: string | null) {
     const result = await this.db.pool.query<Pocket & {
-      student_id: string; name: string; email: string | null; service_name: string | null; balance: number; used: boolean; in_class: boolean; price: number | null;
+      student_id: string; name: string; email: string; service_name: string | null; balance: number; used: boolean; in_class: boolean; price: number | null;
     }>(
       `WITH memberships AS (
          SELECT class_members.student_id, classes.service_id, classes.school_stage, classes.format
@@ -158,7 +166,7 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
                FROM users JOIN student_services ON student_services.student_id = users.id WHERE users.track = 'training'
          UNION SELECT users.id, NULL::uuid, users.school_stage, 'group'::class_format FROM users WHERE users.track = 'support'
        )
-       SELECT pockets.student_id, ${studentName} AS name, ${visibleEmail} AS email, pockets.service_id, services.name AS service_name,
+       SELECT pockets.student_id, ${studentName} AS name, users.email, pockets.service_id, services.name AS service_name,
               pockets.school_stage::text AS school_stage, pockets.format::text AS format, COALESCE(entries.total, 0)::int AS balance, entries.total IS NOT NULL AS used,
               EXISTS (SELECT 1 FROM memberships WHERE memberships.student_id = pockets.student_id AND memberships.format = pockets.format
                 AND memberships.service_id IS NOT DISTINCT FROM pockets.service_id AND memberships.school_stage IS NOT DISTINCT FROM pockets.school_stage) AS in_class,
@@ -195,7 +203,7 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
   async entries(studentId: string, query: EntryQuery): Promise<CreditEntryListResponse> {
     const filter = new SqlFilter();
     filter.where(`credit_entries.student_id = ${filter.param(studentId)}`);
-    if (query.kind === 'added') filter.where("credit_entries.kind = 'manual'");
+    if (query.kind === 'added') filter.where("credit_entries.kind <> 'session'");
     if (query.kind === 'session') filter.where("credit_entries.kind = 'session'");
     if (query.q) {
       const pattern = filter.contains(query.q);
@@ -205,7 +213,7 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
       LEFT JOIN lessons ON lessons.id = credit_entries.lesson_id LEFT JOIN classes ON classes.id = lessons.class_id WHERE ${filter.sql}`;
     const [rows, count] = await Promise.all([
       this.db.pool.query<{
-        id: string; delta: number; kind: 'manual' | 'session'; note: string | null; created_at: Date; service_name: string | null;
+        id: string; delta: number; kind: 'manual' | 'session' | 'payment'; note: string | null; created_at: Date; service_name: string | null;
         format: ClassFormat; school_stage: SchoolStage | null; class_name: string | null; starts_at: Date | null;
       }>(
         `SELECT credit_entries.id::text AS id, credit_entries.delta, credit_entries.kind, credit_entries.note, credit_entries.created_at, services.name AS service_name,
@@ -222,7 +230,7 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  /** The teacher adds sessions (paid by hand for now) or removes some to fix a mistake. */
+  /** The teacher corrects a balance by hand, without a payment. */
   async adjust(teacherUserId: string, studentId: string, input: CreditAdjustInput): Promise<CreditBalance[]> {
     const student = await this.db.pool.query("SELECT 1 FROM users WHERE id = $1 AND role = 'student'", [studentId]);
     const service = input.serviceId ? await this.db.pool.query('SELECT 1 FROM services WHERE id = $1', [input.serviceId]) : null;
@@ -237,9 +245,19 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
     return this.balances(studentId);
   }
 
+  // ---------- joining without credit ----------
+
+  /** Which of these students have no credit left for this session. */
+  async withoutCredit(lessonId: string, students: string[]): Promise<string[]> {
+    const result = await this.db.pool.query<{ id: string }>(
+      `SELECT users.id FROM lessons JOIN users ON users.id = ANY($2::uuid[]) WHERE lessons.id = $1 AND ${lacksCredit('users.id')}`, [lessonId, students],
+    );
+    return result.rows.map((row) => row.id);
+  }
+
   // ---------- announced absences ----------
 
-  /** What a student (or guardian) can do about a session of their class; null for other lessons. */
+  /** What a student can do about a session of their class; null for other lessons. */
   async absence(lessonId: string, studentId: string): Promise<LessonAbsence | null> {
     const result = await this.db.pool.query<{ announced_at: Date | null; counted: boolean; free_until: Date; can_change: boolean }>(
       `SELECT attendance.announced_at, COALESCE(attendance.charged, COALESCE(attendance.announced_at, now()) > ${FREE_UNTIL}) AS counted, ${FREE_UNTIL} AS free_until,
@@ -250,7 +268,7 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
     return row ? { announcedAt: row.announced_at?.toISOString() ?? null, counted: row.counted, freeUntil: row.free_until.toISOString(), canChange: row.can_change } : null;
   }
 
-  async setAbsence(lessonId: string, studentId: string, by: string, absent: boolean, reason: string | null): Promise<LessonAbsence> {
+  async setAbsence(lessonId: string, studentId: string, absent: boolean, reason: string | null): Promise<LessonAbsence> {
     const change = await this.db.transaction(async (client) => {
       const lesson = await this.lock(client, lessonId);
       const member = await client.query(`SELECT 1 FROM lessons WHERE lessons.id = $1 AND lessons.class_id IS NOT NULL AND ${lessonAudienceIncludes('$2')}`, [lessonId, studentId]);
@@ -263,7 +281,7 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
       await client.query(
         `INSERT INTO lesson_attendance (lesson_id, student_id, announced_at, announced_by, reason) VALUES ($1, $2, CASE WHEN $3::boolean THEN now() END, $4, $5)
          ON CONFLICT (lesson_id, student_id) DO UPDATE SET announced_at = EXCLUDED.announced_at, announced_by = EXCLUDED.announced_by, reason = EXCLUDED.reason`,
-        [lessonId, studentId, absent, by, absent ? reason : null],
+        [lessonId, studentId, absent, studentId, absent ? reason : null],
       );
       return { firstTime: !previous.rowCount };
     });
@@ -288,14 +306,16 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
       this.db.pool.query<{ uses_credits: boolean; has_service: boolean }>(
         `SELECT lessons.uses_credits, (classes.service_id IS NOT NULL OR classes.school_stage IS NOT NULL) AS has_service
          FROM lessons LEFT JOIN classes ON classes.id = lessons.class_id WHERE lessons.id = $1`, [lessonId]),
-      this.db.pool.query<{ id: string; name: string; attended: boolean | null; charged: boolean | null; announced_at: Date | null; late: boolean; reason: string | null; counted: boolean }>(
-        `SELECT users.id, ${studentName} AS name, attendance.attended, attendance.charged, attendance.announced_at, ${LATE} AS late, attendance.reason, ${COUNTED} AS counted
+      this.db.pool.query<{ id: string; name: string; attended: boolean | null; charged: boolean | null; announced_at: Date | null; late: boolean; reason: string | null; counted: boolean; without_credit: boolean; join_allowed: boolean }>(
+        `SELECT users.id, ${studentName} AS name, COALESCE(attendance.join_allowed, FALSE) AS join_allowed,
+                (${lacksCredit('users.id')} OR COALESCE(attendance.locked_out, FALSE)) AS without_credit, attendance.attended, attendance.charged, attendance.announced_at, ${LATE} AS late, attendance.reason, ${COUNTED} AS counted
          ${ATTENDEES} ORDER BY name, users.id`, [lessonId]),
     ]);
     return {
       credits: !lesson.rows[0]!.uses_credits ? 'before_credits' : lesson.rows[0]!.has_service ? 'counted' : 'no_service',
       students: students.rows.map((row) => ({
-        id: row.id, name: row.name, attended: row.attended, charged: row.charged, counted: row.counted,
+        id: row.id, name: row.name, attended: row.attended, charged: row.charged, withoutCredit: row.without_credit, joinAllowed: row.join_allowed,
+        counted: row.counted && !(row.without_credit && row.charged === null && row.attended !== true),
         absence: row.announced_at ? { announcedAt: row.announced_at.toISOString(), late: row.late, reason: row.reason } : null,
       })),
     };
@@ -303,21 +323,23 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
 
   async recordAttendance(teacherUserId: string, lessonId: string, studentId: string, input: AttendanceInput): Promise<AttendanceResponse> {
     await this.assertTeacher(teacherUserId, lessonId);
-    await this.db.transaction(async (client) => {
+    const opened = await this.db.transaction(async (client) => {
       const lesson = await this.lock(client, lessonId);
       const member = await client.query(`SELECT 1 ${ATTENDEES} AND users.id = $2`, [lessonId, studentId]);
       if (!member.rowCount) throw new NotFoundException({ error: { code: 'STUDENT_NOT_IN_CLASS', message: 'This student was not in the class for this session.' } });
       if (lesson.status === 'cancelled') throw new ConflictException({ error: { code: 'LESSON_CANCELLED', message: 'A cancelled lesson cannot be updated.' } });
       if (input.attended !== null && !lesson.ended) throw new ConflictException({ error: { code: 'LESSON_NOT_FINISHED', message: 'Attendance can be recorded after the lesson ends.' } });
+      const before = await client.query<{ join_allowed: boolean }>('SELECT join_allowed FROM lesson_attendance WHERE lesson_id = $1 AND student_id = $2', [lessonId, studentId]);
       await client.query(
-        `INSERT INTO lesson_attendance (lesson_id, student_id, attended, charged) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (lesson_id, student_id) DO UPDATE SET attended = EXCLUDED.attended, charged = EXCLUDED.charged`,
-        [lessonId, studentId, input.attended, input.charged],
+        `INSERT INTO lesson_attendance (lesson_id, student_id, attended, charged, join_allowed) VALUES ($1, $2, $3, $4, COALESCE($5::boolean, FALSE))
+         ON CONFLICT (lesson_id, student_id) DO UPDATE SET attended = EXCLUDED.attended, charged = EXCLUDED.charged, join_allowed = COALESCE($5::boolean, lesson_attendance.join_allowed)`,
+        [lessonId, studentId, input.attended, input.charged, input.joinAllowed ?? null],
       );
       // A session not counted yet is left to the background job, which counts it for everyone.
-      const settled = await client.query('SELECT 1 FROM lessons WHERE id = $1 AND credits_settled_at IS NOT NULL', [lessonId]);
-      if (settled.rowCount) await this.settle(client, lessonId, [studentId]);
+      if (lesson.settled) await this.settle(client, lessonId, [studentId]);
+      return input.joinAllowed === true && !before.rows[0]?.join_allowed && !lesson.ended;
     });
+    if (opened) await this.messages.joinAllowed(lessonId, studentId);
     return this.attendance(teacherUserId, lessonId);
   }
 }

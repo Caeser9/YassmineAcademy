@@ -4,7 +4,7 @@ import { apiFetch } from '@/lib/api-fetch';
 
 import { useEffect, useState } from 'react';
 import { formatDinars, type ApiError, type AvailabilitySlot, type OpenGroup, type OpenGroupsResponse } from '@yassmine/shared';
-import { AvailabilityEditor, availabilityText, fitsAvailability, weekdays } from './availability';
+import { AvailabilityEditor, fitsAvailability, weekdays } from './availability';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from './list-controls';
 import { levelLabels, stageLabels, trackLabels } from './track-fields';
 
@@ -12,8 +12,8 @@ const civilDate = (value: string) => new Intl.DateTimeFormat(undefined, { day: '
 const length = (minutes: number) => [Math.floor(minutes / 60) ? `${Math.floor(minutes / 60)} h` : '', minutes % 60 ? `${minutes % 60} min` : ''].filter(Boolean).join(' ');
 const subject = (group: OpenGroup) => group.track === 'support' ? trackLabels.support : group.serviceName ?? trackLabels.training;
 
-function GroupCard({ group, data, canAct, busy, onAsk, onWithdraw }: {
-  group: OpenGroup; data: OpenGroupsResponse; canAct: boolean; busy: boolean; onAsk: (message: string) => Promise<boolean>; onWithdraw: () => void;
+function GroupCard({ group, data, busy, onAsk, onWithdraw }: {
+  group: OpenGroup; data: OpenGroupsResponse; busy: boolean; onAsk: (message: string) => Promise<boolean>; onWithdraw: () => void;
 }) {
   const [asking, setAsking] = useState(false);
   const [message, setMessage] = useState('');
@@ -35,10 +35,9 @@ function GroupCard({ group, data, canAct, busy, onAsk, onWithdraw }: {
     </dl>
     {group.request === 'pending' ? <div className="group-request">
         <p className="class-notice">Request sent. The teacher will answer soon.</p>
-        {canAct ? <button className="link-button danger" type="button" disabled={busy} onClick={onWithdraw}>Withdraw the request</button> : null}
+        <button className="link-button danger" type="button" disabled={busy} onClick={onWithdraw}>Withdraw the request</button>
       </div>
       : group.request === 'declined' ? <p className="class-notice class-notice-warning">The teacher could not accept this request. Try another group, or share the times below.</p>
-      : !canAct ? null
       : asking ? <form className="class-form" onSubmit={(event) => { event.preventDefault(); void onAsk(message).then((sent) => { if (sent) setAsking(false); }); }}>
           <label>Message for the teacher<small>Optional.</small><textarea rows={2} maxLength={300} value={message} onChange={(event) => setMessage(event.target.value)} /></label>
           <div className="service-actions"><button className="register-button compact" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send the request'}</button><button className="text-button" type="button" disabled={busy} onClick={() => setAsking(false)}>Cancel</button></div>
@@ -49,10 +48,9 @@ function GroupCard({ group, data, canAct, busy, onAsk, onWithdraw }: {
 
 /**
  * The groups a student can join, with everything needed to decide, and their free times.
- * `path` is `/learning` for the student, `/guardian/students/:id` for a guardian.
  */
-export function OpenGroups({ path, canAct }: { path: string; canAct: boolean }) {
-  const url = `${process.env.NEXT_PUBLIC_API_URL ?? '/api'}/v1${path}`;
+export function OpenGroups() {
+  const url = `${process.env.NEXT_PUBLIC_API_URL ?? '/api'}/v1/learning`;
   const [data, setData] = useState<OpenGroupsResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -106,17 +104,17 @@ export function OpenGroups({ path, canAct }: { path: string; canAct: boolean }) 
     <section className="dashboard-section" aria-labelledby="open-groups-title">
       <p className="dashboard-card-label">Open groups</p>
       <h2 id="open-groups-title">Groups you can join</h2>
-      {oneToOne ? <p className="class-notice">One-to-one lessons were chosen, so there is no group to join. Share the free times below: the teacher will propose a timetable.</p> : <>
+      {oneToOne ? <p className="class-notice">You chose one-to-one lessons, so there is no group to join. Share your free times below: the teacher will propose a timetable.</p> : <>
         <p className="teacher-muted">Session times are shown in the academy&apos;s time zone ({data.timeZone}). Nothing is booked until the teacher accepts the request.</p>
         {data.groups.length > 1 ? <ListToolbar list={list} placeholder="Name, level or day">
           {subjects.length > 1 ? <FilterSelect label="Service" value={list.filters.subject} options={[['all', 'All services'], ...subjects.map((item) => [item, item] as const)]} onChange={(value) => list.setFilter('subject', value)} /> : null}
           <FilterSelect label="Show" value={list.filters.show} options={[['all', 'All groups'], ...(data.track === 'training' && data.estimatedLevel ? [['level', 'My level']] as const : []), ...(free.length ? [['times', 'That fit my times']] as const : []), ['requested', 'Requested']]} onChange={(value) => list.setFilter('show', value)} />
         </ListToolbar> : null}
         {data.groups.length > 1 ? <ListSummary list={list} noun="group" /> : null}
-        {pageItems.length ? <ul className="class-cards">{pageItems.map((group) => <GroupCard key={group.id} group={group} data={data} canAct={canAct} busy={busy}
+        {pageItems.length ? <ul className="class-cards">{pageItems.map((group) => <GroupCard key={group.id} group={group} data={data} busy={busy}
             onAsk={(message) => send('POST', `/groups/${group.id}/request`, { message }, `Request sent for ${group.name}. The answer will appear in the notifications.`)}
             onWithdraw={() => void send('DELETE', `/groups/${group.id}/request`, undefined, 'Request withdrawn.')} />)}</ul>
-          : <ListEmpty list={list} title="No open group at the moment" text="Share the free times below: the teacher will see them when creating a new group." />}
+          : <ListEmpty list={list} title="No open group at the moment" text="Share your free times below: the teacher will see them when creating a new group." />}
         <Pagination list={list} label="Group pages" />
       </>}
     </section>
@@ -124,8 +122,7 @@ export function OpenGroups({ path, canAct }: { path: string; canAct: boolean }) 
     <section className="dashboard-section" aria-labelledby="free-times-title">
       <p className="dashboard-card-label">Availability</p>
       <h2 id="free-times-title">When are you free?</h2>
-      {canAct ? <AvailabilityEditor value={free} timeZone={data.timeZone} busy={busy} onSave={(slots) => send('PUT', '/availability', { slots }, 'Free times saved. The teacher can see them now.')} />
-        : <p>{free.length ? availabilityText(free) : 'Not filled in yet. The student can add them from their own account.'}</p>}
+      <AvailabilityEditor value={free} timeZone={data.timeZone} busy={busy} onSave={(slots) => send('PUT', '/availability', { slots }, 'Free times saved. The teacher can see them now.')} />
     </section>
   </>;
 }

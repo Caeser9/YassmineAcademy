@@ -4,22 +4,23 @@ import { apiFetch } from '@/lib/api-fetch';
 
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ApiError, NotificationsResponse, TeacherDashboardResponse } from '@yassmine/shared';
 
-type TeacherContextValue = { dashboard: TeacherDashboardResponse; apiBaseUrl: string; viewerTimeZone: string; unreadNotifications: number; setUnreadNotifications: (count: number) => void };
+type TeacherContextValue = { dashboard: TeacherDashboardResponse; apiBaseUrl: string; viewerTimeZone: string; unreadNotifications: number; setUnreadNotifications: (count: number) => void; setPendingPayments: (count: number) => void };
 const TeacherDashboardContext = createContext<TeacherContextValue | null>(null);
 
 function TeacherSidebar({ dashboard, unread }: { dashboard: TeacherDashboardResponse; unread: number }) {
   const pathname = usePathname();
-  const links = [['Overview', '/teacher/dashboard'], ['Notifications', '/teacher/dashboard/notifications'], ['Classes', '/teacher/dashboard/classes'], ['Services', '/teacher/dashboard/services'], ['Students', '/teacher/dashboard/students'], ['Credits', '/teacher/dashboard/credits'], ['Lessons', '/teacher/dashboard/lessons'], ['Availability', '/teacher/dashboard/availability']];
-  return <aside className="teacher-sidebar" aria-label="Teacher navigation"><a className="dashboard-brand" href="/" aria-label="YasmineAcademy home"><Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority /></a><div className="teacher-account"><span aria-hidden="true">{dashboard.teacherName.charAt(0).toUpperCase()}</span><div><strong>{dashboard.teacherName}</strong><small>Teacher account</small></div></div><nav className="dashboard-menu">{links.map(([label, href]) => <a href={href} key={href} aria-current={pathname === href || (href !== '/teacher/dashboard' && pathname.startsWith(`${href}/`)) ? 'page' : undefined}>{label}{href.endsWith('/classes') && dashboard.pendingRequests ? <span className="dashboard-badge" aria-label={`${dashboard.pendingRequests} requests to answer`}>{dashboard.pendingRequests}</span> : null}{href.endsWith('/notifications') && unread ? <span className="dashboard-badge" aria-label={`${unread} unread`}>{unread}</span> : null}</a>)}</nav><div className="dashboard-sidebar-footer"><a href="/">Back to home</a></div></aside>;
+  const links = [['Overview', '/teacher/dashboard'], ['Notifications', '/teacher/dashboard/notifications'], ['Classes', '/teacher/dashboard/classes'], ['Services', '/teacher/dashboard/services'], ['Students', '/teacher/dashboard/students'], ['Credits', '/teacher/dashboard/credits'], ['Payments', '/teacher/dashboard/payments'], ['Lessons', '/teacher/dashboard/lessons'], ['Availability', '/teacher/dashboard/availability']];
+  return <aside className="teacher-sidebar" aria-label="Teacher navigation"><a className="dashboard-brand" href="/" aria-label="YasmineAcademy home"><Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority /></a><div className="teacher-account"><span aria-hidden="true">{dashboard.teacherName.charAt(0).toUpperCase()}</span><div><strong>{dashboard.teacherName}</strong><small>Teacher account</small></div></div><nav className="dashboard-menu">{links.map(([label, href]) => <a href={href} key={href} aria-current={pathname === href || (href !== '/teacher/dashboard' && pathname.startsWith(`${href}/`)) ? 'page' : undefined}>{label}{href.endsWith('/classes') && dashboard.pendingRequests ? <span className="dashboard-badge" aria-label={`${dashboard.pendingRequests} requests to answer`}>{dashboard.pendingRequests}</span> : null}{href.endsWith('/payments') && dashboard.pendingPayments ? <span className="dashboard-badge" aria-label={`${dashboard.pendingPayments} payments to confirm`}>{dashboard.pendingPayments}</span> : null}{href.endsWith('/notifications') && unread ? <span className="dashboard-badge" aria-label={`${unread} unread`}>{unread}</span> : null}</a>)}</nav><div className="dashboard-sidebar-footer"><a href="/">Back to home</a></div></aside>;
 }
 
 export function TeacherDashboardProvider({ children }: { children: ReactNode }) {
   const [dashboard, setDashboard] = useState<TeacherDashboardResponse | null>(null);
   const [message, setMessage] = useState('Loading your teacher dashboard…');
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const setPendingPayments = useCallback((count: number) => setDashboard((current) => current && current.pendingPayments !== count ? { ...current, pendingPayments: count } : current), []);
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? '/api';
   const viewerTimeZone = useMemo(() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } }, []);
   useEffect(() => {
@@ -47,7 +48,7 @@ export function TeacherDashboardProvider({ children }: { children: ReactNode }) 
     return () => clearInterval(timer);
   }, [apiBaseUrl, ready]);
   if (!dashboard) return <main className="teacher-page dashboard-loading"><p className="signup-feedback form-error" role="status">{message}</p></main>;
-  return <TeacherDashboardContext.Provider value={{ dashboard, apiBaseUrl, viewerTimeZone, unreadNotifications, setUnreadNotifications }}><main className="teacher-dashboard"><TeacherSidebar dashboard={dashboard} unread={unreadNotifications} /><div className="dashboard-content">{children}</div></main></TeacherDashboardContext.Provider>;
+  return <TeacherDashboardContext.Provider value={{ dashboard, apiBaseUrl, viewerTimeZone, unreadNotifications, setUnreadNotifications, setPendingPayments }}><main className="teacher-dashboard"><TeacherSidebar dashboard={dashboard} unread={unreadNotifications} /><div className="dashboard-content">{children}</div></main></TeacherDashboardContext.Provider>;
 }
 
 export function useTeacherDashboard() {

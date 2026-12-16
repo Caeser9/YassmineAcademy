@@ -3,7 +3,7 @@ import type { AvailabilitySlot, ClassFormat, ClassRequestView, OpenGroup, OpenGr
 import { Database } from '../db/database';
 import { ClassMessagesService, classPriceSql } from './class-messages.service';
 import { ClassesService } from './classes.service';
-import { availabilitySql, studentName, visibleEmail } from './student-sql';
+import { availabilitySql, studentName } from './student-sql';
 
 type GroupRow = {
   id: string; name: string; track: StudentTrack; service_name: string | null; level: OpenGroup['level']; school_stage: OpenGroup['schoolStage'];
@@ -75,13 +75,13 @@ export class GroupsService {
     };
   }
 
-  async request(studentId: string, requestedBy: string, classId: string, message: string | null): Promise<OpenGroupsResponse> {
+  async request(studentId: string, classId: string, message: string | null): Promise<OpenGroupsResponse> {
     const group = (await this.groups(studentId)).find((candidate) => candidate.id === classId);
     if (!group) throw new NotFoundException({ error: { code: 'GROUP_NOT_AVAILABLE', message: 'This group is not available any more. Choose another one.' } });
     if (group.request === 'declined') throw new ConflictException({ error: { code: 'REQUEST_DECLINED', message: 'The teacher already answered a request for this group. Choose another one.' } });
     const created = await this.db.pool.query(
       `INSERT INTO class_requests (class_id, student_id, requested_by, message) VALUES ($1, $2, $3, $4)
-       ON CONFLICT (class_id, student_id) WHERE status = 'pending' DO NOTHING`, [classId, studentId, requestedBy, message],
+       ON CONFLICT (class_id, student_id) WHERE status = 'pending' DO NOTHING`, [classId, studentId, studentId, message],
     );
     // One email per student and group, even when they withdraw and ask again.
     const asked = await this.db.pool.query<{ total: number }>('SELECT count(*)::int AS total FROM class_requests WHERE class_id = $1 AND student_id = $2', [classId, studentId]);
@@ -109,10 +109,10 @@ export class GroupsService {
   /** Students who want something they have no class for yet, newest first: one row per service. */
   async waiting(): Promise<WaitingStudent[]> {
     const result = await this.db.pool.query<{
-      id: string; name: string; email: string | null; level: WaitingStudent['estimatedLevel']; availability: AvailabilitySlot[];
+      id: string; name: string; email: string; level: WaitingStudent['estimatedLevel']; availability: AvailabilitySlot[];
       service_id: string | null; service_name: string | null; format: ClassFormat; school_stage: SchoolStage | null; since: Date;
     }>(
-      `SELECT users.id, ${studentName} AS name, ${visibleEmail} AS email, level_assessments.estimated_level AS level, ${availabilitySql} AS availability,
+      `SELECT users.id, ${studentName} AS name, users.email, level_assessments.estimated_level AS level, ${availabilitySql} AS availability,
               services.id AS service_id, services.name AS service_name, COALESCE(users.preferred_format::text, 'group') AS format,
               users.school_stage::text AS school_stage, COALESCE(student_services.created_at, users.onboarding_profile_completed_at, users.created_at) AS since
        FROM users LEFT JOIN level_assessments ON level_assessments.user_id = users.id
@@ -134,12 +134,12 @@ export class GroupsService {
   async pending(teacherUserId: string): Promise<ClassRequestView[]> {
     const result = await this.db.pool.query<{
       id: string; class_id: string; class_name: string; service_name: string | null; capacity: number; members: number; student_id: string; student_name: string;
-      email: string | null; level: ClassRequestView['student']['estimatedLevel']; goal: string | null; availability: AvailabilitySlot[]; message: string | null; created_at: Date;
+      email: string; level: ClassRequestView['student']['estimatedLevel']; goal: string | null; availability: AvailabilitySlot[]; message: string | null; created_at: Date;
       class_level: ClassRequestView['class']['level'];
     }>(
       `SELECT class_requests.id, classes.id AS class_id, classes.name AS class_name, classes.level AS class_level, services.name AS service_name, classes.capacity,
               (SELECT count(*)::int FROM class_members WHERE class_id = classes.id AND left_at IS NULL) AS members,
-              users.id AS student_id, ${studentName} AS student_name, ${visibleEmail} AS email, level_assessments.estimated_level AS level,
+              users.id AS student_id, ${studentName} AS student_name, users.email, level_assessments.estimated_level AS level,
               users.learning_goal AS goal, ${availabilitySql} AS availability, class_requests.message, class_requests.created_at
        FROM class_requests JOIN classes ON classes.id = class_requests.class_id JOIN teacher_profiles ON teacher_profiles.id = classes.teacher_id
        JOIN users ON users.id = class_requests.student_id LEFT JOIN services ON services.id = classes.service_id

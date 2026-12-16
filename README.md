@@ -15,7 +15,7 @@ pnpm db:migrate
 pnpm dev
 ```
 
-L'interface est sur http://localhost:3000. L'API expose `/v1` au port défini par `PORT` (4000 par défaut). Les migrations créent les comptes, l'authentification (jetons de rafraîchissement, TOTP, journal d'audit), les leçons, les parents et les notifications.
+L'interface est sur http://localhost:3000. L'API expose `/v1` au port défini par `PORT` (4000 par défaut). Les migrations créent les comptes, l'authentification (jetons de rafraîchissement, TOTP, journal d'audit), les leçons et les notifications.
 
 ## Sécurité du signup
 
@@ -40,7 +40,7 @@ L'interface est sur http://localhost:3000. L'API expose `/v1` au port défini pa
 - Toutes les leçons vivent dans `lessons` (migration `013`, ADR 0002) : type `trial` ou `paid`, état `scheduled`, `cancelled`, `completed` ou `no_show`, qui a annulé (`cancelled_by`) et si c'était hors délai (`late_cancellation`), lien vers la leçon d'origine en cas de report.
 - Les informations propres à l'essai public (nom, e-mail, niveau, objectif, jeton d'annulation) sont dans `trial_details`.
 - Une contrainte PostgreSQL interdit deux leçons non annulées qui se chevauchent pour la même enseignante ; une leçon payante exige un élève.
-- L'enseignante écrit des **notes pour l'élève** (`shared_notes`, visibles sur ses pages) et des **notes privées** (`private_notes`, jamais renvoyées à un élève ou un parent).
+- L'enseignante écrit des **notes pour l'élève** (`shared_notes`, visibles sur ses pages) et des **notes privées** (`private_notes`, jamais renvoyées à un élève).
 
 ## Tests de bout en bout
 
@@ -48,43 +48,53 @@ L'interface est sur http://localhost:3000. L'API expose `/v1` au port défini pa
 pnpm --filter @yassmine/api test:e2e
 ```
 
-Le script crée une base jetable `yassmine_e2e` sur le serveur de `DATABASE_URL`, applique toutes les migrations, lance l'API sur le port 4199 avec `EMAIL_TRANSPORT=outbox` (les e-mails sont écrits en JSON dans un dossier temporaire, rien n'est envoyé), vérifie réservation, annulation, leçons, devoirs, notes, parents et contrôles d'accès, puis supprime la base. La base de développement n'est jamais touchée.
+Le script crée une base jetable `yassmine_e2e` sur le serveur de `DATABASE_URL`, applique toutes les migrations, lance l'API sur le port 4199 avec `EMAIL_TRANSPORT=outbox` (les e-mails sont écrits en JSON dans un dossier temporaire, rien n'est envoyé), vérifie réservation, annulation, leçons, devoirs, notes, crédits et contrôles d'accès, puis supprime la base. La base de développement n'est jamais touchée.
 
 `EMAIL_TRANSPORT=outbox` et `EMAIL_OUTBOX_DIR` fonctionnent aussi en développement pour travailler sans Gmail.
 
 ## Parcours, classes et programmes de cours
 
-- **Plus d'essai gratuit** : un nouvel élève crée son compte, puis choisit à l'onboarding son parcours — **soutien scolaire** (primaire, collège ou secondaire) ou **formation d'anglais** (petit groupe ou individuel). Un parent fait ce choix en créant le profil d'un enfant. Les essais passés restent dans l'historique.
+- **Plus d'essai gratuit** : un nouvel élève crée son compte, puis choisit à l'onboarding son parcours — **soutien scolaire** (primaire, collège ou secondaire) ou **formation d'anglais** (petit groupe ou individuel). Les essais passés restent dans l'historique.
 - **Classes** (`/teacher/dashboard/classes`) : l'enseignante crée une classe avec ses dates et ses horaires hebdomadaires ; une séance est générée pour chaque créneau. La durée proposée est de **1 h 30** pour le soutien scolaire et **1 h** pour les cours d'anglais (`sessionMinutes` dans `packages/shared`) ; l'enseignante peut la changer pour chaque créneau, de 30 minutes à 4 heures. La base impose les formats : soutien = groupe de 10 au maximum, formation = groupe de 4 au maximum ou individuel (1). Une classe de cours d'anglais enseigne **un service** ; une classe de soutien a un niveau scolaire. La plateforme ne propose que les élèves qui veulent ce service dans ce format (ou qui ont ce niveau) et n'ont pas encore de classe pour lui ; ils peuvent être choisis dès la création. Un élève peut être dans plusieurs classes, **une par service**. Ces règles sont aussi vérifiées par la base (`class_members_guard`). Une classe créée avant les services n'accepte pas de nouvel élève tant que son service n'est pas choisi dans ses réglages. Une erreur de service se corrige au même endroit, même avec des élèves : ils restent dans la classe et reçoivent le nouveau service dans leurs choix ; l'ancien n'est retiré que s'il venait de la classe (`student_services.added_by_class_id`). Les conflits avec une autre séance ou une indisponibilité sont refusés et listés.
 - **Changer l'horaire** remplace les séances futures et garde les séances passées. **Archiver** une classe annule ses séances futures et en retire les élèves.
 - **Programme de cours** : l'enseignante dépose dès le départ les cours (titre, texte, fichiers). Les élèves voient tous les titres sur `/dashboard/course` ; le cours n°N s'ouvre quand la N-ième séance non annulée de la classe est terminée. Le calcul se fait à la lecture, sans tâche planifiée.
 - **Fichiers privés** : PDF, images, Word, PowerPoint, Excel, MP3/M4A ou texte, 20 Mo maximum. Le type est vérifié par l'extension *et* le contenu du fichier. Ils sont stockés hors du dossier public (`COURSE_FILES_DIR`, par défaut `apps/api/private-files/course-files`, ignoré par git) et servis par `/v1/course/files/:id` uniquement à l'enseignante et aux membres, une fois le cours ouvert.
-- Les séances de classe ne sont annulables que par l'enseignante. Devoirs et vocabulaire d'une séance sont copiés pour chaque élève présent. L'invitation Google Meet part vers chaque élève, ou vers ses parents pour un enfant (jamais vers une adresse synthétique).
+- Les séances de classe ne sont annulables que par l'enseignante. Devoirs et vocabulaire d'une séance sont copiés pour chaque élève présent. L'invitation Google Meet part vers chaque élève.
 
 ## Services et prix
 
 L'enseignante gère ses services de cours d'anglais et les prix du soutien scolaire sur `/teacher/dashboard/services`. Un prix vaut pour **une séance et un élève**. Les services ont un prix par format (groupe, individuel) ; le soutien a un prix par niveau scolaire, baccalauréat compris. Un service s'archive, il ne se supprime pas.
 
-Les montants sont stockés en millimes entiers (1 DT = 1000). La table `session_prices` ne se modifie jamais : chaque changement ajoute une ligne, et la plus récente est le prix actuel. **Choix de l'élève** : à l'onboarding, un élève en cours d'anglais choisit son format, puis un ou plusieurs services proposés dans ce format (`student_services`) ; un parent le fait pour l'enfant qu'il gère. Le choix se modifie ensuite depuis le profil, mais on ne change pas de parcours tant qu'on est dans une classe. Un élève inscrit avant les services passe par `/onboarding/course` à sa prochaine connexion.
+Les montants sont stockés en millimes entiers (1 DT = 1000). La table `session_prices` ne se modifie jamais : chaque changement ajoute une ligne, et la plus récente est le prix actuel. **Choix de l'élève** : à l'onboarding, un élève en cours d'anglais choisit son format, puis un ou plusieurs services proposés dans ce format (`student_services`). Le choix se modifie ensuite depuis le profil, mais on ne change pas de parcours tant qu'on est dans une classe. Un élève inscrit avant les services passe par `/onboarding/course` à sa prochaine connexion.
 
-La suite (paiements) est décrite dans [`docs/plans/0003-services-et-paiements.md`](docs/plans/0003-services-et-paiements.md).
+Le détail est décrite dans [`docs/plans/0003-services-et-paiements.md`](docs/plans/0003-services-et-paiements.md).
 
 ## Groupes ouverts, demandes et disponibilités
 
 - **Niveau et ouverture** : une classe d'anglais a un niveau (ou « tous niveaux »), et un groupe peut être « ouvert aux demandes ». Les classes individuelles ne le sont jamais.
-- **Choisir un groupe** : sur `/dashboard/groups` (élève) ou `/guardian/dashboard/groups` (parent d'un enfant géré), on voit les groupes ouverts de ses services ou de son niveau scolaire : niveau, horaires, rythme, prix et places. Jamais les autres élèves ni le lien de réunion.
+- **Choisir un groupe** : sur `/dashboard/groups`, l'élève voit les groupes ouverts de ses services ou de son niveau scolaire : niveau, horaires, rythme, prix et places. Jamais les autres élèves ni le lien de réunion.
 - **Demande** : l'enseignante l'accepte ou la refuse depuis l'accueil ou la page Classes. Un refus est définitif pour ce groupe. Rejoindre une classe annule les autres demandes pour le même service ; fermer, archiver ou changer le service d'un groupe annule ses demandes et prévient les élèves.
-- **Messages** : l'élève (ou ses parents) reçoit une notification et un e-mail avec les détails quand il entre dans une classe, quelle que soit la manière. L'enseignante reçoit une notification et un e-mail pour la première demande d'un élève dans un groupe, et une notification quand un élève choisit un service ou le soutien et attend une classe. Elles sont sur `/teacher/dashboard/notifications`, avec un lien vers la fiche de l'élève ; le compteur du menu se met à jour chaque minute.
+- **Messages** : l'élève reçoit une notification et un e-mail avec les détails quand il entre dans une classe, quelle que soit la manière. L'enseignante reçoit une notification et un e-mail pour la première demande d'un élève dans un groupe, et une notification quand un élève choisit un service ou le soutien et attend une classe. Elles sont sur `/teacher/dashboard/notifications`, avec un lien vers la fiche de l'élève ; le compteur du menu se met à jour chaque minute.
 - **Disponibilités** : l'élève indique ses heures libres, à l'heure de l'académie. L'enseignante les voit dans les demandes, les fiches élèves et au moment de créer une classe. Son accueil liste aussi les élèves qui attendent une classe, avec un lien vers leur fiche.
 
 ## Crédits et absences
 
-- **Un crédit = une séance** d'un service dans un format, ou de soutien à un niveau scolaire. Un crédit d'un service ne paie pas un autre service. Le solde peut être négatif : ce sont des séances à régler.
+- **Un crédit = une séance** d'un service dans un format, ou de soutien à un niveau scolaire. Un crédit d'un service ne paie pas un autre service. Le solde devient négatif seulement si l'enseignante autorise une séance sans crédit : elle reste à régler.
 - **Retrait automatique** : une tâche (chaque minute, `CREDITS_TICK_MS`) retire un crédit à chaque élève de la classe quand une séance se termine, même si l'enseignante n'a pas noté la présence. Les séances d'avant la migration `025` ne comptent pas. Une classe sans service attend d'en avoir un.
-- **Absence** : l'élève, ou le parent d'un enfant géré, l'annonce depuis ses séances. Annoncée au moins 12 h avant (`cancellation_notice_hours`), la séance n'est pas comptée ; plus tard, elle l'est. L'enseignante est prévenue.
+- **Absence** : l'élève l'annonce depuis ses séances. Annoncée au moins 12 h avant (`cancellation_notice_hours`), la séance n'est pas comptée ; plus tard, elle l'est. L'enseignante est prévenue.
+- **Sans crédit, pas d'accès** : à 0 crédit, l'élève ne reçoit plus le lien de la séance (ni page, ni liste, ni notification, ni e-mail), il voit un lien pour payer. L'enseignante peut l'autoriser pour **une** séance depuis la page de la séance (`join_allowed`) : elle est alors comptée et reste à régler. Une séance qu'il n'a pas pu rejoindre n'est pas comptée (`locked_out`, décidé une fois à la fin). Avec un lien fixe, un élève qui l'a gardé peut encore l'ouvrir : l'enseignante le refuse dans Google Meet.
 - **Corrections** : sur la page de la séance, l'enseignante note la présence et peut compter ou non la séance pour chaque élève. Annuler une séance rend les crédits ; corriger le service d'une classe déplace les crédits déjà utilisés.
 - **Ajout** : l'enseignante ajoute les séances payées depuis la fiche de l'élève (`/teacher/dashboard/credits` donne la vue d'ensemble). L'élève est prévenu de l'ajout, puis quand il lui reste 1 ou 0 séance et à la première séance due.
 - **Registre** : `credit_entries` ne se modifie jamais ; une erreur se corrige par une nouvelle ligne.
+
+## Paiements
+
+- **À la main** : l'argent ne passe jamais par la plateforme, elle garde seulement la trace. L'enseignante active les moyens (espèces, mandat, virement, D17, Flouci) et écrit ses coordonnées sur `/teacher/dashboard/payments` ; les élèves connectés les voient sur `/dashboard/payments`.
+- **Déclaration** : l'élève choisit le service, un nombre libre de séances, le moyen et la date. Le montant est calculé par le serveur au prix actuel. Cinq déclarations sans réponse au maximum.
+- **Justificatif** (facultatif) : la famille joint une capture ou une photo (JPEG, PNG, WebP ou PDF, 5 Mo), à la déclaration ou plus tard, et peut la remplacer tant que l'enseignante n'a pas répondu. Le type est vérifié sur le contenu. Les fichiers sont privés (`PAYMENT_PROOFS_DIR`, par défaut `apps/api/private-files/payment-proofs`) : seuls l'élève et l'enseignante y accèdent, par l'API.
+- **Réponse** : l'enseignante confirme (en corrigeant si besoin le nombre de séances et le montant) ou refuse avec un motif. La confirmation ajoute les séances, numérote le reçu et prévient la famille, en une seule transaction. Un paiement reçu directement s'enregistre depuis la fiche de l'élève.
+- **Annulation** d'un paiement confirmé : les séances sont retirées et le reçu est marqué « annulé ».
+- **Reçu PDF** (`payments/receipt.ts`, pdfkit et police DejaVu pour l'arabe) : généré à la demande. Ce n'est **pas une facture**.
 
 ## Dashboard élève
 
@@ -117,8 +127,8 @@ La suite (paiements) est décrite dans [`docs/plans/0003-services-et-paiements.m
 
 Chaque liste de la plateforme a une recherche, des filtres et une pagination, avec les mêmes composants (`apps/web/src/app/components/list-controls.tsx`).
 
-- **Filtrées par l'API** (listes sans limite) : séances de l'enseignante (`GET /v1/teacher/lessons/search`, aussi pour la fiche d'un élève avec `studentId`), séances de l'élève (`GET /v1/dashboard/student/lessons`) et d'un enfant (`GET /v1/guardian/students/:id/lessons/search`), élèves de l'enseignante (`GET /v1/teacher/students/search`), notifications (`GET /v1/notifications` et celles d'un enfant, paginées dès qu'un paramètre est donné). Paramètres communs : `q`, `page`, `pageSize` (5 à 50) ; séances : `relation` (`upcoming`/`past`), `type`, `classId`, `status`, `from`/`to` ; élèves : `track`, `schoolStage`, `assessment`, `membership`. Les schémas sont dans le contrat partagé ; un paramètre inconnu répond 400. La recherche est littérale (`%` et `_` ne sont pas des jokers).
-- **Filtrées dans le navigateur** (listes courtes, chargées en entier) : classes, séances et programme d'une classe, candidats à ajouter, indisponibilités, devoirs, vocabulaire, notes, programme de l'élève, élèves d'un parent. La recherche ignore majuscules et accents.
+- **Filtrées par l'API** (listes sans limite) : séances de l'enseignante (`GET /v1/teacher/lessons/search`, aussi pour la fiche d'un élève avec `studentId`), séances de l'élève (`GET /v1/dashboard/student/lessons`), élèves de l'enseignante (`GET /v1/teacher/students/search`), notifications (`GET /v1/notifications` et celles d'un enfant, paginées dès qu'un paramètre est donné). Paramètres communs : `q`, `page`, `pageSize` (5 à 50) ; séances : `relation` (`upcoming`/`past`), `type`, `classId`, `status`, `from`/`to` ; élèves : `track`, `schoolStage`, `assessment`, `membership`. Les schémas sont dans le contrat partagé ; un paramètre inconnu répond 400. La recherche est littérale (`%` et `_` ne sont pas des jokers).
+- **Filtrées dans le navigateur** (listes courtes, chargées en entier) : classes, séances et programme d'une classe, candidats à ajouter, indisponibilités, devoirs, vocabulaire, notes, programme de l'élève. La recherche ignore majuscules et accents.
 - Non paginées volontairement : les membres d'une classe (10 au plus), les devoirs et le vocabulaire d'une seule séance, les demandes de responsable.
 
 ## Accès aux séances (bouton « Join lesson ») et notifications
@@ -126,10 +136,10 @@ Chaque liste de la plateforme a une recherche, des filtres et une pagination, av
 - **Google Meet automatique** (recommandé) : l'enseignante connecte une fois son compte Google (page *Classes* → « Connect Google account »). Ensuite, 5 minutes avant chaque séance, l'API crée un événement privé dans son Google Agenda avec une réunion Google Meet (API Google Calendar, `conferenceData`), enregistre le lien sur la séance, et le bouton des élèves devient cliquable. Une tâche interne passe toutes les 30 s (`GOOGLE_MEET_TICK_MS`) ; le lien est aussi créé à la demande si quelqu'un ouvre la séance à ce moment-là. La séance est verrouillée pendant la création : une seule réunion par séance. Le jeton Google est chiffré (AES-256-GCM) et révoqué à la déconnexion.
 - **Mode de création** (carte Google de la page *Classes*, `PUT /v1/teacher/google/mode`, migration `017`) : `automatic` (par défaut, 5 minutes avant) ou `manual` : rien n'est créé tant que l'enseignante n'a pas cliqué sur « Start lesson » ; la tâche interne et l'ouverture de la séance ne créent rien, et les élèves voient « Waiting for your teacher… » (`waitsForTeacher` dans la séance et le tableau de bord) puis le bouton devient vert dès le démarrage.
 - **Lien fixe** (alternative) : une réunion réutilisable collée dans l'onglet *Settings* d'une classe remplace la création automatique pour cette classe ; une séance individuelle peut aussi avoir son propre lien. Seuls les liens `https://` sont acceptés. L'application ne fabrique plus de faux codes Meet (migration `015`).
-- **Bouton « Join lesson »** (élève, parent d'un enfant) et **« Start lesson »** (enseignante) : actif de **5 minutes avant le début** jusqu'à la fin de la séance ; avant, il est grisé avec l'heure d'ouverture et un compte à rebours. Il apparaît sur la page de la séance, sur l'aperçu élève le jour de la séance et dans la liste du parent.
-- **Appliqué par l'API** : le lien n'est envoyé aux élèves et aux parents qu'à partir de 5 minutes avant le début (`lessonJoinWindow` dans le contrat partagé) ; avant, `videoUrl` vaut `null` et `joinOpensAt` indique l'heure d'ouverture. La page se recharge seule au moment où la fenêtre s'ouvre. `start-meet` est refusé avant cette fenêtre ou sans lien.
-- **Une seule notification par séance** (migration `018`, `lessons.students_notified_at`) : le premier « Start lesson » prévient les élèves (notification + e-mail, ou parents pour un enfant) ; les clics suivants, même simultanés, rouvrent seulement la réunion (`notified: false`). L'enseignante peut renvoyer volontairement avec « Resend notification » (`POST /v1/lessons/:id/resend-notification`), au plus une fois toutes les 2 minutes. Si l'envoi échoue, le prochain clic réessaie.
-- **« Start lesson »** ouvre la réunion pour l'enseignante et prévient chaque élève : notification sur son tableau de bord et e-mail (aux parents pour un enfant).
+- **Bouton « Join lesson »** (élève) et **« Start lesson »** (enseignante) : actif de **5 minutes avant le début** jusqu'à la fin de la séance ; avant, il est grisé avec l'heure d'ouverture et un compte à rebours. Il apparaît sur la page de la séance, sur l'aperçu élève le jour de la séance.
+- **Appliqué par l'API** : le lien n'est envoyé aux élèves qu'à partir de 5 minutes avant le début (`lessonJoinWindow` dans le contrat partagé) ; avant, `videoUrl` vaut `null` et `joinOpensAt` indique l'heure d'ouverture. La page se recharge seule au moment où la fenêtre s'ouvre. `start-meet` est refusé avant cette fenêtre ou sans lien.
+- **Une seule notification par séance** (migration `018`, `lessons.students_notified_at`) : le premier « Start lesson » prévient les élèves (notification + e-mail) ; les clics suivants, même simultanés, rouvrent seulement la réunion (`notified: false`). L'enseignante peut renvoyer volontairement avec « Resend notification » (`POST /v1/lessons/:id/resend-notification`), au plus une fois toutes les 2 minutes. Si l'envoi échoue, le prochain clic réessaie.
+- **« Start lesson »** ouvre la réunion pour l'enseignante et prévient chaque élève : notification sur son tableau de bord et e-mail.
 - La page `/dashboard/notifications` conserve l'historique des alertes, avec statut de lecture.
 
 ### Configurer Google (une fois)
@@ -142,11 +152,10 @@ Chaque liste de la plateforme a une recherche, des filtres et une pagination, av
 
 À vérifier avec le vrai compte : la création de Meet via l'API Calendar avec un compte Gmail personnel, et le fait qu'un élève non invité doit « demander à participer » (l'enseignante l'admet) — c'est le fonctionnement normal de Google Meet pour les comptes personnels.
 
-## Responsables (guardians) et élèves mineurs
+## Élèves mineurs
 
-- Un compte `guardian` (inscription via `/guardian/signup`) peut être lié à un ou plusieurs élèves. En dessous de `GUARDIAN_AGE_THRESHOLD` ans (12 par défaut), l'élève n'a pas de login : le responsable crée son profil et gère réservations, annulation, profil et test de niveau en son nom.
-- Entre le seuil et 18 ans, le responsable lie un compte élève existant par email ; la liaison reste `pending` jusqu'à acceptation par l'élève depuis `/dashboard`. Le responsable n'a alors qu'une visibilité sur les leçons et notifications.
-- À 18 ans, tout accès tuteur est révoqué automatiquement. Les notes privées de l'enseignante ne sont visibles ni par les élèves ni par les responsables ; les responsables ne voient pas non plus les notes visibles ni les devoirs.
-- Voir `docs/adr/0001-guardians-and-minors.md` pour les données collectées sur les mineurs.
+- Il n'y a **pas de compte parent** : le parent crée le compte élève de son enfant avec sa propre adresse e-mail et l'utilise directement. Deux enfants ont deux comptes, avec deux adresses différentes.
+- À l'inscription, si l'élève a moins de 18 ans, le **nom et le téléphone d'un parent** sont obligatoires. L'enseignante les voit sur la fiche de l'élève ; ils se modifient dans le profil.
+- Voir `docs/adr/0004-no-guardian-accounts.md`.
 
 Les migrations de ce dépôt sont destinées à une base neuve ; elles ne remplacent pas une migration de production.

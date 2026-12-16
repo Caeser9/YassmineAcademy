@@ -25,7 +25,7 @@ export default function LoginPage() {
     setSuccessMessage(result.message);
     const destination = result.user.role === 'teacher'
       ? (result.mfaEnrollmentRequired ? '/teacher/security' : '/teacher/dashboard')
-      : result.user.role === 'guardian' ? '/guardian/dashboard' : '/onboarding';
+      : '/onboarding';
     window.setTimeout(() => window.location.assign(destination), 300);
   }
 

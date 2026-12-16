@@ -13,7 +13,7 @@ export const stageLabels: Record<SchoolStage, string> = { primary: 'Primary scho
 export const levelLabels: Record<NonNullable<OpenGroup['level']>, string> = { beginner: 'Beginner', elementary: 'Elementary', intermediate: 'Intermediate', upper_intermediate: 'Upper-intermediate', advanced: 'Advanced' };
 export const formatLabels: Record<ClassFormat, string> = { group: 'Small group', individual: 'One-to-one' };
 
-/** Lets a student (or a parent for a child) choose school support, or an English course with its format and services. */
+/** Lets a student choose school support, or an English course with its format and services. */
 export function TrackFields({ idPrefix, value, onChange, errors }: {
   idPrefix: string;
   value: TrackValue;

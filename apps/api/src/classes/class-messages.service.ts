@@ -17,7 +17,7 @@ export const classPriceSql = `(SELECT amount_millimes FROM session_prices
   ORDER BY session_prices.id DESC LIMIT 1)`;
 
 /**
- * Tells students, guardians and the teacher what happens with groups. Always called after the
+ * Tells students and the teacher what happens with groups. Always called after the
  * change is saved: a message that cannot be sent is logged and never undoes the change.
  */
 @Injectable()
@@ -58,20 +58,15 @@ export class ClassMessagesService {
     };
   }
 
-  /** A notification for each student, and an email to them or to the guardians of a child profile. */
-  private async tellStudents(studentIds: string[], title: string, lines: string[]) {
+  /** A notification and an email for each student. */
+  private async tellStudents(studentIds: string[], title: string, lines: string[], linkUrl?: string) {
     if (!studentIds.length) return;
-    const contacts = await this.db.pool.query<{ id: string; name: string; emails: string[] }>(
-      `SELECT users.id, ${studentName} AS name,
-              CASE WHEN users.email LIKE '%@yassmine.invalid'
-                THEN ARRAY(SELECT guardian.email FROM student_guardians JOIN users guardian ON guardian.id = student_guardians.guardian_id
-                           WHERE student_guardians.student_id = users.id AND student_guardians.status = 'active')
-                ELSE ARRAY[users.email] END AS emails
-       FROM users WHERE users.id = ANY($1::uuid[])`, [studentIds],
+    const contacts = await this.db.pool.query<{ id: string; name: string; email: string }>(
+      `SELECT users.id, ${studentName} AS name, users.email FROM users WHERE users.id = ANY($1::uuid[])`, [studentIds],
     );
     for (const contact of contacts.rows) {
-      await this.notifications.create({ userId: contact.id, type: 'general', title, message: lines.join('\n').slice(0, 1000) });
-      for (const email of new Set(contact.emails)) await this.email.sendUpdate(email, title, contact.name, lines);
+      await this.notifications.create({ userId: contact.id, type: 'general', title, message: lines.join('\n').slice(0, 1000), linkUrl });
+      await this.email.sendUpdate(contact.email, title, contact.name, lines);
     }
   }
 
@@ -80,9 +75,46 @@ export class ClassMessagesService {
   }
 
   private async creditLabel(pocket: { service_id: string | null; school_stage: string | null; format: string }) {
-    if (!pocket.service_id) return `Soutien scolaire, ${stages[pocket.school_stage ?? ''] ?? ''}`;
+    if (!pocket.service_id) return this.subjectLabel(null, pocket.school_stage, pocket.format);
     const service = await this.db.pool.query<{ name: string }>('SELECT name FROM services WHERE id = $1', [pocket.service_id]);
-    return `${service.rows[0]?.name ?? "Cours d'anglais"}, ${pocket.format === 'individual' ? 'en individuel' : 'en groupe'}`;
+    return this.subjectLabel(service.rows[0]?.name ?? "Cours d'anglais", null, pocket.format);
+  }
+
+  /** "Speaking Club, en groupe" or "Soutien scolaire, collège". */
+  subjectLabel(serviceName: string | null, schoolStage: string | null, format: string) {
+    return serviceName ? `${serviceName}, ${format === 'individual' ? 'en individuel' : 'en groupe'}` : `Soutien scolaire, ${stages[schoolStage ?? ''] ?? ''}`;
+  }
+
+  /** A proof joined after the declaration: told in the platform only. */
+  proofAdded(studentId: string, payment: string) {
+    return this.safely(async () => {
+      const result = await this.db.pool.query<{ teacher_id: string; name: string }>(
+        `SELECT teacher_profiles.user_id AS teacher_id, ${studentName} AS name FROM users CROSS JOIN teacher_profiles
+         WHERE users.id = $1 AND teacher_profiles.is_default AND teacher_profiles.user_id IS NOT NULL`, [studentId],
+      );
+      const row = result.rows[0];
+      if (row) await this.notifications.create({ userId: row.teacher_id, type: 'general', title: `Justificatif de paiement ajouté : ${row.name}`.slice(0, 160), message: payment, linkUrl: `${webUrl()}/teacher/dashboard/payments` });
+    });
+  }
+
+  /** Tells the teacher that a family says it paid. */
+  paymentDeclared(studentId: string, lines: string[]) {
+    return this.safely(async () => {
+      const result = await this.db.pool.query<{ id: string; email: string; teacher_name: string; student_name: string }>(
+        `SELECT teacher.id, teacher.email, teacher_profiles.display_name AS teacher_name, (SELECT ${studentName} FROM users WHERE users.id = $1) AS student_name
+         FROM teacher_profiles JOIN users teacher ON teacher.id = teacher_profiles.user_id WHERE teacher_profiles.is_default`, [studentId],
+      );
+      const row = result.rows[0];
+      if (!row) return;
+      const title = `Paiement à confirmer : ${row.student_name}`.slice(0, 160);
+      await this.notifications.create({ userId: row.id, type: 'general', title, message: lines.join('\n').slice(0, 1000), linkUrl: `${webUrl()}/teacher/dashboard/payments` });
+      await this.email.sendUpdate(row.email, title, row.teacher_name, lines);
+    });
+  }
+
+  /** Tells the family what the teacher answered. */
+  paymentAnswered(studentId: string, title: string, lines: string[]) {
+    return this.safely(() => this.tellStudents([studentId], title, lines, `${webUrl()}/dashboard/payments`));
   }
 
   /** After a session is counted: only tells the family when the credits are about to run out, or just did. */
@@ -90,8 +122,8 @@ export class ClassMessagesService {
     return this.safely(async () => {
       if (left > 1 || left < -1) return;
       const label = await this.creditLabel(pocket);
-      const line = left === 1 ? 'Il vous reste 1 séance.' : left === 0 ? "Vous n'avez plus de séance d'avance." : 'Votre dernière séance reste à régler.';
-      await this.tellStudents([studentId], `Crédits : ${label}`.slice(0, 160), [line, 'Contactez votre professeur pour ajouter des séances.']);
+      const line = left === 1 ? 'Il vous reste 1 séance.' : left === 0 ? "Vous n'avez plus de séance d'avance : réglez la suite pour pouvoir rejoindre la prochaine séance." : 'Votre dernière séance reste à régler.';
+      await this.tellStudents([studentId], `Crédits : ${label}`.slice(0, 160), [line, 'Pour ajouter des séances, ouvrez la page « Payments » de votre espace.'], `${webUrl()}/dashboard/payments`);
     });
   }
 
@@ -99,6 +131,34 @@ export class ClassMessagesService {
     return this.safely(async () => {
       const label = await this.creditLabel(pocket);
       await this.tellStudents([studentId], `Séances ajoutées : ${label}`.slice(0, 160), [`Séances ajoutées : ${sessions}`, `Solde actuel : ${left}`]);
+    });
+  }
+
+  private async lessonText(lessonId: string) {
+    const result = await this.db.pool.query<{ class_name: string; starts_at: Date; time_zone: string }>(
+      `SELECT classes.name AS class_name, lessons.starts_at, teacher_profiles.time_zone FROM lessons JOIN classes ON classes.id = lessons.class_id
+       JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id WHERE lessons.id = $1`, [lessonId],
+    );
+    const row = result.rows[0];
+    return row ? { name: row.class_name, when: new Intl.DateTimeFormat('fr-FR', { timeZone: row.time_zone, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(row.starts_at) } : null;
+  }
+
+  /** Sent instead of the meeting link to the students without credit. */
+  lockedOut(lessonId: string, studentIds: string[]) {
+    return this.safely(async () => {
+      const lesson = studentIds.length ? await this.lessonText(lessonId) : null;
+      if (lesson) await this.tellStudents(studentIds, `Paiement nécessaire : ${lesson.name}`.slice(0, 160), [
+        `La séance du ${lesson.when} commence, mais vous n'avez plus de séance d'avance : vous ne pouvez pas la rejoindre pour le moment.`,
+        'Déclarez votre paiement dans votre espace, page « Payments », ou contactez votre professeur.',
+      ], `${webUrl()}/dashboard/payments`);
+    });
+  }
+
+  /** The teacher lets a student without credit join one session. */
+  joinAllowed(lessonId: string, studentId: string) {
+    return this.safely(async () => {
+      const lesson = await this.lessonText(lessonId);
+      if (lesson) await this.tellStudents([studentId], `Accès autorisé : ${lesson.name}`.slice(0, 160), [`Votre professeur vous autorise à rejoindre la séance du ${lesson.when}.`, 'Cette séance reste à régler.'], `${webUrl()}/dashboard/lessons/${lessonId}`);
     });
   }
 

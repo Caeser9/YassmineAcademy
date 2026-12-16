@@ -4,7 +4,7 @@ import * as argon2 from 'argon2';
 import * as QRCode from 'qrcode';
 import type { Request } from 'express';
 import type { PoolClient } from 'pg';
-import { LoginInput, LoginMfaInput, SessionUser, SignupInput, GuardianSignupInput, TotpSetupResponse } from '@yassmine/shared';
+import { isMinor, LoginInput, LoginMfaInput, SessionUser, SignupInput, TotpSetupResponse } from '@yassmine/shared';
 import { Database } from '../db/database';
 import { AuditService } from './audit.service';
 import { EmailService } from './email.service';
@@ -16,7 +16,7 @@ const EMAIL_VERIFICATION_TTL_HOURS = Number(process.env.EMAIL_VERIFICATION_TTL_H
 // Maximum lifetime of a sign-in (refresh-token family). Rotation never extends it.
 const SESSION_TTL_HOURS = Number(process.env.SESSION_TTL_HOURS ?? 168);
 const MFA_REQUIRED_ROLES = new Set(['teacher', 'admin']);
-const ROLES = new Set(['student', 'teacher', 'admin', 'guardian']);
+const ROLES = new Set(['student', 'teacher', 'admin']);
 
 export type IssuedTokens = { access: string; refresh: string; refreshExpiresAt: Date };
 export type SessionAccount = SessionUser & { id: string; mfa: boolean; familyId: string };
@@ -92,39 +92,7 @@ export class AuthService {
   }
 
   async signup(input: SignupInput): Promise<'created' | 'email_exists'> {
-    return this.registerAccount({
-      email: input.email,
-      password: input.password,
-      timeZone: input.timeZone,
-      locale: input.locale,
-      role: 'student',
-      dateOfBirth: input.dateOfBirth,
-    });
-  }
-
-  async signupGuardian(input: GuardianSignupInput): Promise<'created' | 'email_exists'> {
-    return this.registerAccount({
-      email: input.email,
-      password: input.password,
-      timeZone: input.timeZone,
-      locale: input.locale,
-      role: 'guardian',
-      firstName: input.firstName,
-      lastName: input.lastName,
-    });
-  }
-
-  private async registerAccount(options: {
-    email: string;
-    password: string;
-    timeZone: string;
-    locale: string;
-    role: 'student' | 'guardian';
-    dateOfBirth?: string;
-    firstName?: string;
-    lastName?: string;
-  }): Promise<'created' | 'email_exists'> {
-    const existing = await this.db.pool.query('SELECT 1 FROM users WHERE lower(email) = lower($1)', [options.email]);
+    const existing = await this.db.pool.query('SELECT 1 FROM users WHERE lower(email) = lower($1)', [input.email]);
     if (existing.rowCount) return 'email_exists';
 
     if (!this.email.isConfigured) {
@@ -135,7 +103,7 @@ export class AuthService {
     }
 
     try {
-      await this.assertNotCompromised(options.password);
+      await this.assertNotCompromised(input.password);
     } catch (error) {
       this.logFailure('hibp_check', error);
       throw error;
@@ -143,25 +111,26 @@ export class AuthService {
 
     let hash: string;
     try {
-      hash = await argon2.hash(options.password, this.argonOptions);
+      hash = await argon2.hash(input.password, this.argonOptions);
     } catch (error) {
       this.logFailure('password_hash', error);
       throw error;
     }
 
-    const displayName = options.firstName && options.lastName ? `${options.firstName} ${options.lastName}` : null;
+    // Kept only for a student under 18: nobody else's contact is needed.
+    const minor = isMinor(input.dateOfBirth);
     let verification: { email: string; token: string } | null = null;
     try {
       verification = await this.db.transaction(async (client) => {
         const result = await client.query<{ id: string }>(
           `INSERT INTO users (
              email, role, time_zone, locale, date_of_birth, terms_accepted_at, terms_version,
-             first_name, last_name, display_name
+             parent_name, parent_phone
            )
-           VALUES ($1, $6, $2, $3, $4::date, now(), $5, $7, $8, $9)
+           VALUES ($1, 'student', $2, $3, $4::date, now(), $5, $6, $7)
            ON CONFLICT (lower(email)) DO NOTHING RETURNING id`,
-          [options.email, options.timeZone, options.locale, options.dateOfBirth ?? null, TERMS_VERSION,
-           options.role, options.firstName ?? null, options.lastName ?? null, displayName],
+          [input.email, input.timeZone, input.locale, input.dateOfBirth, TERMS_VERSION,
+           minor ? input.parentName : null, minor ? input.parentPhone : null],
         );
         const userId = result.rows[0]?.id;
         if (!userId) return null;
@@ -174,7 +143,7 @@ export class AuthService {
            VALUES ($1, $2, now() + ($3::int * interval '1 hour'))`,
           [userId, token.hash, EMAIL_VERIFICATION_TTL_HOURS],
         );
-        return { email: options.email, token: token.token };
+        return { email: input.email, token: token.token };
       });
     } catch (error) {
       this.logFailure('database_write', error);

@@ -2,7 +2,7 @@
 
 import { apiFetch } from '@/lib/api-fetch';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { formatDinars, maxClassCapacity, schoolStages, sessionMinutes, type ClassFormat, type ClassSummary, type SchoolStage, type ServiceCatalogueResponse, type StudentTrack, type TeacherClassDetailResponse, type TeacherClassesResponse } from '@yassmine/shared';
 import { formatTeacherDate, useTeacherDashboard } from '../components/teacher-dashboard-provider';
 import { levelLabels, stageLabels } from '../../../components/track-fields';
@@ -10,6 +10,7 @@ import { CandidatePicker } from './candidate-picker';
 import { classKind, errorText, slotLabel } from './class-labels';
 import { previewSchedule, ScheduleEditor, type ScheduleValue } from './schedule-editor';
 import { ClassRequests } from '../components/class-requests';
+import { WaitingStudents } from '../components/waiting-students';
 import { Meter } from '../../../components/meter';
 import { GoogleConnectionCard } from './google-connection';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../../components/list-controls';
@@ -55,6 +56,12 @@ export default function TeacherClassesPage() {
   const [classes, setClasses] = useState<TeacherClassesResponse['classes'] | null>(null);
   const [loadError, setLoadError] = useState('');
   const [formOpen, setFormOpen] = useState(false);
+  const [accepted, setAccepted] = useState(0);
+  const formSection = useRef<HTMLElement>(null);
+  // The form is below the requests: bring it into view when the teacher asks for it.
+  const showForm = useRef(false);
+  const openForm = () => { showForm.current = true; setFormOpen(true); };
+  useEffect(() => { if (formOpen && showForm.current) { showForm.current = false; formSection.current?.scrollIntoView({ block: 'start' }); } }, [formOpen]);
   const [formError, setFormError] = useState('');
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
@@ -99,7 +106,7 @@ export default function TeacherClassesPage() {
     if (params.get('format') === 'group' || params.get('format') === 'individual') setFormat(params.get('format') as ClassFormat);
     if (params.get('service')) setServiceId(params.get('service')!);
     if (schoolStages.includes(params.get('stage') as SchoolStage)) setStage(params.get('stage') as SchoolStage);
-    setFormOpen(true);
+    openForm();
   }, []);
   const offered = catalogue?.services.filter((service) => !service.archived && service.prices[effectiveFormat] !== null) ?? [];
   const service = track === 'training' ? offered.find((item) => item.id === serviceId) : undefined;
@@ -137,13 +144,14 @@ export default function TeacherClassesPage() {
         <h1>Groups and one-to-one courses.</h1>
         <p>Each class has a weekly timetable and its own course plan. Course content opens for students one session at a time.</p>
       </div>
-      {classes && !formOpen ? <button className="register-button" type="button" onClick={() => setFormOpen(true)}>+ New class</button> : null}
+      {classes && !formOpen ? <button className="register-button" type="button" onClick={openForm}>+ New class</button> : null}
     </section>
 
-    <ClassRequests apiBaseUrl={apiBaseUrl} timeZone={viewerTimeZone} onAccepted={loadClasses} />
+    <ClassRequests apiBaseUrl={apiBaseUrl} timeZone={viewerTimeZone} showEmpty onAccepted={() => { loadClasses(); setAccepted((count) => count + 1); }} />
+    <WaitingStudents apiBaseUrl={apiBaseUrl} reloadKey={accepted} />
     <GoogleConnectionCard apiBaseUrl={apiBaseUrl} />
 
-    {formOpen ? <section className="dashboard-section class-panel" aria-labelledby="new-class-title">
+    {formOpen ? <section ref={formSection} className="dashboard-section class-panel" aria-labelledby="new-class-title">
       <div className="class-panel-heading">
         <div><p className="dashboard-card-label">New class</p><h2 id="new-class-title">Create a class</h2></div>
         {classes?.length ? <button className="text-button" type="button" onClick={() => setFormOpen(false)}>Close</button> : null}

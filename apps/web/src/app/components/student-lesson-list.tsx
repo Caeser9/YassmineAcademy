@@ -14,7 +14,7 @@ const initialFilters: LessonFilters = { type: 'all', classId: '', period: 'all',
 
 /**
  * A student's sessions with search, filters and pagination (filtered by the API), for the
- * student's own pages and a guardian's view of a child. `renderRow` draws one <li>.
+ * student's own pages. `renderRow` draws one <li>.
  */
 export function StudentLessonList({ path, relation, pageSize, eyebrow, title, headingId, emptyTitle, emptyText, reloadKey, renderRow }: {
   path: string;
