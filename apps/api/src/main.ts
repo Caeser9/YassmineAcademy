@@ -10,6 +10,9 @@ import { uploadRootDirectory } from './dashboard/avatar-storage';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false, logger: ['log', 'error', 'warn'] });
+  // Behind a proxy, the visitor's address comes from it. Without this, every visitor would share one
+  // address, and one person could use up the sign-in attempts of everybody.
+  if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY));
   const securityHeaders: RequestHandler = (_request, response, next) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('X-Frame-Options', 'DENY');
