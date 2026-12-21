@@ -7,6 +7,7 @@
     "build": "tsc -p tsconfig.build.json",
     "db:migrate": "node --env-file=../../.env.local --import tsx src/db/migrate.ts",
     "teacher:activate": "node --env-file=../../.env.local --import tsx src/teacher/activate-teacher.ts",
+    "trial:reset": "node --env-file=../../.env.local --import tsx scripts/reset-trial.ts",
     "test:e2e": "node --env-file-if-exists=../../.env.local --import tsx scripts/e2e.ts"
   },
   "dependencies": {

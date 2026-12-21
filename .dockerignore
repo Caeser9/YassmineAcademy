@@ -13,3 +13,5 @@ Jenkinsfile
 deploy
 docs
 figma-export
+local
+*.cmd

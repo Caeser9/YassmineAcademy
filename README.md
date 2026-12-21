@@ -21,6 +21,16 @@ pnpm dev
 
 L'interface est sur http://localhost:3000. L'API expose `/v1` au port défini par `PORT` (4000 par défaut). Les migrations créent les comptes, l'authentification (jetons de rafraîchissement, TOTP, journal d'audit), les leçons et les notifications.
 
+### Sans terminal, avec Docker
+
+Double-cliquer sur `Lancer le site.cmd` : il démarre Docker Desktop si besoin, prépare la dernière version du site, la lance et ouvre http://localhost:3000. Ensuite, le groupe `yassmine-site` de Docker Desktop a les boutons démarrer et arrêter. Relancer le fichier après une modification du code.
+
+Il remplace `pnpm dev` et utilise la même base, les mêmes fichiers et le même `.env.local` : ne pas lancer les deux ensemble. Les migrations sont appliquées au démarrage. Configuration : `local/compose.yml`.
+
+### Repartir de zéro
+
+`pnpm trial:reset` montre ce qui serait gardé (compte de l'enseignante, services, prix, disponibilités, moyens de paiement) ; `pnpm trial:reset --confirm` le fait. L'ancienne base et les fichiers sont mis de côté, pas supprimés.
+
 ## Sécurité du signup
 
 - `@yassmine/shared` est la source du schéma d'entrée partagé par le navigateur et l'API : email normalisé, mot de passe et confirmation, date de naissance, fuseau horaire, langue et acceptation des conditions ; les propriétés inconnues sont rejetées.

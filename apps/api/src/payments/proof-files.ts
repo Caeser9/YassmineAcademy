@@ -6,7 +6,7 @@ import { basename, join, resolve } from 'node:path';
  * Proofs of payment can show bank details: they live outside the public `/uploads` directory
  * and are only streamed by the API to the student who sent them and to the teacher.
  */
-function directory() {
+export function paymentProofsDirectory() {
   return resolve(process.env.PAYMENT_PROOFS_DIR?.trim() || join(process.cwd(), 'private-files', 'payment-proofs'));
 }
 
@@ -25,17 +25,17 @@ export function proofFormat(buffer: Buffer) {
 /** Stores the file under a random name and returns it. */
 export async function storeProof(buffer: Buffer, extension: string) {
   const key = `${randomUUID()}.${extension}`;
-  await mkdir(directory(), { recursive: true });
-  await writeFile(join(directory(), key), buffer, { flag: 'wx' });
+  await mkdir(paymentProofsDirectory(), { recursive: true });
+  await writeFile(join(paymentProofsDirectory(), key), buffer, { flag: 'wx' });
   return key;
 }
 
 export async function readProof(key: string) {
   const name = basename(key);
   const format = formats.find((item) => name.endsWith(`.${item.extension}`))!;
-  return { content: await readFile(join(directory(), name)), type: format.type, extension: format.extension };
+  return { content: await readFile(join(paymentProofsDirectory(), name)), type: format.type, extension: format.extension };
 }
 
 export async function removeProof(key: string) {
-  await rm(join(directory(), basename(key)), { force: true });
+  await rm(join(paymentProofsDirectory(), basename(key)), { force: true });
 }

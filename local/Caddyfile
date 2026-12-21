@@ -1,0 +1,9 @@
+# Same routes as deploy/Caddyfile, without HTTPS.
+:80 {
+	handle_path /api/* {
+		reverse_proxy api:4100
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

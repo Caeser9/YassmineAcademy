@@ -1,0 +1,56 @@
+# The whole site on this computer, without a terminal: double-click "Lancer le site.cmd" at the root,
+# then use the start and stop buttons of "yassmine-site" in Docker Desktop.
+# It replaces `pnpm dev` and works on the same database, files and .env.local: never run both together.
+name: yassmine-site
+
+services:
+  api:
+    image: yassmine-site-api
+    build: { context: .., target: api }
+    init: true
+    environment:
+      # Caddy is the only proxy in front.
+      TRUST_PROXY: "1"
+      NO_COLOR: "1"
+    # Seen from a container, the PostgreSQL of this computer is host.docker.internal.
+    command:
+      - sh
+      - -c
+      - |
+        cat > /tmp/local.cjs <<'JS'
+        const url = new URL(process.env.DATABASE_URL);
+        if (['localhost', '127.0.0.1'].includes(url.hostname)) url.hostname = 'host.docker.internal';
+        process.env.DATABASE_URL = url.toString();
+        JS
+        node --env-file=/config/env --require /tmp/local.cjs dist/db/migrate.js && exec node --env-file=/config/env --require /tmp/local.cjs dist/main.js
+    volumes:
+      - ../.env.local:/config/env:ro
+      - ../apps/api/uploads:/data/uploads
+      - ../apps/api/private-files/course-files:/data/course-files
+      - ../apps/api/private-files/payment-proofs:/data/payment-proofs
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4100/v1/public/offer').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  web:
+    image: yassmine-site-web
+    build: { context: .., target: web }
+    init: true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  proxy:
+    image: caddy:2-alpine
+    # Only this computer can open it.
+    ports:
+      - "127.0.0.1:3000:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      api: { condition: service_healthy }
+      web: { condition: service_healthy }

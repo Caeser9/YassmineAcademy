@@ -7,6 +7,7 @@
     "dev": "pnpm --parallel --filter @yassmine/api --filter @yassmine/web dev",
     "build": "pnpm --filter @yassmine/shared build && pnpm --filter @yassmine/api build && pnpm --filter @yassmine/web build",
     "db:migrate": "pnpm --filter @yassmine/api db:migrate",
-    "teacher:activate": "pnpm --filter @yassmine/api teacher:activate"
+    "teacher:activate": "pnpm --filter @yassmine/api teacher:activate",
+    "trial:reset": "pnpm --filter @yassmine/api trial:reset"
   }
 }
