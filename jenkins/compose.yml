@@ -1,0 +1,43 @@
+# Jenkins on your computer: docker compose up -d --build, then http://localhost:8080
+name: jenkins
+
+services:
+  # A Docker of its own: Jenkins never sees the containers and data of your computer.
+  docker:
+    image: docker:29-dind
+    privileged: true
+    restart: unless-stopped
+    command: ["dockerd", "--host=unix:///docker/docker.sock", "--group=1000", "--insecure-registry=jenkins:5000"]
+    volumes:
+      - docker_data:/var/lib/docker
+      - docker_socket:/docker
+      # Same path on both sides: the folders Jenkins gives to containers exist here too.
+      - home:/var/jenkins_home
+    healthcheck:
+      test: ["CMD", "docker", "--host=unix:///docker/docker.sock", "info"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  jenkins:
+    build: .
+    init: true
+    restart: unless-stopped
+    depends_on:
+      docker: { condition: service_healthy }
+    # Only this computer can open it.
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file: .env
+    environment:
+      DOCKER_HOST: unix:///docker/docker.sock
+      JAVA_OPTS: -Djenkins.install.runSetupWizard=false -Xmx768m ${EXTRA_JAVA_OPTS:-}
+    volumes:
+      - home:/var/jenkins_home
+      - docker_socket:/docker
+      - ./secrets:/run/keys:ro
+
+volumes:
+  home:
+  docker_data:
+  docker_socket:

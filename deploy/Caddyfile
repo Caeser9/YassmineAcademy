@@ -1,4 +1,13 @@
 # HTTPS certificates are requested and renewed by Caddy on its own.
+{
+	metrics
+}
+
+# Read by Prometheus inside the server. Never published outside.
+:9180 {
+	metrics
+}
+
 {$DOMAIN} {
 	encode zstd gzip
 

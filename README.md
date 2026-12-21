@@ -4,7 +4,7 @@ Monorepo de la plateforme de cours d'anglais : API NestJS, interface Next.js, co
 
 ## Mise en ligne
 
-Le tutoriel complet (serveur, HTTPS, déploiement, sauvegardes, surveillance) est dans [docs/devops/tutoriel.md](docs/devops/tutoriel.md). Chaque `git push` lance les tests ; sur `main`, les images sont aussi fabriquées et essayées. L'installation se lance à la main (Actions > Deploy).
+Le tutoriel complet, de Git au monitoring, est dans [docs/devops/tutoriel.md](docs/devops/tutoriel.md). Chaque `git push` sur `main` est pris par Jenkins (`jenkins/`, `Jenkinsfile`) : tests, images, essai complet, puis installation sur le serveur (`deploy/`), surveillé par Prometheus et Grafana (`deploy/monitoring/`).
 
 ## Démarrage local
 

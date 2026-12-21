@@ -1,0 +1,98 @@
+# Monitoring, on the server. Grafana is only reachable through an SSH tunnel (see the tutorial).
+name: monitoring
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 5m, max-file: "2" }
+
+services:
+  # Reads and keeps the measures, and checks the alert rules.
+  prometheus:
+    <<: *common
+    image: prom/prometheus:v3.17.0
+    mem_limit: 512m
+    environment: { DOMAIN: "${DOMAIN:?missing in .env}" }
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - sed "s|__DOMAIN__|$$DOMAIN|g" /config/prometheus.yml > /tmp/prometheus.yml && cp /config/alerts.yml /tmp/alerts.yml && exec /bin/prometheus --config.file=/tmp/prometheus.yml --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=30d --storage.tsdb.retention.size=2GB
+    volumes:
+      - ./prometheus.yml:/config/prometheus.yml:ro
+      - ./alerts.yml:/config/alerts.yml:ro
+      - prometheus:/prometheus
+    networks: [default, site]
+
+  # Sends the alerts by email, grouped and without repeating them every minute.
+  alertmanager:
+    <<: *common
+    image: prom/alertmanager:v0.35.1
+    mem_limit: 128m
+    environment:
+      USER_: ${GMAIL_SMTP_USER}
+      PASSWORD_: ${GMAIL_SMTP_APP_PASSWORD}
+      TO_: ${ALERT_EMAIL:-}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - umask 077; printf %s "$$PASSWORD_" | tr -d ' ' > /tmp/password; sed -e "s|__FROM__|$$USER_|g" -e "s|__TO__|$${TO_:-$$USER_}|g" /config/alertmanager.yml > /tmp/alertmanager.yml && exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
+    volumes:
+      - ./alertmanager.yml:/config/alertmanager.yml:ro
+      - alertmanager:/alertmanager
+
+  grafana:
+    <<: *common
+    image: grafana/grafana:13.4.0
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?missing in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /dashboards/yassmine.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/dashboards:ro
+      - grafana:/var/lib/grafana
+
+  # The server: processor, memory, disk, and the date of the last backup.
+  node:
+    <<: *common
+    image: prom/node-exporter:v1.13.1
+    mem_limit: 64m
+    pid: host
+    command: ["--path.rootfs=/host", "--collector.textfile.directory=/textfile"]
+    volumes:
+      - /:/host:ro
+      - ../metrics:/textfile:ro
+
+  # Visits the site like a student would.
+  blackbox:
+    <<: *common
+    image: prom/blackbox-exporter:v0.30.0
+    mem_limit: 64m
+    command: ["--config.file=/config/blackbox.yml"]
+    volumes:
+      - ./blackbox.yml:/config/blackbox.yml:ro
+    networks: [default, site]
+
+  postgres:
+    <<: *common
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    mem_limit: 64m
+    environment:
+      DATA_SOURCE_URI: db:5432/yassmine?sslmode=disable
+      DATA_SOURCE_USER: academy
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD}
+    networks: [default, site]
+
+networks:
+  site:
+    name: yassmine_default
+    external: true
+
+volumes:
+  prometheus:
+  alertmanager:
+  grafana:

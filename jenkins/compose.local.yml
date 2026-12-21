@@ -1,0 +1,9 @@
+# Added by jenkins/local.ps1: Jenkins reads this computer instead of GitHub, and never installs anything.
+services:
+  jenkins:
+    environment:
+      REPO_URL: file:///repo
+      DEPLOY: "off"
+      JAVA_OPTS: -Djenkins.install.runSetupWizard=false -Xmx768m -Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true
+    volumes:
+      - ./local.git:/repo:ro

@@ -1,0 +1,43 @@
+groups:
+  - name: yassmine
+    rules:
+      - alert: SiteDown
+        expr: probe_success == 0
+        for: 2m
+        annotations:
+          summary: "{{ if eq $labels.part \"api\" }}L'API ne répond plus{{ else }}Le site ne répond plus{{ end }}"
+          action: "Sur le serveur : cd /opt/yassmine, puis docker compose ps et docker compose logs --tail 100."
+      - alert: SiteSlow
+        expr: avg_over_time(probe_duration_seconds[10m]) > 3
+        for: 10m
+        annotations: { summary: "Le site est lent", action: "Regarde le processeur et la mémoire dans Grafana." }
+      - alert: ServerErrors
+        expr: sum(increase(caddy_http_request_duration_seconds_count{code=~"5.."}[10m])) > 5
+        annotations: { summary: "Des visiteurs voient des erreurs", action: "docker compose logs --tail 200 api" }
+      - alert: CertificateExpiring
+        expr: probe_ssl_earliest_cert_expiry - time() < 14 * 86400
+        for: 1h
+        annotations: { summary: "Le certificat HTTPS expire dans moins de 14 jours", action: "docker compose logs caddy" }
+      - alert: DatabaseDown
+        expr: pg_up == 0
+        for: 2m
+        annotations: { summary: "La base de données ne répond plus", action: "docker compose logs --tail 100 db" }
+      - alert: DiskAlmostFull
+        expr: 1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} > 0.8
+        for: 10m
+        annotations: { summary: "Le disque est rempli à plus de 80 %", action: "docker system df, puis docker image prune -a" }
+      - alert: MemoryAlmostFull
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.1
+        for: 10m
+        annotations: { summary: "Il reste moins de 10 % de mémoire", action: "docker stats" }
+      - alert: BackupMissing
+        expr: time() - yassmine_backup_last_success_timestamp_seconds > 30 * 3600
+        annotations: { summary: "Pas de sauvegarde depuis plus de 30 heures", action: "Lis /opt/yassmine/backup.log, puis lance ./backup.sh" }
+      - alert: BackupNeverDone
+        expr: absent(yassmine_backup_last_success_timestamp_seconds)
+        for: 24h
+        annotations: { summary: "Aucune sauvegarde n'a encore été faite", action: "Suis l'étape des sauvegardes du tutoriel." }
+      - alert: MonitoringPartMissing
+        expr: up == 0
+        for: 5m
+        annotations: { summary: "Une mesure manque : {{ $labels.job }}", action: "cd /opt/yassmine/monitoring, puis docker compose ps" }

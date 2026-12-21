@@ -10,7 +10,7 @@ x-common: &common
 
 x-api: &api
   <<: *common
-  image: ${REGISTRY:-ghcr.io/caeser9}/yassmine-api:${TAG:?TAG is set by deploy.sh}
+  image: localhost:5000/yassmine-api:${TAG:?TAG is set by deploy.sh}
   env_file: .env
   environment: &api-env
     DATABASE_URL: postgresql://academy:${POSTGRES_PASSWORD:?missing in .env}@db:5432/yassmine
@@ -63,7 +63,7 @@ services:
 
   web:
     <<: *common
-    image: ${REGISTRY:-ghcr.io/caeser9}/yassmine-web:${TAG}
+    image: localhost:5000/yassmine-web:${TAG}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 15s

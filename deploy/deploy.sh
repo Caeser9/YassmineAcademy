@@ -9,7 +9,7 @@ previous="$(cat .release 2>/dev/null || true)"
 
 start() { TAG="$1" docker compose up -d --wait --wait-timeout 180 --remove-orphans; }
 
-[[ -n "${SKIP_PULL:-}" ]] || TAG="$tag" docker compose pull
+[[ -n "${SKIP_PULL:-}" ]] || TAG="$tag" docker compose pull --quiet --policy missing
 if [[ -n "$previous" && -f backup.env ]]; then
   echo "Backup before the update"
   ./backup.sh

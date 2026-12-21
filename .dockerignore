@@ -8,7 +8,8 @@
 **/uploads
 .git
 .claude
-.github
+jenkins
+Jenkinsfile
 deploy
 docs
 figma-export

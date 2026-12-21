@@ -18,3 +18,9 @@ deploy/backup.env
 
 # Local copies of the screens for Figma.
 figma-export/
+
+# Jenkins: passwords and keys stay on this computer.
+jenkins/.env
+jenkins/secrets/*
+!jenkins/secrets/.gitkeep
+jenkins/local.git/

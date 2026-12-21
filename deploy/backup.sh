@@ -18,5 +18,8 @@ restic cat config > /dev/null 2>&1 || restic init
 restic backup --quiet --host yassmine /files /dump
 restic forget --quiet --host yassmine --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
 restic check --quiet
+mkdir -p metrics
+echo "yassmine_backup_last_success_timestamp_seconds $(date +%s)" > metrics/backup.partial
+mv metrics/backup.partial metrics/backup.prom
 ping ""
 echo "Backup done: $(date '+%Y-%m-%d %H:%M')"

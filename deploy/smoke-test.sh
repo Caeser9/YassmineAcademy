@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the whole production setup on a throwaway machine (GitHub Actions): HTTPS, API, database,
+# Runs the whole production setup in the Docker of Jenkins: HTTPS, API, database,
 # backup, restore, and the return to the previous version. Never on the real server.
 set -euo pipefail
 [[ -n "${CI:-}" ]] || { echo "Only for the continuous integration: it would touch the real data." >&2; exit 1; }
@@ -8,24 +8,33 @@ source="$(cd "$(dirname "$0")" && pwd)"
 dir="$(mktemp -d)"
 cp "$source"/*.sh "$source/compose.yml" "$source/Caddyfile" "$dir"
 cd "$dir"
+# Leaves nothing behind, and does not trip over a previous run that was cut short.
+clean() { TAG="$tag" docker compose down --volumes --remove-orphans --timeout 5 > /dev/null 2>&1 || true; docker volume rm yassmine_smoke_repo > /dev/null 2>&1 || true; }
 chmod +x ./*.sh
 
 fill() { sed -i "s|^$1=.*|$1=$2|" "$3"; }
 cp "$source/.env.example" .env
 fill DOMAIN localhost .env
+# Jenkins knows the domain of the real site: it must not take the place of this one.
+export DOMAIN=localhost
 fill POSTGRES_PASSWORD "$(openssl rand -hex 32)" .env
 fill AUTH_TOKEN_SECRET "$(openssl rand -base64 32)" .env
 fill TOTP_ENCRYPTION_KEY "$(openssl rand -base64 32)" .env
 cp "$source/backup.env.example" backup.env
 fill RESTIC_PASSWORD test backup.env
 fill RESTIC_REPOSITORY /repo backup.env
+clean; trap clean EXIT
 export RESTIC_ARGS="-v yassmine_smoke_repo:/repo" SKIP_PULL=1
 
 fail() { echo "FAILED: $1" >&2; TAG="$tag" docker compose logs --tail 40 >&2 || true; exit 1; }
+# The site runs in the Docker next door: "localhost" is looked for there.
+curl() { command curl --connect-to "::${SMOKE_HOST:-localhost}:" "$@"; }
 page() { curl -ksSf --max-time 20 "https://localhost$1"; }
 status() { curl -ks -o /dev/null -w '%{http_code}' --max-time 20 "$1"; }
 check() {
   local home login script offer
+  # Caddy needs a moment to prepare its certificate.
+  for _ in $(seq 30); do page / > /dev/null 2>&1 && break; sleep 1; done
   home="$(page /)"; [[ "$home" == *YasmineAcademy* ]] || fail "$1: home page"
   page /terms > /dev/null || fail "$1: terms"
   page /images/yassmine-academy-logo.png > /dev/null || fail "$1: images"

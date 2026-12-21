@@ -1,0 +1,80 @@
+# The whole configuration of Jenkins. Values between ${ } come from jenkins/.env and jenkins/secrets.
+jenkins:
+  systemMessage: "YassmineAcademy : tests, images et mise en ligne"
+  numExecutors: 2
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: admin
+          password: "${JENKINS_ADMIN_PASSWORD}"
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+  globalNodeProperties:
+    - envVars:
+        env:
+          - { key: DEPLOY, value: "${DEPLOY:-off}" }
+          - { key: DOMAIN, value: "${DOMAIN}" }
+          - { key: SERVER_HOST, value: "${SERVER_HOST}" }
+          - { key: ALERT_EMAIL, value: "${ALERT_EMAIL}" }
+
+security:
+  gitHostKeyVerificationConfiguration:
+    sshHostKeyVerificationStrategy: acceptFirstConnectionStrategy
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - basicSSHUserPrivateKey:
+              scope: GLOBAL
+              id: github
+              username: git
+              description: "Lecture seule du depot"
+              privateKeySource:
+                directEntry:
+                  privateKey: "${readFile:/run/keys/github}"
+          - basicSSHUserPrivateKey:
+              scope: GLOBAL
+              id: server
+              username: deploy
+              description: "Installation sur le serveur"
+              privateKeySource:
+                directEntry:
+                  privateKey: "${readFile:/run/keys/server}"
+
+unclassified:
+  location:
+    url: "http://localhost:8080/"
+    adminAddress: "Jenkins <${GMAIL_SMTP_USER:-jenkins@localhost}>"
+  mailer:
+    smtpHost: smtp.gmail.com
+    smtpPort: "465"
+    useSsl: true
+    charset: UTF-8
+    authentication:
+      username: "${GMAIL_SMTP_USER}"
+      password: "${GMAIL_SMTP_APP_PASSWORD}"
+
+jobs:
+  - script: |
+      pipelineJob('yassmine') {
+        description('Chaque envoi sur main : tests, images, essai complet, puis installation sur le serveur.')
+        properties {
+          disableConcurrentBuilds()
+          pipelineTriggers { triggers { pollSCM { scmpoll_spec('H/2 * * * *') } } }
+        }
+        definition {
+          cpsScm {
+            lightweight(true)
+            scriptPath('Jenkinsfile')
+            scm {
+              git {
+                remote { url(System.getenv('REPO_URL')); credentials('github') }
+                branch('*/main')
+              }
+            }
+          }
+        }
+      }
