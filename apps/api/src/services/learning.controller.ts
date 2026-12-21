@@ -1,7 +1,7 @@
-import { BadRequestException, Body, Controller, Get, Inject, Put, Req, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Header, Inject, Put, Req, UnauthorizedException } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import type { Request } from 'express';
-import { learningChoiceSchema, type ApiError, type LearningChoiceResponse, type LearningOptionsResponse } from '@yassmine/shared';
+import { classFormats, learningChoiceSchema, type ApiError, type LearningChoiceResponse, type LearningOptionsResponse, type PublicOfferResponse } from '@yassmine/shared';
 import { AuthService } from '../auth/auth.service';
 import { LearningService } from './learning.service';
 
@@ -11,6 +11,20 @@ function parseLearningChoice(body: unknown) {
     throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Complete your choice and try again.', fields: parsed.error.flatten().fieldErrors } } satisfies ApiError);
   }
   return parsed.data;
+}
+
+/** What anyone can see on the home page: the active services. Prices need an account. */
+@Controller('public')
+@SkipThrottle()
+export class PublicOfferController {
+  constructor(@Inject(LearningService) private readonly learning: LearningService) {}
+
+  @Get('offer')
+  @Header('Cache-Control', 'public, max-age=60')
+  async offer(): Promise<PublicOfferResponse> {
+    const { services } = await this.learning.options();
+    return { services: services.map(({ id, name, description, prices }) => ({ id, name, description, formats: classFormats.filter((format) => prices[format] !== null) })) };
+  }
 }
 
 @Controller('learning')

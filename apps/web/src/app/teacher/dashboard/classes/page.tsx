@@ -14,6 +14,7 @@ import { WaitingStudents } from '../components/waiting-students';
 import { Meter } from '../../../components/meter';
 import { GoogleConnectionCard } from './google-connection';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../../components/list-controls';
+import { LoadingState } from '../../../components/page-loader';
 
 type ClassFilters = { state: string; track: string; format: string; schoolStage: string; serviceId: string; seats: string };
 const classFilters: ClassFilters = { state: 'active', track: 'all', format: 'all', schoolStage: 'all', serviceId: 'all', seats: 'all' };
@@ -218,7 +219,7 @@ export default function TeacherClassesPage() {
         <FilterSelect label="Seats" value={filters.seats} options={[['all', 'Any'], ['open', 'Seats left'], ['full', 'Full']]} onChange={(value) => list.setFilter('seats', value)} />
       </ListToolbar> : null}
       {classes?.length ? <ListSummary list={list} noun="class" plural="classes" /> : null}
-      {!classes ? <p className="teacher-muted" role="status">{loadError || 'Loading classes…'}</p>
+      {!classes ? <LoadingState message={loadError || 'Loading classes…'} />
         : pageItems.length ? <ul className="class-cards">{pageItems.map((item) => <ClassCard key={item.id} item={item} viewerTimeZone={viewerTimeZone} />)}</ul>
         : !classes.length ? <div className="class-empty"><h3>No class yet</h3><p>Create your first group or one-to-one course above. Sessions are generated from its weekly timetable.</p></div>
         : <ListEmpty list={list} title={filters.state === 'archived' ? 'No archived class' : 'No active class'} text={filters.state === 'archived' ? 'Archived classes appear here.' : 'Create a class above.'} />}

@@ -11,7 +11,9 @@ export type AuditEvent =
   | 'recovery_code_used'
   | 'refresh_token_reuse_detected'
   | 'logout'
-  | 'totp_enabled';
+  | 'totp_enabled'
+  | 'password_reset_requested'
+  | 'password_changed';
 
 /** Append-only security journal. A failed write is logged but never blocks the user's request. */
 @Injectable()

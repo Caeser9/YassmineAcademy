@@ -1,7 +1,7 @@
 import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, HttpStatus, Inject, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
-import { signupSchema, verifyEmailSchema, loginSchema, loginMfaSchema, totpCodeSchema, ApiError, LoginResponse, SessionResponse, SignupResponse, TotpEnableResponse, TotpSetupResponse, VerifyEmailResponse } from '@yassmine/shared';
+import { passwordResetRequestSchema, passwordResetSchema, signupSchema, verifyEmailSchema, loginSchema, loginMfaSchema, totpCodeSchema, ApiError, LoginResponse, SessionResponse, SignupResponse, TotpEnableResponse, TotpSetupResponse, VerifyEmailResponse } from '@yassmine/shared';
 import { AuthService } from './auth.service';
 import { ACCESS_COOKIE, clearAuthCookies, MFA_COOKIE, readCookie, REFRESH_COOKIE, setAuthCookies, setMfaCookie } from './tokens';
 
@@ -41,6 +41,28 @@ export class AuthController {
     return verified
       ? { verified: true, message: 'Your email address has been verified.' }
       : { verified: false, message: 'This verification link is invalid or has expired.' };
+  }
+
+  @Post('password-reset/request')
+  @HttpCode(HttpStatus.OK)
+  requestPasswordReset(@Body() body: unknown, @Req() request: Request) {
+    const parsed = passwordResetRequestSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Enter a valid email address.' } } satisfies ApiError);
+    void this.auth.requestPasswordReset(parsed.data.email, request);
+    return { message: 'If an account exists for this address, we have just sent a link to it.' };
+  }
+
+  @Post('password-reset')
+  @HttpCode(HttpStatus.OK)
+  async resetPassword(@Body() body: unknown, @Req() request: Request) {
+    const parsed = passwordResetSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException({ error: { code: 'VALIDATION_ERROR', message: 'Check the new password and try again.', fields: parsed.error.flatten().fieldErrors } } satisfies ApiError);
+    }
+    if (!await this.auth.resetPassword(parsed.data.token, parsed.data.password, request)) {
+      throw new BadRequestException({ error: { code: 'RESET_LINK_INVALID', message: 'This link has expired or was already used. Ask for a new one.' } } satisfies ApiError);
+    }
+    return { message: 'Your password has been changed.' };
   }
 
   @Post('login')

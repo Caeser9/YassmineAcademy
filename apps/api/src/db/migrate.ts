@@ -32,6 +32,10 @@ const migrations = [
   { version: '027_payments', file: '027_payments.sql' },
   { version: '028_payment_proofs', file: '028_payment_proofs.sql' },
   { version: '029_join_without_credit', file: '029_join_without_credit.sql' },
+  { version: '030_password_reset', file: '030_password_reset.sql' },
+  { version: '031_parent_consent', file: '031_parent_consent.sql' },
+  { version: '032_lesson_reminders', file: '032_lesson_reminders.sql' },
+  { version: '033_homework_reminders', file: '033_homework_reminders.sql' },
 ];
 
 async function migrate() {

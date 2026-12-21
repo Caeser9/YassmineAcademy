@@ -13,6 +13,8 @@ type EmailConfiguration = {
   publicUrl: string;
 };
 
+const smtpPort = Number(process.env.GMAIL_SMTP_PORT || 465);
+
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
@@ -68,7 +70,8 @@ export class EmailService {
     }
     try {
       const transport = nodemailer.createTransport({
-        host: 'smtp.gmail.com', port: 465, secure: true,
+        // Port 465 is encrypted from the start; 587 switches to encryption first (some hosts block 465).
+        host: 'smtp.gmail.com', port: smtpPort, secure: smtpPort === 465, requireTLS: true,
         auth: { user: this.config.smtpUser, pass: this.config.smtpAppPassword },
       });
       await transport.sendMail({ from: { name: this.config.senderName, address: this.config.smtpUser }, to, subject, html, text });
@@ -84,6 +87,15 @@ export class EmailService {
     const textContent = `Welcome to Yassmine Academy. Verify your email address: ${verificationUrl}\n\nThis link expires in ${expiresInHours} hours.`;
 
     await this.sendEmail(to, 'Verify your Yassmine Academy email address', htmlContent, textContent);
+  }
+
+  async sendPasswordReset(to: string, token: string, expiresInMinutes: number) {
+    // After the #, the token is never sent to a server or written in its logs.
+    const url = `${this.config?.publicUrl}/reset-password#token=${token}`;
+    const ignore = "Si vous n'avez rien demandé, ignorez cet e-mail : votre mot de passe ne change pas.";
+    const html = `<p>Bonjour,</p><p>Vous avez demandé à changer le mot de passe de votre compte Yassmine Academy.</p><p><a href="${url}">Choisir un nouveau mot de passe</a></p><p>Ce lien fonctionne une seule fois, pendant ${expiresInMinutes} minutes.</p><p>${ignore}</p>`;
+    const text = `Bonjour,\n\nVous avez demandé à changer le mot de passe de votre compte Yassmine Academy.\n\nChoisir un nouveau mot de passe : ${url}\n\nCe lien fonctionne une seule fois, pendant ${expiresInMinutes} minutes.\n\n${ignore}`;
+    await this.sendEmail(to, 'Changer votre mot de passe - Yassmine Academy', html, text);
   }
 
   /** A short French message made of plain lines. Returns false when it could not be sent. */

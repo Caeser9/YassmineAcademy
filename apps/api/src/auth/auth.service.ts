@@ -15,6 +15,8 @@ const TERMS_VERSION = process.env.TERMS_VERSION ?? 'account-registration-v1';
 const EMAIL_VERIFICATION_TTL_HOURS = Number(process.env.EMAIL_VERIFICATION_TTL_HOURS ?? 24);
 // Maximum lifetime of a sign-in (refresh-token family). Rotation never extends it.
 const SESSION_TTL_HOURS = Number(process.env.SESSION_TTL_HOURS ?? 168);
+const PASSWORD_RESET_TTL_MINUTES = 60;
+const PASSWORD_RESETS_PER_HOUR = 3;
 const MFA_REQUIRED_ROLES = new Set(['teacher', 'admin']);
 const ROLES = new Set(['student', 'teacher', 'admin']);
 
@@ -57,19 +59,19 @@ export class AuthService {
     const sha1 = createHash('sha1').update(password, 'utf8').digest('hex').toUpperCase();
     let compromisedPasswordRange: string;
     try {
-      const response = await fetch(`https://api.pwnedpasswords.com/range/${sha1.slice(0, 5)}`, {
+      const response = await fetch(`${process.env.PASSWORD_RANGE_URL?.trim() || 'https://api.pwnedpasswords.com/range'}/${sha1.slice(0, 5)}`, {
         headers: { 'Add-Padding': 'true', 'User-Agent': 'YassmineAcademy-Signup' },
         signal: AbortSignal.timeout(Number(process.env.HIBP_TIMEOUT_MS ?? 2500)),
       });
       if (!response.ok) throw new Error('HIBP_RESPONSE');
       compromisedPasswordRange = await response.text();
     } catch {
-      throw new ServiceUnavailableException({ error: { code: 'PASSWORD_CHECK_UNAVAILABLE', message: 'La vérification de sécurité est momentanément indisponible.' } });
+      throw new ServiceUnavailableException({ error: { code: 'PASSWORD_CHECK_UNAVAILABLE', message: 'The password safety check is temporarily unavailable. Please try again in a moment.' } });
     }
     const suffix = sha1.slice(5);
     const matches = compromisedPasswordRange.split(/\r?\n/);
     if (matches.some((line) => line.split(':', 1)[0]?.toUpperCase() === suffix)) {
-      throw new BadRequestException({ error: { code: 'COMPROMISED_PASSWORD', message: 'Choisissez un mot de passe qui n’a pas été exposé dans une fuite.' } });
+      throw new BadRequestException({ error: { code: 'COMPROMISED_PASSWORD', message: 'This password appeared in a data leak. Choose a different one.' } });
     }
   }
 
@@ -125,12 +127,12 @@ export class AuthService {
         const result = await client.query<{ id: string }>(
           `INSERT INTO users (
              email, role, time_zone, locale, date_of_birth, terms_accepted_at, terms_version,
-             parent_name, parent_phone
+             parent_name, parent_phone, parent_consent_at
            )
-           VALUES ($1, 'student', $2, $3, $4::date, now(), $5, $6, $7)
+           VALUES ($1, 'student', $2, $3, $4::date, now(), $5, $6, $7, CASE WHEN $8::boolean THEN now() END)
            ON CONFLICT (lower(email)) DO NOTHING RETURNING id`,
           [input.email, input.timeZone, input.locale, input.dateOfBirth, TERMS_VERSION,
-           minor ? input.parentName : null, minor ? input.parentPhone : null],
+           minor ? input.parentName : null, minor ? input.parentPhone : null, minor],
         );
         const userId = result.rows[0]?.id;
         if (!userId) return null;
@@ -176,6 +178,64 @@ export class AuthService {
       await client.query('UPDATE email_verification_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [match.user_id]);
       return true;
     });
+  }
+
+  /**
+   * Emails a link to choose a new password. The caller answers the same thing whatever happens,
+   * and does not wait for this, so neither the text nor the delay tells if the account exists.
+   */
+  async requestPasswordReset(email: string, request: Request): Promise<void> {
+    try {
+      const reset = await this.db.transaction(async (client) => {
+        const user = (await client.query<{ id: string; email: string }>(
+          'SELECT users.id, users.email FROM users JOIN credentials ON credentials.user_id = users.id WHERE lower(users.email) = lower($1) FOR NO KEY UPDATE OF users', [email],
+        )).rows[0];
+        if (!user) return null;
+        const recent = await client.query<{ total: number }>("SELECT count(*)::int AS total FROM password_reset_tokens WHERE user_id = $1 AND created_at > now() - interval '1 hour'", [user.id]);
+        if (recent.rows[0]!.total >= PASSWORD_RESETS_PER_HOUR) return null;
+        const token = this.newVerificationToken();
+        // Only the latest link works.
+        await client.query('UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [user.id]);
+        await client.query("INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, now() + ($3::int * interval '1 minute'))", [user.id, token.hash, PASSWORD_RESET_TTL_MINUTES]);
+        return { user, token: token.token };
+      });
+      if (!reset) return;
+      await this.audit.record('password_reset_requested', { userId: reset.user.id, request });
+      await this.email.sendPasswordReset(reset.user.email, reset.token, PASSWORD_RESET_TTL_MINUTES);
+    } catch (error) {
+      this.logger.error(JSON.stringify({ event: 'password_reset_failed', exceptionType: error instanceof Error ? error.name.slice(0, 48) : 'UnknownError' }));
+    }
+  }
+
+  /**
+   * Changes the password with a link, once, and signs out every device. Opening the link also
+   * proves the address, so it verifies it. Two-step verification is untouched: a teacher still
+   * needs the authenticator code to sign in.
+   */
+  async resetPassword(token: string, password: string, request: Request): Promise<boolean> {
+    const tokenHash = createHash('sha256').update(token, 'utf8').digest('hex');
+    const valid = await this.db.pool.query('SELECT 1 FROM password_reset_tokens WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()', [tokenHash]);
+    if (!valid.rowCount) return false;
+    await this.assertNotCompromised(password);
+    const hash = await argon2.hash(password, this.argonOptions);
+    const user = await this.db.transaction(async (client) => {
+      const used = await client.query<{ user_id: string }>('UPDATE password_reset_tokens SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING user_id', [tokenHash]);
+      const userId = used.rows[0]?.user_id;
+      if (!userId) return null;
+      await client.query('UPDATE credentials SET password_hash = $2 WHERE user_id = $1', [userId, hash]);
+      await client.query('UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL', [userId]);
+      const updated = await client.query<{ email: string; name: string }>(
+        "UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1 RETURNING email, COALESCE(display_name, first_name, split_part(email, '@', 1)) AS name", [userId],
+      );
+      await this.audit.record('password_changed', { userId, request, metadata: { method: 'reset_link' }, client });
+      return updated.rows[0]!;
+    });
+    if (!user) return false;
+    await this.email.sendUpdate(user.email, 'Votre mot de passe a été changé - Yassmine Academy', user.name, [
+      'Le mot de passe de votre compte vient d\'être changé, et tous vos appareils ont été déconnectés.',
+      "Si ce n'était pas vous, demandez tout de suite un nouveau lien depuis la page de connexion, « Forgot your password? ».",
+    ]);
+    return true;
   }
 
   private requiresMfa(role: string) {

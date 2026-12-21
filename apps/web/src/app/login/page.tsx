@@ -184,7 +184,7 @@ export default function LoginPage() {
               <button className="register-button" type="submit" disabled={isSubmitting}>{isSubmitting ? 'Signing in…' : 'Sign in'}</button>
             </form>
           )}
-          <p className="login-help"><a href="#password-reset">Forgot your password?</a></p>
+          <p className="login-help"><a href="/forgot-password">Forgot your password?</a></p>
           <p className="go-back">New to YasmineAcademy? <a href="/signup">Create an account</a>.</p>
         </div>
       </section>

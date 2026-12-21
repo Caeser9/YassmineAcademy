@@ -4,7 +4,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import type { ZodTypeAny } from 'zod';
 import {
-  classCandidatesQuerySchema, classCreateSchema, classEnrolmentSchema, classServiceSchema, classMeetingSchema, classMemberAddSchema, classScheduleSchema, courseUnitOrderSchema, courseUnitSchema,
+  classCandidatesQuerySchema, classCreateSchema, classEnrolmentSchema, classServiceSchema, classMeetingSchema, classNameSchema, classMemberAddSchema, classScheduleSchema, courseUnitOrderSchema, courseUnitSchema,
   type ApiError, type ClassCandidatesResponse, type StudentCourseResponse, type TeacherClassDetailResponse, type TeacherClassesResponse,
 } from '@yassmine/shared';
 import { AuthService } from '../auth/auth.service';
@@ -57,6 +57,12 @@ export class TeacherClassesController {
   @Put('classes/:classId/schedule')
   async schedule(@Req() request: Request, @Param('classId') classId: string, @Body() body: unknown): Promise<TeacherClassDetailResponse> {
     return this.classes.updateSchedule(this.teacher(request), id(classId), parse(classScheduleSchema, body, 'Check the dates and weekly times.'));
+  }
+
+  @Put('classes/:classId/name')
+  async rename(@Req() request: Request, @Param('classId') classId: string, @Body() body: unknown): Promise<TeacherClassDetailResponse> {
+    const { name } = parse(classNameSchema, body, 'Choose a name of 2 to 120 characters.');
+    return this.classes.rename(this.teacher(request), id(classId), name);
   }
 
   @Put('classes/:classId/meeting')

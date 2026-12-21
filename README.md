@@ -2,6 +2,10 @@
 
 Monorepo de la plateforme de cours d'anglais : API NestJS, interface Next.js, contrat Zod partagé et PostgreSQL.
 
+## Mise en ligne
+
+Le tutoriel complet (serveur, HTTPS, déploiement, sauvegardes, surveillance) est dans [docs/devops/tutoriel.md](docs/devops/tutoriel.md). Chaque `git push` lance les tests ; sur `main`, les images sont aussi fabriquées et essayées. L'installation se lance à la main (Actions > Deploy).
+
 ## Démarrage local
 
 Prérequis : Node.js 24.11 ou supérieur, pnpm 12 et Docker Compose.
@@ -135,10 +139,13 @@ Chaque liste de la plateforme a une recherche, des filtres et une pagination, av
 
 - **Google Meet automatique** (recommandé) : l'enseignante connecte une fois son compte Google (page *Classes* → « Connect Google account »). Ensuite, 5 minutes avant chaque séance, l'API crée un événement privé dans son Google Agenda avec une réunion Google Meet (API Google Calendar, `conferenceData`), enregistre le lien sur la séance, et le bouton des élèves devient cliquable. Une tâche interne passe toutes les 30 s (`GOOGLE_MEET_TICK_MS`) ; le lien est aussi créé à la demande si quelqu'un ouvre la séance à ce moment-là. La séance est verrouillée pendant la création : une seule réunion par séance. Le jeton Google est chiffré (AES-256-GCM) et révoqué à la déconnexion.
 - **Mode de création** (carte Google de la page *Classes*, `PUT /v1/teacher/google/mode`, migration `017`) : `automatic` (par défaut, 5 minutes avant) ou `manual` : rien n'est créé tant que l'enseignante n'a pas cliqué sur « Start lesson » ; la tâche interne et l'ouverture de la séance ne créent rien, et les élèves voient « Waiting for your teacher… » (`waitsForTeacher` dans la séance et le tableau de bord) puis le bouton devient vert dès le démarrage.
+- **Nom d'une classe** : l'enseignante le change dans l'onglet *Settings* (`PUT /v1/teacher/classes/:id/name`, 2 à 120 caractères). Les séances, les membres et le plan de cours ne changent pas ; les élèves voient le nouveau nom.
 - **Lien fixe** (alternative) : une réunion réutilisable collée dans l'onglet *Settings* d'une classe remplace la création automatique pour cette classe ; une séance individuelle peut aussi avoir son propre lien. Seuls les liens `https://` sont acceptés. L'application ne fabrique plus de faux codes Meet (migration `015`).
 - **Bouton « Join lesson »** (élève) et **« Start lesson »** (enseignante) : actif de **5 minutes avant le début** jusqu'à la fin de la séance ; avant, il est grisé avec l'heure d'ouverture et un compte à rebours. Il apparaît sur la page de la séance, sur l'aperçu élève le jour de la séance.
 - **Appliqué par l'API** : le lien n'est envoyé aux élèves qu'à partir de 5 minutes avant le début (`lessonJoinWindow` dans le contrat partagé) ; avant, `videoUrl` vaut `null` et `joinOpensAt` indique l'heure d'ouverture. La page se recharge seule au moment où la fenêtre s'ouvre. `start-meet` est refusé avant cette fenêtre ou sans lien.
 - **Une seule notification par séance** (migration `018`, `lessons.students_notified_at`) : le premier « Start lesson » prévient les élèves (notification + e-mail) ; les clics suivants, même simultanés, rouvrent seulement la réunion (`notified: false`). L'enseignante peut renvoyer volontairement avec « Resend notification » (`POST /v1/lessons/:id/resend-notification`), au plus une fois toutes les 2 minutes. Si l'envoi échoue, le prochain clic réessaie.
+- **Rappels** (migration `032`, `lesson_reminders`) : 24 h puis 1 h avant chaque séance, l'élève reçoit une notification et un e-mail. Une tâche passe chaque minute (`REMINDERS_TICK_MS`) ; chaque rappel est enregistré avant l'envoi et ne part donc jamais deux fois. Après un arrêt du serveur, le premier part encore jusqu'à 2 h avant la séance, le second jusqu'à l'ouverture du bouton. Rien pour une séance annulée ni pour un élève qui a annoncé son absence. Un élève sans crédit est invité à payer. Le rappel ne contient jamais le lien de la réunion. Un e-mail qui échoue n'est pas renvoyé, la notification reste.
+- **Devoirs** (migration `033`) : l'élève confirme qu'un devoir est fait (avec une question avant), et l'API dit s'il l'a été à temps, jusqu'à la fin du jour de la date limite à l'heure de l'académie. L'enseignante reçoit une notification à la première confirmation et voit l'état de chaque élève sur la page de la séance. La veille de la date limite, à partir de 17 h, l'élève qui n'a pas confirmé reçoit un seul rappel (notification et e-mail, un message pour tous ses devoirs) ; après un arrêt du serveur, il part encore jusqu'à 20 h le jour même. Rien pour un devoir sans date ni pour un élève qui a quitté la classe.
 - **« Start lesson »** ouvre la réunion pour l'enseignante et prévient chaque élève : notification sur son tableau de bord et e-mail.
 - La page `/dashboard/notifications` conserve l'historique des alertes, avec statut de lecture.
 
@@ -151,6 +158,18 @@ Chaque liste de la plateforme a une recherche, des filtres et une pagination, av
 5. Copier l'identifiant et le secret dans `.env.local` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`), redémarrer l'API, puis connecter le compte depuis la page *Classes*.
 
 À vérifier avec le vrai compte : la création de Meet via l'API Calendar avec un compte Gmail personnel, et le fait qu'un élève non invité doit « demander à participer » (l'enseignante l'admet) — c'est le fonctionnement normal de Google Meet pour les comptes personnels.
+
+## Page d'accueil et textes légaux
+
+- `/` présente les cours ; les services viennent de `GET /v1/public/offer` (public, sans compte) et suivent donc ceux de l'enseignante. Les **prix n'y sont jamais** : ils ne se voient qu'avec un compte.
+- `/terms` et `/privacy` sont en français. Les informations de l'académie (responsable, adresse, contact, hébergeur, INPDP, remboursement, conservation) se remplissent dans **`apps/web/src/lib/site.ts`** ; ce qui manque y est marqué « à compléter ». `legalDraft` affiche « Version de travail » jusqu'à la relecture par un professionnel. Si la plateforme garde ou envoie une nouvelle information, mettre à jour `/privacy`.
+- Loi organique tunisienne n° 2004-63 : déclaration préalable à l'INPDP (art. 7), accord du tuteur **et** autorisation du juge de la famille pour un enfant (art. 28), autorisation pour un transfert à l'étranger (art. 51 et 52). À vérifier avec un professionnel avant l'ouverture. L'accord du parent est demandé à l'inscription d'un mineur (`users.parent_consent_at`, migration `031`).
+
+## Mot de passe oublié
+
+- `/forgot-password` envoie un lien par e-mail ; `/reset-password` permet de choisir un nouveau mot de passe (12 caractères minimum, refusé s'il figure dans une fuite connue).
+- Le lien fonctionne **une seule fois, pendant 1 heure**, et seul le dernier envoyé est valable. Trois e-mails par heure et par compte au maximum. La réponse ne dit jamais si le compte existe. Seule l'empreinte du jeton est gardée (`password_reset_tokens`, migration `030`).
+- Après le changement, tous les appareils sont déconnectés et un e-mail prévient la personne. L'enseignante garde sa double authentification.
 
 ## Élèves mineurs
 

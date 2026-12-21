@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -42,6 +42,7 @@ const childEnv = {
   NODE_ENV: 'test',
   EMAIL_TRANSPORT: 'outbox',
   CREDITS_TICK_MS: '1000',
+  REMINDERS_TICK_MS: '1000',
   EMAIL_OUTBOX_DIR: outbox,
   COURSE_FILES_DIR: `${outbox}-course-files`,
   PAYMENT_PROOFS_DIR: `${outbox}-proofs`,
@@ -76,6 +77,12 @@ async function startFakeGoogle() {
         fakeGoogle.inserts += 1;
         return send(200, { id: `evt-${fakeGoogle.inserts}`, hangoutLink: fakeMeetUrl, conferenceData: { createRequest: { status: { statusCode: 'success' } } } });
       }
+      // Stands for the password leak service: only one password is "leaked".
+      if (url.pathname.startsWith('/range/')) {
+        const sha1 = createHash('sha1').update(leakedPassword).digest('hex').toUpperCase();
+        response.writeHead(200, { 'Content-Type': 'text/plain' });
+        return response.end(`${'0'.repeat(35)}:1\r\n${url.pathname.endsWith(sha1.slice(0, 5)) ? sha1.slice(5) : 'F'.repeat(35)}:9`);
+      }
       if (url.pathname === '/revoke') { fakeGoogle.revokes += 1; return send(200, {}); }
       return send(404, { error: 'not found' });
     });
@@ -86,9 +93,11 @@ async function startFakeGoogle() {
   Object.assign(childEnv, {
     GOOGLE_CLIENT_ID: 'e2e-client', GOOGLE_CLIENT_SECRET: 'e2e-secret', GOOGLE_REDIRECT_URI: `http://127.0.0.1:${port}/v1/teacher/google/callback`,
     GOOGLE_AUTH_URL: `${fake}/auth`, GOOGLE_TOKEN_URL: `${fake}/token`, GOOGLE_REVOKE_URL: `${fake}/revoke`,
-    GOOGLE_CALENDAR_API: `${fake}/calendar/v3`, GOOGLE_MEET_TICK_MS: '1000',
+    PASSWORD_RANGE_URL: `${fake}/range`, GOOGLE_CALENDAR_API: `${fake}/calendar/v3`, GOOGLE_MEET_TICK_MS: '1000',
   });
 }
+
+const leakedPassword = 'leaked-in-the-e2e-test';
 
 // ---------- tiny test harness ----------
 const results: { name: string; ok: boolean; detail?: string }[] = [];
@@ -99,7 +108,7 @@ async function step(name: string, fn: () => Promise<void>) {
 
 class Actor {
   private cookies = new Map<string, string>();
-  constructor(readonly label: string) {}
+  constructor(readonly label: string) { }
   private cookieHeader() { return [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; '); }
 
   async upload(path: string, fileName: string, content: Buffer) {
@@ -271,15 +280,14 @@ async function run() {
     const strong = randomBytes(18).toString('base64url');
     const body = { email: 'young@e2e.test', password: strong, passwordConfirmation: strong, dateOfBirth: '2016-03-04', termsAccepted: true, timeZone: tz, locale: 'en' };
     const missing = await anonymous.call('POST', '/auth/signup', body);
-    expectStatus(missing, 400, 'no parent contact'); assert.ok(missing.body.error.fields.parentName && missing.body.error.fields.parentPhone);
+    expectStatus(missing, 400, 'no parent contact'); assert.ok(missing.body.error.fields.parentName && missing.body.error.fields.parentPhone && missing.body.error.fields.parentConsent);
     expectStatus(await anonymous.call('POST', '/auth/signup', { ...body, parentName: 'Mona', parentPhone: 'call me' }), 400, 'not a phone number');
     expectStatus(await anonymous.call('POST', '/auth/signup-guardian', body), 404, 'no guardian accounts');
-    // A complete signup asks the password leak service: without network it answers 503.
-    const created = await anonymous.call('POST', '/auth/signup', { ...body, parentName: 'Mona Tester', parentPhone: '+216 20 000 000' });
-    if (created.status === 503) return;
+    const created = await anonymous.call('POST', '/auth/signup', { ...body, parentName: 'Mona Tester', parentPhone: '+216 20 000 000', parentConsent: true });
     expectStatus(created, 201, 'created');
-    const row = await db.query("SELECT role, parent_name, parent_phone FROM users WHERE email = 'young@e2e.test'");
-    assert.deepEqual(row.rows[0], { role: 'student', parent_name: 'Mona Tester', parent_phone: '+216 20 000 000' });
+    const row = await db.query("SELECT role, parent_name, parent_phone, parent_consent_at IS NOT NULL AS consent FROM users WHERE email = 'young@e2e.test'");
+    assert.deepEqual(row.rows[0], { role: 'student', parent_name: 'Mona Tester', parent_phone: '+216 20 000 000', consent: true });
+    expectStatus(await anonymous.call('POST', '/auth/signup', { ...body, email: 'other@e2e.test', parentName: 'Mona Tester', parentPhone: '+216 20 000 000', parentConsent: false }), 400, 'the parent must agree');
     // The contact can be corrected in the profile, and the teacher sees it.
     const profile = { displayName: 'child Tester', timeZone: tz, locale: 'en', learningGoal: 'School', parentName: 'Mona Tester', parentPhone: '+216 20 111 111' };
     const saved = await child.call('PUT', '/dashboard/student/profile', profile);
@@ -349,12 +357,15 @@ async function run() {
     Object.assign(service, { general, speaking });
     // Enough credits for the scenarios that are not about them.
     for (const [student, serviceId, stage, format] of [['studentA', general, null, 'individual'], ['studentA', speaking, null, 'individual'], ['studentB', general, null, 'group'], ['studentB', speaking, null, 'group'],
-      ['newcomer', general, null, 'group'], ['newcomer', speaking, null, 'group'], ['studentC', null, 'middle', 'group'], ['child', null, 'primary', 'group']] as const) {
+    ['newcomer', general, null, 'group'], ['newcomer', speaking, null, 'group'], ['studentC', null, 'middle', 'group'], ['child', null, 'primary', 'group']] as const) {
       await db.query("INSERT INTO credit_entries (student_id, service_id, school_stage, format, delta, kind) VALUES ($1, $2, $3, $4, 50, 'manual')", [ids[student], serviceId, stage, format]);
     }
     expectStatus(await studentA.call('PUT', '/learning/choice', { track: 'training', preferredFormat: 'individual', serviceIds: [general] }), 200, 'A chooses');
     assert.equal(options.body.services.filter((service: { name: string }) => service.name === 'Kids English').length, 1, 'archived ones are hidden');
     expectStatus(await anonymous.call('GET', '/learning/options'), 401, 'anonymous');
+    const offer = await anonymous.call('GET', '/public/offer');
+    expectStatus(offer, 200, 'public services'); assert.equal(offer.body.services.length, options.body.services.length, 'the active services');
+    assert.ok(!/price|\d{5}/i.test(JSON.stringify(offer.body.services.map(({ id: _id, ...item }: { id: string }) => item))), 'prices need an account');
 
     // A student from before services existed only has to choose them.
     assert.equal((await studentB.call('GET', '/onboarding/status')).body.nextPath, '/onboarding/course');
@@ -996,8 +1007,10 @@ async function run() {
   await step('credits: one per session, free absence 12 h before, corrections', async () => {
     const wants = { track: 'training', preferredFormat: 'group', serviceIds: [service.speaking] };
     for (const actor of [studentB, newcomer]) expectStatus(await actor.call('PUT', '/learning/choice', wants), 200, 'both want Speaking Club');
-    const created = await teacher.call('POST', '/teacher/classes', { name: 'Credit class', track: 'training', format: 'group', serviceId: service.speaking, startsOn: civilDate(3), endsOn: civilDate(40),
-      slots: [{ weekday: (day + 5) % 7, startTime: '06:00' }], studentIds: [ids.studentB, ids.newcomer] });
+    const created = await teacher.call('POST', '/teacher/classes', {
+      name: 'Credit class', track: 'training', format: 'group', serviceId: service.speaking, startsOn: civilDate(3), endsOn: civilDate(40),
+      slots: [{ weekday: (day + 5) % 7, startTime: '06:00' }], studentIds: [ids.studentB, ids.newcomer]
+    });
     expectStatus(created, 201, 'class');
     const classId = created.body.class.id as string;
     const [s1, s2, s3] = created.body.sessions as { id: string }[];
@@ -1097,8 +1110,10 @@ async function run() {
     const wants = { track: 'training', preferredFormat: 'group', serviceIds: [service.speaking] };
     for (const actor of [studentB, newcomer]) expectStatus(await actor.call('PUT', '/learning/choice', wants), 200, 'both want Speaking Club');
     const link = 'https://meet.google.com/aaa-bbbb-ccc';
-    const created = await teacher.call('POST', '/teacher/classes', { name: 'Paid class', track: 'training', format: 'group', serviceId: service.speaking, startsOn: civilDate(3), endsOn: civilDate(40), meetingUrl: link,
-      slots: [{ weekday: (day + 5) % 7, startTime: '05:00' }], studentIds: [ids.studentB, ids.newcomer] });
+    const created = await teacher.call('POST', '/teacher/classes', {
+      name: 'Paid class', track: 'training', format: 'group', serviceId: service.speaking, startsOn: civilDate(3), endsOn: civilDate(40), meetingUrl: link,
+      slots: [{ weekday: (day + 5) % 7, startTime: '05:00' }], studentIds: [ids.studentB, ids.newcomer]
+    });
     expectStatus(created, 201, 'class');
     const [s1, s2] = created.body.sessions as { id: string }[];
     const setBalance = async (studentId: string, wanted: number) => {
@@ -1143,6 +1158,144 @@ async function run() {
     for (const studentId of [ids.studentB, ids.newcomer]) expectStatus(await teacher.call('PUT', `/teacher/lessons/${s1!.id}/attendance/${studentId}`, { attended: null, charged: null }), 200, 'edited');
     assert.equal(await total(ids.newcomer!), 3, 'still not charged'); assert.equal(await total(ids.studentB!), 0, 'still charged');
     expectStatus(await teacher.call('POST', `/teacher/classes/${created.body.class.id}/archive`), 200, 'archive');
+  });
+
+  await step('the teacher renames a class; nothing else changes', async () => {
+    const created = await teacher.call('POST', '/teacher/classes', { name: 'Old name', track: 'training', format: 'group', serviceId: service.speaking, startsOn: civilDate(3), endsOn: civilDate(40),
+      slots: [{ weekday: (day + 5) % 7, startTime: '06:00' }], studentIds: [ids.studentB] });
+    expectStatus(created, 201, 'class');
+    const classId = created.body.class.id as string;
+    const rename = (body: unknown, actor = teacher, target = classId) => actor.call('PUT', `/teacher/classes/${target}/name`, body);
+    const renamed = await rename({ name: '  Speaking Club du vendredi  ' });
+    expectStatus(renamed, 200, 'renamed');
+    assert.equal(renamed.body.class.name, 'Speaking Club du vendredi', 'trimmed');
+    assert.equal(renamed.body.sessions.length, created.body.sessions.length, 'sessions kept');
+    assert.equal(renamed.body.members.length, 1, 'members kept');
+    expectStatus(await rename({ name: 'x' }), 400, 'too short');
+    expectStatus(await rename({ name: 'x'.repeat(121) }), 400, 'too long');
+    expectStatus(await rename({ name: 'Fine', extra: 1 }), 400, 'unknown field');
+    expectStatus(await rename({ name: 'Fine' }, studentB), 401, 'teacher only');
+    expectStatus(await rename({ name: 'Fine' }, teacher, randomUUID()), 404, 'unknown class');
+    // The student sees the new name.
+    const lessons = (await studentB.call('GET', '/dashboard/student/lessons?relation=upcoming&pageSize=50')).body.lessons as { className: string | null }[];
+    assert.ok(lessons.some((lesson) => lesson.className === 'Speaking Club du vendredi'));
+    assert.ok(!lessons.some((lesson) => lesson.className === 'Old name'));
+    expectStatus(await teacher.call('POST', `/teacher/classes/${classId}/archive`), 200, 'archive');
+  });
+
+  await step('reminders: 24 h and 1 h before, once, not to absent students', async () => {
+    const link = 'https://meet.google.com/rem-inde-rrr';
+    const created = await teacher.call('POST', '/teacher/classes', {
+      name: 'Reminded class', track: 'training', format: 'group', serviceId: service.speaking, startsOn: civilDate(3), endsOn: civilDate(40), meetingUrl: link,
+      slots: [{ weekday: (day + 5) % 7, startTime: '05:00' }], studentIds: [ids.studentB, ids.newcomer]
+    });
+    expectStatus(created, 201, 'class');
+    const [s1, s2, s3] = created.body.sessions as { id: string }[];
+    // Student B has no credit, the newcomer has some.
+    const setBalance = async (studentId: string, wanted: number) => {
+      const now = (await db.query<{ total: number }>("SELECT COALESCE(sum(delta), 0)::int AS total FROM credit_entries WHERE student_id = $1 AND service_id = $2 AND format = 'group'", [studentId, service.speaking])).rows[0]!.total;
+      if (now !== wanted) await db.query("INSERT INTO credit_entries (student_id, service_id, format, delta, kind) VALUES ($1, $2, 'group', $3, 'manual')", [studentId, service.speaking, wanted - now]);
+    };
+    await setBalance(ids.studentB!, 0); await setBalance(ids.newcomer!, 3);
+    const move = (id: string, start: string) => db.query("UPDATE lessons SET starts_at = now() + $2::interval, ends_at = now() + $2::interval + interval '1 hour' WHERE id = $1", [id, start]);
+    const ticks = () => new Promise((resolve) => setTimeout(resolve, 3000));
+    const emails = (address: string) => readdirSync(outbox).sort().map((file) => JSON.parse(readFileSync(join(outbox, file), 'utf8')) as { to: string; subject: string; text: string })
+      .filter((email) => email.to === address && email.subject.startsWith('Rappel : Reminded class'));
+
+    // Frees the next two days from the sessions of the other scenarios.
+    await db.query("UPDATE lessons SET status = 'cancelled', cancelled_at = now(), cancelled_by = 'teacher' WHERE status = 'scheduled' AND starts_at BETWEEN now() - interval '2 hours' AND now() + interval '2 days' AND class_id <> $1", [created.body.class.id]);
+    await move(s1!.id, '25 hours'); await ticks();
+    assert.equal(emails('newcomer@e2e.test').length, 0, 'too early');
+    await move(s1!.id, '23 hours 50 minutes'); await ticks();
+    const [paid, ...more] = emails('newcomer@e2e.test');
+    assert.ok(paid, 'reminded'); assert.equal(more.length, 0, 'once, after several passes');
+    assert.match(paid.text, /Join lesson/); assert.match(paid.text, /annoncez votre absence avant/); assert.ok(!paid.text.includes(link), 'no meeting link');
+    const unpaid = emails('student-b@e2e.test');
+    assert.equal(unpaid.length, 1); assert.match(unpaid[0]!.text, /sans paiement confirmé/); assert.ok(!unpaid[0]!.text.includes('Join lesson'));
+    const told = (await newcomer.call('GET', '/notifications')).body.notifications[0];
+    assert.equal(told.title, paid.subject); assert.equal(told.type, 'lesson_update'); assert.equal(told.lessonId, s1!.id);
+    assert.ok(told.linkUrl.endsWith(`/dashboard/lessons/${s1!.id}`)); assert.ok(!JSON.stringify(told).includes(link));
+
+    // One hour before: a second reminder, but not for a student who said they will be absent.
+    expectStatus(await studentB.call('POST', `/lessons/${s1!.id}/absence`, {}), 200, 'absent');
+    await move(s1!.id, '55 minutes'); await ticks();
+    assert.equal(emails('newcomer@e2e.test').length, 2); assert.match(emails('newcomer@e2e.test')[1]!.text, /moins d'une heure/);
+    assert.equal(emails('student-b@e2e.test').length, 1, 'absent: left alone');
+
+    // Nothing for a cancelled session, or once the students can already join.
+    expectStatus(await teacher.call('POST', `/lessons/${s2!.id}/cancel`), 200, 'cancel');
+    await move(s1!.id, '340 days'); await move(s2!.id, '20 hours'); await move(s3!.id, '4 minutes'); await ticks();
+    assert.equal(emails('newcomer@e2e.test').length, 2, 'no other reminder');
+    await move(s3!.id, '341 days');
+    expectStatus(await teacher.call('POST', `/teacher/classes/${created.body.class.id}/archive`), 200, 'archive');
+  });
+
+  await step('homework: confirmed on time or late, reminded once the day before', async () => {
+    const created = await teacher.call('POST', '/teacher/classes', { name: 'Homework class', track: 'training', format: 'group', serviceId: service.speaking, startsOn: civilDate(3), endsOn: civilDate(40),
+      slots: [{ weekday: (day + 5) % 7, startTime: '05:00' }], studentIds: [ids.studentB, ids.newcomer] });
+    expectStatus(created, 201, 'class');
+    const classId = created.body.class.id as string;
+    const lessonId = created.body.sessions[0].id as string;
+    await db.query("UPDATE class_members SET joined_at = now() - interval '60 days' WHERE class_id = $1", [classId]);
+    await db.query("UPDATE lessons SET starts_at = now() - interval '25 days', ends_at = now() - interval '25 days' + interval '1 hour' WHERE id = $1", [lessonId]);
+    // It is about noon at the academy, whenever this runs: the reminders depend on the local time.
+    const zone = (await db.query<{ time_zone: string }>('SELECT time_zone FROM teacher_profiles WHERE is_default')).rows[0]!.time_zone;
+    const offset = 12 - new Date().getUTCHours();
+    await db.query('UPDATE teacher_profiles SET time_zone = $1 WHERE is_default', [`Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`]);
+    const localDate = (days: number) => new Date(Date.now() + offset * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
+    const ticks = () => new Promise((resolve) => setTimeout(resolve, 3000));
+    const reminders = (address: string) => readdirSync(outbox).sort().map((file) => JSON.parse(readFileSync(join(outbox, file), 'utf8')) as { to: string; subject: string; text: string })
+      .filter((email) => email.to === address && /^Rappel : .*devoirs? à finir/.test(email.subject));
+    const add = async (title: string, dueAt: string | null) => expectStatus(await teacher.call('POST', `/lessons/${lessonId}/homework`, { title, instructions: 'Do **this**.', dueAt }), 201, title);
+    type Item = { id: string; title: string; completedAt: string | null; onTime: boolean | null; overdue: boolean; students?: { id: string; completedAt: string | null; onTime: boolean | null }[] };
+    const of = async (actor: Actor, title: string) => ((await actor.call('GET', '/lessons/learning')).body.homework as Item[]).find((item) => item.title === title)!;
+    const confirm = (actor: Actor, id: string) => actor.call('POST', `/lessons/homework/${id}/complete`);
+
+    // Due tomorrow, at noon today: too early. Without a date, or over: never.
+    await add('Later', localDate(1)); await add('No date', null); await add('Too late', localDate(-1)); await ticks();
+    assert.equal(reminders('newcomer@e2e.test').length, 0, 'too early');
+    const later = await of(studentB, 'Later');
+    assert.equal(later.overdue, false); assert.equal(later.onTime, null);
+
+    // Confirmed on time; the teacher is told once, and another student cannot confirm it.
+    expectStatus(await confirm(newcomer, later.id), 200, 'not theirs');
+    assert.equal((await of(studentB, 'Later')).completedAt, null, 'only by its own student');
+    expectStatus(await confirm(studentB, later.id), 200, 'confirmed');
+    const first = await of(studentB, 'Later'); assert.equal(first.onTime, true);
+    expectStatus(await confirm(studentB, later.id), 200, 'again');
+    assert.equal((await of(studentB, 'Later')).completedAt, first.completedAt, 'the first date is kept');
+    const told = async (title: RegExp) => ((await teacher.call('GET', '/notifications?pageSize=50')).body.notifications as { title: string; message: string }[]).filter((item) => title.test(item.title));
+    assert.equal((await told(/^Devoir fait à temps/)).length, 1, 'told once');
+
+    // After the due date it is late.
+    const missed = await of(studentB, 'Too late'); assert.equal(missed.overdue, true);
+    expectStatus(await confirm(studentB, missed.id), 200, 'late');
+    assert.equal((await of(studentB, 'Too late')).onTime, false); assert.equal((await told(/^Devoir fait en retard/)).length, 1);
+
+    // The teacher sees each homework once, with every student.
+    const seen = ((await teacher.call('GET', `/lessons/${lessonId}`)).body.homework as Item[]);
+    assert.equal(seen.length, 3);
+    const both = seen.find((item) => item.title === 'Later')!.students!;
+    assert.equal(both.length, 2); assert.equal(both.find((item) => item.id === ids.studentB)!.onTime, true); assert.equal(both.find((item) => item.id === ids.newcomer)!.completedAt, null);
+    const own = ((await studentB.call('GET', `/lessons/${lessonId}`)).body.homework as Item[]);
+    assert.ok(own.every((item) => item.students === undefined), 'a student never sees the others');
+
+    // Inside the window: one message for all the homework, only to the student who did not confirm.
+    await db.query("UPDATE lesson_homework SET due_at = $2 WHERE lesson_id = $1 AND title = 'Later'", [lessonId, localDate(0)]);
+    await db.query("UPDATE lesson_homework SET due_at = $2 WHERE lesson_id = $1 AND title = 'No date' AND student_id = $3", [lessonId, localDate(0), ids.newcomer]);
+    await ticks();
+    const sent = reminders('newcomer@e2e.test');
+    assert.equal(sent.length, 1, 'one message, once'); assert.match(sent[0]!.subject, /2 devoirs à finir aujourd'hui/);
+    assert.match(sent[0]!.text, /« Later »/); assert.match(sent[0]!.text, /« No date »/); assert.ok(!sent[0]!.text.includes('Too late'));
+    assert.equal(reminders('student-b@e2e.test').length, 0, 'already confirmed');
+    assert.ok((await newcomer.call('GET', '/notifications')).body.notifications.some((item: { title: string; linkUrl: string }) => item.title === sent[0]!.subject && item.linkUrl.endsWith('/dashboard/homework')));
+
+    // Nothing for a student who left the class.
+    expectStatus(await teacher.call('DELETE', `/teacher/classes/${classId}/members/${ids.newcomer}`), 200, 'left');
+    await db.query("UPDATE lesson_homework SET reminded_at = NULL WHERE lesson_id = $1", [lessonId]); await ticks();
+    assert.equal(reminders('newcomer@e2e.test').length, 1, 'left: no reminder');
+    await db.query('UPDATE teacher_profiles SET time_zone = $1 WHERE is_default', [zone]);
+    expectStatus(await teacher.call('POST', `/teacher/classes/${classId}/archive`), 200, 'archive');
   });
 
   await step('payments: declared, confirmed or refused, with credits and receipts', async () => {
@@ -1233,6 +1386,48 @@ async function run() {
     assert.ok((await studentB.download(proofPath)).bytes.equals(pdf)); assert.equal(readdirSync(`${outbox}-proofs`).length, 1, 'the old file is deleted');
     expectStatus(await teacher.call('POST', `/teacher/payments/${declared.body.id}/decline`, { reason: 'Test' }), 200, 'declined');
     expectStatus(await studentB.upload(proofPath, 'proof.jpg', jpeg), 409, 'already answered');
+  });
+
+  await step('forgot password: single-use link, old sessions closed', async () => {
+    const email = 'student-c@e2e.test';
+    const ask = (address: string) => anonymous.call('POST', '/auth/password-reset/request', { email: address });
+    const tokens = () => readdirSync(outbox).sort().map((file) => JSON.parse(readFileSync(join(outbox, file), 'utf8')) as { to: string; text: string })
+      .filter((item) => item.to === email).map((item) => /reset-password#token=([A-Za-z0-9_-]{43})/.exec(item.text)?.[1]).filter(Boolean) as string[];
+    const received = async (count: number) => { for (let attempt = 0; attempt < 20 && tokens().length < count; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 250)); assert.equal(tokens().length, count, 'links received'); };
+
+    // The answer never says whether the account exists.
+    const known = await ask(email); const unknown = await ask('nobody@e2e.test');
+    expectStatus(known, 200, 'known'); expectStatus(unknown, 200, 'unknown'); assert.deepEqual(known.body, unknown.body);
+    await received(1); assert.equal(emailCountTo('nobody@e2e.test'), 0);
+    expectStatus(await ask('not an email'), 400, 'invalid address');
+    expectStatus(await ask(email), 200, 'again'); await received(2);
+    const [first, second] = tokens();
+
+    const strong = randomBytes(18).toString('base64url');
+    const change = (token: string, password: string, passwordConfirmation = password) => anonymous.call('POST', '/auth/password-reset', { token, password, passwordConfirmation });
+    const old = await change(first!, strong);
+    expectStatus(old, 400, 'a newer link replaces it'); assert.equal(old.body.error.code, 'RESET_LINK_INVALID');
+    expectStatus(await change('x'.repeat(43), strong), 400, 'unknown link');
+    expectStatus(await change(second!, 'short'), 400, 'too short');
+    expectStatus(await change(second!, strong, `${strong}!`), 400, 'different confirmation');
+    const leaked = await change(second!, leakedPassword);
+    expectStatus(leaked, 400, 'leaked password'); assert.equal(leaked.body.error.code, 'COMPROMISED_PASSWORD');
+    const both = await Promise.all([change(second!, strong), change(second!, strong)]);
+    assert.deepEqual(both.map((item) => item.status).sort(), [200, 400], 'used once, even at the same time');
+
+    // The old password and the other devices no longer work.
+    expectStatus(await studentC.call('POST', '/auth/refresh'), 401, 'other devices signed out');
+    expectStatus(await studentC.call('POST', '/auth/login', { email, password }), 401, 'old password');
+    expectStatus(await studentC.call('POST', '/auth/login', { email, password: strong }), 200, 'new password');
+    const audit = await db.query("SELECT event FROM audit_log WHERE user_id = $1 AND event LIKE 'password_%'", [ids.studentC]);
+    assert.ok(audit.rows.some((row: { event: string }) => row.event === 'password_changed'));
+
+    // An expired link is refused, and one account cannot be flooded with emails.
+    await ask(email); await received(3);
+    await db.query("UPDATE password_reset_tokens SET expires_at = now() - interval '1 minute' WHERE user_id = $1 AND used_at IS NULL", [ids.studentC]);
+    expectStatus(await change(tokens()[2]!, strong), 400, 'expired');
+    expectStatus(await ask(email), 200, 'same answer'); await new Promise((resolve) => setTimeout(resolve, 800));
+    assert.equal(tokens().length, 3, 'three emails an hour at most');
   });
 
   await step('database guards: capacity trigger and lesson audience', async () => {

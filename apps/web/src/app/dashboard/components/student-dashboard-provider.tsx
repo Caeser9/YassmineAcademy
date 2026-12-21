@@ -5,7 +5,9 @@ import { apiFetch } from '@/lib/api-fetch';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { DashboardFrame } from '../../components/dashboard-frame';
 import type { ApiError, OnboardingStatusResponse, StudentDashboardResponse } from '@yassmine/shared';
+import { LoadingState } from '../../components/page-loader';
 
 type DashboardContextValue = {
   dashboard: StudentDashboardResponse;
@@ -91,13 +93,13 @@ export function StudentDashboardProvider({ children }: { children: ReactNode }) 
       .catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Your dashboard is temporarily unavailable.'));
   }, []);
 
-  if (!dashboard) return <main className="dashboard-page dashboard-loading"><p className="signup-feedback form-error" role="status">{message}</p></main>;
+  if (!dashboard) return <main className="dashboard-page dashboard-loading"><LoadingState message={message} fullScreen /></main>;
 
   const updateDashboard = (update: (current: StudentDashboardResponse) => StudentDashboardResponse) => {
     setDashboard((current) => current ? update(current) : current);
   };
 
-  return <DashboardContext.Provider value={{ dashboard, setDashboard: updateDashboard, viewerTimeZone, apiBaseUrl }}><main className="student-dashboard"><DashboardSidebar dashboard={dashboard} apiBaseUrl={apiBaseUrl} /><div className="dashboard-content">{children}</div></main></DashboardContext.Provider>;
+  return <DashboardContext.Provider value={{ dashboard, setDashboard: updateDashboard, viewerTimeZone, apiBaseUrl }}><DashboardFrame className="student-dashboard" sidebar={<DashboardSidebar dashboard={dashboard} apiBaseUrl={apiBaseUrl} />}>{children}</DashboardFrame></DashboardContext.Provider>;
 }
 
 export function useStudentDashboard() {

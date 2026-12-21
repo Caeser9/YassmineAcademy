@@ -1,12 +1,13 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { lessonJoinWindow, LESSON_JOIN_LEAD_MINUTES, type HomeworkCreateInput, type LessonDetailResponse, type LessonKind, type LessonStatus, type StartMeetResponse, type StudentLearningResponse, type TeacherLessonUpdateInput, type VocabularyCreateInput } from '@yassmine/shared';
+import { lessonJoinWindow, LESSON_JOIN_LEAD_MINUTES, type HomeworkCreateInput, type LessonDetailResponse, type LessonHomework, type LessonKind, type LessonStatus, type StartMeetResponse, type StudentLearningResponse, type TeacherLessonUpdateInput, type VocabularyCreateInput } from '@yassmine/shared';
 import { Database } from '../db/database';
 import { EmailService } from '../auth/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ClassMessagesService } from '../classes/class-messages.service';
 import { CreditsService } from '../credits/credits.service';
 import { GoogleMeetService } from '../google/google-meet.service';
-import { LESSON_CONTACT_EMAIL, LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, lessonAudienceIncludes } from './lesson.queries';
+import { LESSON_CONTACT_EMAIL, LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, HOMEWORK_COLUMNS, homeworkView, lessonAudienceIncludes, type HomeworkRow } from './lesson.queries';
+import { studentName } from '../classes/student-sql';
 
 type Account = { id: string; role: 'student' | 'teacher' | 'admin' };
 type LessonRow = {
@@ -93,11 +94,12 @@ export class LessonService {
    */
   private async materials(lessonId: string, studentId: string | null) {
     const [homework, vocabulary] = await Promise.all([
-      this.db.pool.query<{ id: string; title: string; instructions: string; due_at: string | null; completed_at: Date | null }>(
-        studentId
-          ? 'SELECT id, title, instructions, due_at::text, completed_at FROM lesson_homework WHERE lesson_id = $1 AND student_id = $2 ORDER BY created_at'
-          : 'SELECT DISTINCT ON (created_at, title) id, title, instructions, due_at::text, NULL::timestamptz AS completed_at FROM lesson_homework WHERE lesson_id = $1 ORDER BY created_at, title',
-        studentId ? [lessonId, studentId] : [lessonId],
+      this.db.pool.query<HomeworkRow & { created_at: Date; student_id: string; student_name: string }>(
+        `SELECT ${HOMEWORK_COLUMNS}, lesson_homework.created_at, lesson_homework.student_id, ${studentName} AS student_name
+         FROM lesson_homework JOIN teacher_profiles ON teacher_profiles.id = lesson_homework.teacher_id JOIN users ON users.id = lesson_homework.student_id
+         WHERE lesson_homework.lesson_id = $1 AND ($2::uuid IS NULL OR lesson_homework.student_id = $2)
+         ORDER BY lesson_homework.created_at, lesson_homework.title, student_name, lesson_homework.id`,
+        [lessonId, studentId],
       ),
       this.db.pool.query<{ id: string; term: string; definition: string; example: string | null; reviewed_at: Date | null }>(
         studentId
@@ -107,9 +109,22 @@ export class LessonService {
       ),
     ]);
     return {
-      homework: homework.rows.map((item) => ({ id: item.id, title: item.title, instructions: item.instructions, dueAt: item.due_at, completedAt: item.completed_at?.toISOString() ?? null })),
+      homework: studentId ? homework.rows.map(homeworkView) : this.homeworkForTeacher(homework.rows),
       vocabulary: vocabulary.rows.map((item) => ({ id: item.id, term: item.term, definition: item.definition, example: item.example, reviewedAt: item.reviewed_at?.toISOString() ?? null })),
     };
+  }
+
+  /** One item per homework, with what each student confirmed. */
+  private homeworkForTeacher(rows: (HomeworkRow & { created_at: Date; student_id: string; student_name: string })[]): LessonHomework[] {
+    const items = new Map<string, LessonHomework & { students: NonNullable<LessonHomework['students']> }>();
+    for (const row of rows) {
+      const key = `${row.created_at.toISOString()} ${row.title}`;
+      const item = items.get(key) ?? { ...homeworkView(row), completedAt: null, onTime: null, overdue: false, students: [] };
+      item.students.push({ id: row.student_id, name: row.student_name, completedAt: row.completed_at?.toISOString() ?? null, onTime: row.on_time });
+      item.overdue ||= row.overdue;
+      items.set(key, item);
+    }
+    return [...items.values()];
   }
 
   private cancellationDeadline(lesson: LessonRow) {
@@ -363,7 +378,10 @@ export class LessonService {
   async learning(account: Account): Promise<StudentLearningResponse> {
     if (account.role !== 'student') throw new ForbiddenException({ error: { code: 'STUDENT_ACCESS_REQUIRED', message: 'Student access is required.' } });
     const [homework, vocabulary, notes] = await Promise.all([
-      this.db.pool.query<{ id: string; title: string; instructions: string; due_at: string | null; completed_at: Date | null }>('SELECT id, title, instructions, due_at::text, completed_at FROM lesson_homework WHERE student_id = $1 ORDER BY completed_at NULLS FIRST, due_at NULLS LAST, created_at DESC', [account.id]),
+      this.db.pool.query<HomeworkRow>(
+        `SELECT ${HOMEWORK_COLUMNS} FROM lesson_homework JOIN teacher_profiles ON teacher_profiles.id = lesson_homework.teacher_id
+         WHERE lesson_homework.student_id = $1 ORDER BY lesson_homework.completed_at DESC NULLS FIRST, lesson_homework.due_at NULLS LAST, lesson_homework.created_at DESC`, [account.id],
+      ),
       this.db.pool.query<{ id: string; term: string; definition: string; example: string | null; reviewed_at: Date | null }>('SELECT id, term, definition, example, reviewed_at FROM lesson_vocabulary WHERE student_id = $1 ORDER BY reviewed_at NULLS FIRST, created_at DESC', [account.id]),
       this.db.pool.query<{ id: string; starts_at: Date; shared_notes: string }>(
         `SELECT id, starts_at, shared_notes FROM lessons
@@ -373,15 +391,17 @@ export class LessonService {
       ),
     ]);
     return {
-      homework: homework.rows.map((item) => ({ id: item.id, title: item.title, instructions: item.instructions, dueAt: item.due_at, completedAt: item.completed_at?.toISOString() ?? null })),
+      homework: homework.rows.map(homeworkView),
       vocabulary: vocabulary.rows.map((item) => ({ id: item.id, term: item.term, definition: item.definition, example: item.example, reviewedAt: item.reviewed_at?.toISOString() ?? null })),
       notes: notes.rows.map((item) => ({ lessonId: item.id, startsAt: item.starts_at.toISOString(), notes: item.shared_notes })),
     };
   }
 
+  /** The student confirms that the homework is done. The teacher is told once, on the first confirmation. */
   async completeHomework(id: string, account: Account) {
     if (account.role !== 'student') throw new ForbiddenException();
-    await this.db.pool.query('UPDATE lesson_homework SET completed_at = COALESCE(completed_at, now()) WHERE id = $1 AND student_id = $2', [id, account.id]);
+    const confirmed = await this.db.pool.query('UPDATE lesson_homework SET completed_at = now() WHERE id = $1 AND student_id = $2 AND completed_at IS NULL', [id, account.id]);
+    if (confirmed.rowCount) await this.messages.homeworkDone(id);
     return this.learning(account);
   }
 

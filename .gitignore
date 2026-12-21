@@ -11,3 +11,10 @@ uploads/
 *.tsbuildinfo
 tmp/
 private-files/
+
+# Production settings: only on the server.
+deploy/.env
+deploy/backup.env
+
+# Local copies of the screens for Figma.
+figma-export/

@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import type { ApiError, StudentLearningResponse } from '@yassmine/shared';
 import { formatDateTime, useStudentDashboard } from '../components/student-dashboard-provider';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, pastPeriods, periodRange, useClientList } from '../../components/list-controls';
+import { LoadingState } from '../../components/page-loader';
 
 type Note = StudentLearningResponse['notes'][number];
 
@@ -24,7 +25,7 @@ export default function NotesPage() {
 
   return <>
     <section className="dashboard-hero"><p className="home-eyebrow">Lesson notes</p><h1>Your notes, in one place.</h1><p>Topics, useful phrases and feedback remain available after every lesson.</p></section>
-    {!data ? <p className="signup-feedback form-error" role="status">{message}</p>
+    {!data ? <LoadingState message={message} />
       : !data.notes.length ? <section className="dashboard-section dashboard-empty-page"><h2>No lesson notes yet</h2><p>Your teacher’s notes will appear here after a lesson is recorded.</p></section>
       : <section className="dashboard-section" aria-label="Lesson notes">
           <ListToolbar list={list} placeholder="A word from the notes, or a date">

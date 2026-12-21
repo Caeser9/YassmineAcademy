@@ -7,6 +7,7 @@ import { formatDinars, type CreditBalance, type CreditBalancesResponse, type Pay
 import { balanceText, balanceTone, creditKey, creditLabel } from '../../components/credits-view';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useServerList } from '../../components/list-controls';
 import { apiBase, methodLabels, PaymentSummary, paymentStatusLabels, proofProblem, proofTypes, sendPayment, sessionCount, today, uploadProof } from '../../components/payments';
+import { ProofPicker } from '../../components/proof-picker';
 
 export default function StudentPaymentsPage() {
   const [balances, setBalances] = useState<CreditBalance[] | null>(null);
@@ -18,7 +19,6 @@ export default function StudentPaymentsPage() {
   const [reference, setReference] = useState('');
   const [paidOn, setPaidOn] = useState('');
   const [proof, setProof] = useState<File | null>(null);
-  const proofInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   // The same id is sent again after a network error, so a payment is never declared twice.
@@ -64,13 +64,15 @@ export default function StudentPaymentsPage() {
       try { await uploadProof(id, proof); return undefined; }
       catch (caught) { return `Payment sent, but not the proof. ${caught instanceof Error ? caught.message : ''} Add it from the list below.`; }
     }, 'Payment sent. Your sessions are added once your teacher confirms it.');
-    if (sent) { requestId.current = null; setReference(''); setProof(null); if (proofInput.current) proofInput.current.value = ''; }
+    if (sent) { requestId.current = null; setReference(''); setProof(null); }
   }
 
+  /** False when the file cannot be sent; the reason is shown. */
   function chooseProof(file: File | undefined, use: (file: File) => void) {
-    if (!file) return;
+    if (!file) return false;
     const problem = proofProblem(file);
-    if (problem) setNotice({ ok: false, text: problem }); else { setNotice(null); use(file); }
+    if (problem) { setNotice({ ok: false, text: problem }); return false; }
+    setNotice(null); use(file); return true;
   }
 
   function withdraw(payment: PaymentView) {
@@ -105,9 +107,7 @@ export default function StudentPaymentsPage() {
           </div>
           <div className="service-actions" role="group" aria-label="Usual numbers of sessions">{[1, 4, 8, 12].map((value) => <button key={value} className="text-button" type="button" aria-pressed={sessions === value} onClick={() => { edited(); setCount(String(value)); }}>{sessionCount(value)}</button>)}</div>
           {method && method.kind !== 'cash' ? <label>Transaction or order number (optional)<small>It helps your teacher find the payment.</small><input maxLength={120} value={reference} onChange={(event) => { edited(); setReference(event.target.value); }} /></label> : null}
-          <label>Proof of payment (optional)<small>A screenshot of the transfer or a photo of the receipt. JPEG, PNG, WebP or PDF, 5 MB at most. Only your teacher sees it.</small>
-            <input ref={proofInput} type="file" accept={proofTypes} onChange={(event) => { const input = event.target; setProof(null); chooseProof(input.files?.[0], setProof); if (input.files?.[0] && proofProblem(input.files[0])) input.value = ''; }} />
-          </label>
+          <ProofPicker file={proof} disabled={busy} onChoose={(file) => chooseProof(file, setProof)} onRemove={() => setProof(null)} />
           {target && sessions > 0 ? <p className="payment-total">Total: <strong>{formatDinars(sessions * target.priceMillimes!)}</strong></p> : null}
           <div><button className="register-button compact" type="submit" disabled={busy || !target || !method || sessions < 1}>{busy ? 'Sending…' : 'I have paid'}</button></div>
         </form>}

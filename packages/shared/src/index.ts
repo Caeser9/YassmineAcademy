@@ -31,6 +31,8 @@ export const signupSchema = z.object({
   /** Required for a student under 18: who the teacher contacts. */
   parentName: z.preprocess(emptyToNull, parentName.nullable().optional()),
   parentPhone: z.preprocess(emptyToNull, parentPhone.nullable().optional()),
+  /** Required under 18: a parent agrees to the account and to the use of the child's data. */
+  parentConsent: z.boolean().optional(),
   termsAccepted: z.boolean().refine((accepted) => accepted, 'Accept the Terms of use to continue.'),
   timeZone: z.string().min(1).max(64).refine((value) => {
     try { new Intl.DateTimeFormat('en', { timeZone: value }); return true; } catch { return false; }
@@ -41,6 +43,7 @@ export const signupSchema = z.object({
 }).superRefine((value, context) => {
   if (!isMinor(value.dateOfBirth)) return;
   if (!value.parentName) context.addIssue({ code: z.ZodIssueCode.custom, path: ['parentName'], message: 'Enter the name of a parent.' });
+  if (!value.parentConsent) context.addIssue({ code: z.ZodIssueCode.custom, path: ['parentConsent'], message: 'A parent or legal guardian must agree.' });
   if (!value.parentPhone) context.addIssue({ code: z.ZodIssueCode.custom, path: ['parentPhone'], message: 'Enter the phone number of a parent.' });
 });
 
@@ -54,6 +57,15 @@ export const verifyEmailSchema = z.object({
 
 export type VerifyEmailInput = z.input<typeof verifyEmailSchema>;
 export type VerifyEmailResponse = { verified: boolean; message: string };
+
+export const passwordResetRequestSchema = z.object({
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+}).strict();
+export const passwordResetSchema = z.object({
+  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'This link is invalid.'),
+  password: z.string().min(12, 'Use at least 12 characters.').max(128),
+  passwordConfirmation: z.string().min(1, 'Enter the password again.'),
+}).strict().refine((value) => value.password === value.passwordConfirmation, { path: ['passwordConfirmation'], message: 'Passwords do not match.' });
 
 export const loginSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
@@ -354,7 +366,15 @@ export const vocabularyCreateSchema = z.object({ term: z.string().trim().min(1).
 export type TeacherLessonUpdateInput = z.input<typeof teacherLessonUpdateSchema>;
 export type HomeworkCreateInput = z.input<typeof homeworkCreateSchema>;
 export type VocabularyCreateInput = z.input<typeof vocabularyCreateSchema>;
-export type LessonHomework = { id: string; title: string; instructions: string; dueAt: string | null; completedAt: string | null };
+export type LessonHomework = {
+  id: string; title: string; instructions: string; dueAt: string | null; completedAt: string | null;
+  /** Confirmed before the end of the due date, in the academy's time zone. Null until it is confirmed, or without a due date. */
+  onTime: boolean | null;
+  /** The due date is over and the homework is not confirmed. */
+  overdue: boolean;
+  /** Teacher only: who confirmed it. */
+  students?: { id: string; name: string; completedAt: string | null; onTime: boolean | null }[];
+};
 export type LessonVocabulary = { id: string; term: string; definition: string; example: string | null; reviewedAt: string | null };
 export type LessonDetailResponse = { id: string; startsAt: string; endsAt: string; status: LessonStatus; kind: LessonKind; /** Student only, for a class session. */ absence?: LessonAbsence | null; /** Student only: no credit left, so no link. */ paymentRequired?: boolean; level: StudentDashboardLesson['level']; goal: string; teacherTimeZone: string; videoUrl: string | null; sharedNotes: string | null; privateNotes?: string | null; className?: string | null; /** When the join button opens (5 minutes before the start). `videoUrl` is null for students before then. */ joinOpensAt: string; /** Teacher only: when the students were told that the lesson started. */ studentsNotifiedAt?: string | null; /** The Meet is created when the teacher starts the lesson (manual mode) and does not exist yet. */ waitsForTeacher?: boolean; classId?: string | null; student?: { id: string; name: string; email: string }; homework: LessonHomework[]; vocabulary: LessonVocabulary[]; canCancel: boolean };
 export type StudentLearningResponse = { homework: LessonHomework[]; vocabulary: LessonVocabulary[]; notes: { lessonId: string; startsAt: string; notes: string }[] };
@@ -560,6 +580,8 @@ export const classCandidatesQuerySchema = z.discriminatedUnion('track', [
 export type ClassCandidatesQuery = z.infer<typeof classCandidatesQuerySchema>;
 
 export const classMemberAddSchema = z.object({ studentId: uuidString }).strict();
+/** The teacher renames a class: same rule as when creating it. */
+export const classNameSchema = z.object({ name: z.string().trim().min(2, 'The name needs at least 2 characters.').max(120, 'The name can have 120 characters at most.') }).strict();
 export const classMeetingSchema = z.object({ meetingUrl: z.string().trim().url().max(2000).refine((value) => value.startsWith('https://'), 'Use an https:// meeting link.').nullable() }).strict();
 export const courseUnitSchema = z.object({
   title: z.string().trim().min(2).max(160),
@@ -683,6 +705,8 @@ export function formatDinars(millimes: number) {
 export const learningChoiceSchema = z.object(studentTrackFields).strict().superRefine(refineStudentTrack);
 export type LearningChoiceInput = z.infer<typeof learningChoiceSchema>;
 export type LearningChoiceResponse = { track: StudentTrack | null; schoolStage: SchoolStage | null; preferredFormat: ClassFormat | null; services: { id: string; name: string }[] };
+/** What anyone can see without an account: never the prices. */
+export type PublicOfferResponse = { services: { id: string; name: string; description: string; formats: ClassFormat[] }[] };
 export type LearningOptionsResponse = { services: Omit<ServiceView, 'archived' | 'waiting'>[]; supportPrices: Record<SchoolStage, number | null> };
 
 // ---------- Open groups, requests to join and free times ----------

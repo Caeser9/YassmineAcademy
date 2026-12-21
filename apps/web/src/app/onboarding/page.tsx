@@ -4,6 +4,7 @@ import { apiFetch } from '@/lib/api-fetch';
 
 import { useEffect } from 'react';
 import type { ApiError, OnboardingStatusResponse } from '@yassmine/shared';
+import { PageLoader } from '../components/page-loader';
 
 export default function OnboardingPage() {
   useEffect(() => {
@@ -18,5 +19,5 @@ export default function OnboardingPage() {
       .then((status) => { if (status) window.location.replace(status.nextPath); })
       .catch(() => window.location.replace('/login'));
   }, []);
-  return <main className="onboarding-page onboarding-loading"><p role="status">Preparing your learning space…</p></main>;
+  return <main className="onboarding-page onboarding-loading"><PageLoader label="Preparing your learning space…" fullScreen /></main>;
 }

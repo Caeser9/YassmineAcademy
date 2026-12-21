@@ -7,6 +7,9 @@ import type { ApiError, GoogleConnectionStatus, LessonDetailResponse } from '@ya
 import { formatTeacherDate, useTeacherDashboard } from '../../components/teacher-dashboard-provider';
 import { ClassAttendance } from '../../components/class-attendance';
 import { StartLessonPanel } from '../../components/start-lesson-panel';
+import { RichText, RichTextEditor } from '../../../../components/rich-text';
+import { dueDate, HomeworkStatus } from '../../../../components/homework-status';
+import { LoadingState } from '../../../../components/page-loader';
 
 const statusLabels: Record<LessonDetailResponse['status'], string> = { scheduled: 'Scheduled', cancelled: 'Cancelled', completed: 'Done', no_show: 'Absent' };
 
@@ -44,7 +47,7 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
   async function cancel() { if (!window.confirm('Cancel this lesson?')) return; const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/cancel`, { method: 'POST', credentials: 'include' }); const p: unknown = await r.json().catch(() => null); if (r.ok) { setMessage((p as { message: string }).message); load(); } else setMessage((p as ApiError | null)?.error?.message ?? 'Lesson could not be cancelled.'); }
   async function addHomework(event: React.FormEvent) { event.preventDefault(); try { const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/homework`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ ...homework, dueAt: homework.dueAt || null }) }); const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Homework could not be added.'); setLesson(p as LessonDetailResponse); setHomework({ title: '', instructions: '', dueAt: '' }); setMessage('Homework added.'); } catch (e) { setMessage(e instanceof Error ? e.message : 'Homework could not be added.'); } }
   async function addVocabulary(event: React.FormEvent) { event.preventDefault(); try { const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/vocabulary`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ ...vocabulary, example: vocabulary.example || null }) }); const p: unknown = await r.json().catch(() => null); if (!r.ok) throw new Error((p as ApiError | null)?.error?.message ?? 'Vocabulary could not be added.'); setLesson(p as LessonDetailResponse); setVocabulary({ term: '', definition: '', example: '' }); setMessage('Vocabulary item added.'); } catch (e) { setMessage(e instanceof Error ? e.message : 'Vocabulary could not be added.'); } }
-  if (!lesson) return <p className="signup-feedback form-error" role="status">{message}</p>;
+  if (!lesson) return <LoadingState message={message} />;
 
   const finished = new Date(lesson.endsAt) <= new Date();
   const recordable = finished && lesson.status !== 'cancelled';
@@ -111,9 +114,47 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
         <small className="teacher-muted">Only you can see these. Never shown to students or parents.</small>
       </label>
       <button className="register-button availability-save" type="button" disabled={saving || !recordable} onClick={() => void save()}>{saving ? 'Saving…' : 'Save lesson'}</button>
-      {!finished ? <p className="teacher-muted">Attendance, notes and materials unlock after the lesson ends.</p> : <div className="teacher-material-forms"><form onSubmit={addHomework}><h3>Add homework</h3><label>Title<input required value={homework.title} onChange={(e) => setHomework({ ...homework, title: e.target.value })} /></label><label>Instructions<textarea required value={homework.instructions} onChange={(e) => setHomework({ ...homework, instructions: e.target.value })} /></label><label>Due date<input type="date" value={homework.dueAt} onChange={(e) => setHomework({ ...homework, dueAt: e.target.value })} /></label><button className="text-button">Add homework</button></form><form onSubmit={addVocabulary}><h3>Add vocabulary</h3><label>Word or phrase<input required value={vocabulary.term} onChange={(e) => setVocabulary({ ...vocabulary, term: e.target.value })} /></label><label>Definition<textarea required value={vocabulary.definition} onChange={(e) => setVocabulary({ ...vocabulary, definition: e.target.value })} /></label><label>Example<input value={vocabulary.example} onChange={(e) => setVocabulary({ ...vocabulary, example: e.target.value })} /></label><button className="text-button">Add vocabulary</button></form></div>}
+      {!finished ? <p className="teacher-muted">Attendance, notes and materials unlock after the lesson ends.</p> : <div className="material-forms">
+        <form className="material-card" onSubmit={addHomework}>
+          <header className="material-card-head">
+            <span className="material-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 4h6a1 1 0 0 1 1 1v1H8V5a1 1 0 0 1 1-1Z" /><path d="M8 6H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-2" /><path d="m9 13 2 2 4-4" /></svg></span>
+            <div><h3>Add homework</h3><p>Every student gets a copy, and a reminder the day before the due date.</p></div>
+          </header>
+          <div className="material-card-body">
+            <div className="material-row">
+              <label className="material-field">Title<input required maxLength={160} placeholder="e.g. Write about your weekend" value={homework.title} onChange={(e) => setHomework({ ...homework, title: e.target.value })} /></label>
+              <label className="material-field material-field-date"><span>Due date<span className="rich-editor-optional">optional</span></span><input type="date" value={homework.dueAt} onChange={(e) => setHomework({ ...homework, dueAt: e.target.value })} /></label>
+            </div>
+            <RichTextEditor label="Instructions" required maxLength={2000} rows={6} placeholder="What should the students do?" value={homework.instructions} onChange={(instructions) => setHomework((current) => ({ ...current, instructions }))} />
+          </div>
+          <footer className="material-card-foot"><button className="register-button compact" type="submit" disabled={homework.title.trim().length < 2 || homework.instructions.trim().length < 2 || homework.instructions.length > 2000}>Add homework</button></footer>
+        </form>
+        <form className="material-card" onSubmit={addVocabulary}>
+          <header className="material-card-head">
+            <span className="material-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M5 5.5A1.5 1.5 0 0 1 6.5 4H19v14H6.5A1.5 1.5 0 0 0 5 19.5v-14Z" /><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3" /><path d="M9 8h6M9 11h4" /></svg></span>
+            <div><h3>Add vocabulary</h3><p>A word or phrase to review after the session.</p></div>
+          </header>
+          <div className="material-card-body">
+            <label className="material-field">Word or phrase<input required maxLength={160} placeholder="e.g. to look forward to" value={vocabulary.term} onChange={(e) => setVocabulary({ ...vocabulary, term: e.target.value })} /></label>
+            <RichTextEditor label="Definition" required maxLength={600} rows={4} placeholder="What does it mean?" value={vocabulary.definition} onChange={(definition) => setVocabulary((current) => ({ ...current, definition }))} />
+            <label className="material-field"><span>Example<span className="rich-editor-optional">optional</span></span><input maxLength={1000} placeholder="e.g. I look forward to meeting you." value={vocabulary.example} onChange={(e) => setVocabulary({ ...vocabulary, example: e.target.value })} /></label>
+          </div>
+          <footer className="material-card-foot"><button className="register-button compact" type="submit" disabled={!vocabulary.term.trim() || !vocabulary.definition.trim() || vocabulary.definition.length > 600}>Add vocabulary</button></footer>
+        </form>
+      </div>}
     </section>
-    {lesson.homework.length || lesson.vocabulary.length ? <section className="dashboard-section"><p className="dashboard-card-label">Already added</p>{lesson.homework.map((item) => <p key={item.id}><strong>Homework:</strong> {item.title}</p>)}{lesson.vocabulary.map((item) => <p key={item.id}><strong>Vocabulary:</strong> {item.term}</p>)}</section> : null}
-    {message && <p className="signup-feedback" role="status">{message}</p>}
+    {lesson.homework.length || lesson.vocabulary.length ? <section className="dashboard-section" aria-labelledby="materials-added-title">
+      <p className="dashboard-card-label">Already added</p>
+      <h2 id="materials-added-title" className="visually-hidden">Homework and vocabulary already added</h2>
+      <div className="material-added">
+        {lesson.homework.map((item) => <article key={item.id} className="material-added-item"><span className="material-added-kind">Homework{item.dueAt ? ` · due ${dueDate(item.dueAt)}` : ''}</span><h3>{item.title}</h3><RichText text={item.instructions} />
+          {item.students?.length ? <div className="homework-students">
+            <strong>{item.students.filter((student) => student.completedAt).length} of {item.students.length} confirmed</strong>
+            <ul>{item.students.map((student) => <li key={student.id}><span>{student.name}</span><HomeworkStatus item={student} dueAt={item.dueAt} overdue={item.overdue} /></li>)}</ul>
+          </div> : null}</article>)}
+        {lesson.vocabulary.map((item) => <article key={item.id} className="material-added-item"><span className="material-added-kind">Vocabulary</span><h3>{item.term}</h3><RichText text={item.definition} />{item.example ? <p className="material-added-example">{item.example}</p> : null}</article>)}
+      </div>
+    </section> : null}
+    {message && !message.startsWith('Loading') ? <p className="signup-feedback" role="status">{message}</p> : null}
   </>;
 }

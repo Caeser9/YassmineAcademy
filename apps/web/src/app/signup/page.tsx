@@ -9,7 +9,7 @@ const months = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
-type FieldName = 'email' | 'password' | 'passwordConfirmation' | 'dateOfBirth' | 'parentName' | 'parentPhone' | 'termsAccepted';
+type FieldName = 'email' | 'password' | 'passwordConfirmation' | 'dateOfBirth' | 'parentName' | 'parentPhone' | 'parentConsent' | 'termsAccepted';
 type SignupValues = {
   email: string;
   password: string;
@@ -19,13 +19,14 @@ type SignupValues = {
   birthYear: string;
   parentName: string;
   parentPhone: string;
+  parentConsent: boolean;
   termsAccepted: boolean;
   timeZone: string;
   locale: (typeof supportedLocales)[number];
 };
 
 const initialValues: SignupValues = {
-  email: '', password: '', passwordConfirmation: '', birthMonth: '', birthDay: '', birthYear: '', parentName: '', parentPhone: '',
+  email: '', password: '', passwordConfirmation: '', birthMonth: '', birthDay: '', birthYear: '', parentName: '', parentPhone: '', parentConsent: false,
   termsAccepted: false, timeZone: 'UTC', locale: 'en',
 };
 
@@ -61,7 +62,7 @@ export default function SignupPage() {
       password: values.password,
       passwordConfirmation: values.passwordConfirmation,
       dateOfBirth,
-      ...(minor ? { parentName: values.parentName, parentPhone: values.parentPhone } : {}),
+      ...(minor ? { parentName: values.parentName, parentPhone: values.parentPhone, parentConsent: values.parentConsent } : {}),
       termsAccepted: values.termsAccepted,
       timeZone: values.timeZone,
       locale: values.locale,
@@ -135,7 +136,7 @@ export default function SignupPage() {
         <section className="signup-form-panel" aria-labelledby="signup-title">
           <h1 id="signup-title">Register for an account</h1>
           <p className="signup-intro">
-            You need a <a href="#account">YasmineAcademy account</a> to access our services.
+            You need an account to join our classes.
             If you already have an account you can <a href="/login">sign in</a>.
             Registering your child? Use your own email address and your child&apos;s date of birth.
           </p>
@@ -215,11 +216,16 @@ export default function SignupPage() {
                   <input id="parent-phone" name="parentPhone" type="tel" autoComplete="off" required maxLength={20} value={values.parentPhone} onChange={(event) => update('parentPhone', event.target.value)} aria-invalid={Boolean(errors.parentPhone)} aria-describedby={errors.parentPhone ? 'parent-phone-error' : undefined} />
                   {errors.parentPhone && <p className="field-error" id="parent-phone-error">{errors.parentPhone}</p>}
                 </div>
+                <label className="terms-check" htmlFor="parent-consent">
+                  <input id="parent-consent" name="parentConsent" type="checkbox" checked={values.parentConsent} onChange={(event) => update('parentConsent', event.target.checked)} aria-invalid={Boolean(errors.parentConsent)} aria-describedby={errors.parentConsent ? 'parent-consent-error' : undefined} />
+                  <span>I am the parent or legal guardian of this student. I agree to this account and to the use of their information as explained in the <a href="/privacy" target="_blank">privacy page</a>.</span>
+                </label>
+                {errors.parentConsent && <p className="field-error terms-error" id="parent-consent-error">{errors.parentConsent}</p>}
               </> : null}
 
               <label className="terms-check" htmlFor="terms">
                 <input id="terms" name="termsAccepted" type="checkbox" checked={values.termsAccepted} onChange={(event) => update('termsAccepted', event.target.checked)} aria-invalid={Boolean(errors.termsAccepted)} aria-describedby={errors.termsAccepted ? 'terms-error' : undefined} />
-                <span>I agree to the account registration <a href="#terms-of-use">Terms of use</a>.</span>
+                <span>I agree to the <a href="/terms" target="_blank">terms of use</a> and have read the <a href="/privacy" target="_blank">privacy page</a>.</span>
               </label>
               {errors.termsAccepted && <p className="field-error terms-error" id="terms-error">{errors.termsAccepted}</p>}
 

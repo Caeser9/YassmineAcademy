@@ -8,6 +8,7 @@ import { formatDateTime, useStudentDashboard } from '../components/student-dashb
 import { formatLabels, stageLabels, trackLabels } from '../../components/track-fields';
 import { Meter } from '../../components/meter';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../components/list-controls';
+import { LoadingState } from '../../components/page-loader';
 
 const UNITS_PER_PAGE = 10;
 
@@ -45,7 +46,7 @@ export default function StudentCoursePage() {
     pageSize: UNITS_PER_PAGE,
   });
 
-  if (!course) return <p className="signup-feedback form-error" role="status">{message}</p>;
+  if (!course) return <LoadingState message={message} />;
   const info = course.class;
   if (!info) {
     return <><section className="dashboard-hero"><p className="home-eyebrow">My course</p><h1>Your class is being prepared.</h1><p>Your timetable and course plan will appear here once you are in a class. <a href="/dashboard/groups">See the open groups</a>.</p></section></>;

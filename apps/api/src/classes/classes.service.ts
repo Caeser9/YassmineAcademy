@@ -313,6 +313,13 @@ export class ClassesService {
     return this.detail(teacherUserId, classId);
   }
 
+  /** Only the name changes: sessions, members and the course plan stay as they are. */
+  async rename(teacherUserId: string, classId: string, name: string): Promise<TeacherClassDetailResponse> {
+    await this.ownedClass(teacherUserId, classId);
+    await this.db.pool.query('UPDATE classes SET name = $2 WHERE id = $1', [classId, name]);
+    return this.detail(teacherUserId, classId);
+  }
+
   async updateMeeting(teacherUserId: string, classId: string, meetingUrl: string | null): Promise<TeacherClassDetailResponse> {
     await this.ownedClass(teacherUserId, classId);
     await this.db.pool.query('UPDATE classes SET meeting_url = $2 WHERE id = $1', [classId, meetingUrl]);

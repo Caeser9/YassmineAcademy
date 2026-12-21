@@ -12,6 +12,7 @@ import { candidateDetail } from '../candidate-picker';
 import { Meter } from '../../../../components/meter';
 import { previewSchedule, ScheduleEditor, type ScheduleValue } from '../schedule-editor';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../../../components/list-controls';
+import { LoadingState } from '../../../../components/page-loader';
 
 type SessionFilters = { when: string; status: string };
 type UnitFilters = { state: string };
@@ -96,6 +97,7 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   const [unitBody, setUnitBody] = useState('');
   const [schedule, setSchedule] = useState<ScheduleValue | null>(null);
   const [meetingDraft, setMeetingDraft] = useState<string | null>(null);
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [google, setGoogle] = useState<GoogleConnectionStatus | null>(null);
   useEffect(() => { void apiFetch(`${apiBaseUrl}/v1/teacher/google`).then(async (r) => r.ok ? setGoogle(await r.json() as GoogleConnectionStatus) : undefined).catch(() => undefined); }, [apiBaseUrl]);
   const [services, setServices] = useState<ServiceCatalogueResponse['services']>([]);
@@ -161,7 +163,7 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
     pageSize: 50,
   });
 
-  if (!detail) return <p className="signup-feedback form-error" role="status">{notice?.text ?? 'Loading class…'}</p>;
+  if (!detail) return <LoadingState message={notice?.text ?? 'Loading class…'} />;
   const info = detail.class;
   const units = detail.units;
   const opened = units.filter((unit) => unit.unlocked).length;
@@ -217,6 +219,11 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
     if (!schedule) return;
     if (!window.confirm('Future sessions will be replaced by the new timetable. Past sessions are kept. Continue?')) return;
     if (await request(`${base}/classes/${classId}/schedule`, json('PUT', schedule), 'Timetable updated and future sessions regenerated.')) setSchedule(null);
+  }
+  async function saveName(event: FormEvent) {
+    event.preventDefault();
+    if (nameDraft === null) return;
+    if (await request(`${base}/classes/${classId}/name`, json('PUT', { name: nameDraft.trim() }), 'Class name saved.')) setNameDraft(null);
   }
   async function saveMeeting(event: FormEvent) {
     event.preventDefault();
@@ -325,6 +332,19 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
     </section> : null}
 
     {tab === 'settings' ? <section className="dashboard-section class-tab-panel" aria-label="Settings">
+      <h3>Name</h3>
+      {nameDraft === null
+        ? <div className="class-name-setting">
+            <p>{info.name}</p>
+            <button className="text-button" type="button" onClick={() => setNameDraft(info.name)}>Rename</button>
+          </div>
+        : <form className="class-name-form" onSubmit={(event) => void saveName(event)}>
+            <label className="visually-hidden" htmlFor="class-name-input">Class name</label>
+            <input id="class-name-input" required minLength={2} maxLength={120} autoFocus value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') setNameDraft(null); }} />
+            <button className="register-button compact" type="submit" disabled={busy || nameDraft.trim().length < 2 || nameDraft.trim() === info.name}>Save</button>
+            <button className="text-button" type="button" onClick={() => setNameDraft(null)}>Cancel</button>
+          </form>}
+      <p className="teacher-muted">Students see the new name in their space. Sessions, members and the course plan do not change.</p>
       {info.track === 'training' ? <>
         <h3>Service</h3>
         <p>{info.service?.name ?? 'Not chosen yet.'}</p>

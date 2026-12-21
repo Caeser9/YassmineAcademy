@@ -6,7 +6,7 @@
  * across tabs (Web Locks) because a refresh token reused twice revokes the session.
  */
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? '/api';
-const noRetryPaths = ['/v1/auth/login', '/v1/auth/refresh', '/v1/auth/logout', '/v1/auth/signup', '/v1/auth/verify-email'];
+const noRetryPaths = ['/v1/auth/login', '/v1/auth/refresh', '/v1/auth/logout', '/v1/auth/signup', '/v1/auth/verify-email', '/v1/auth/password-reset'];
 
 let refreshInFlight: Promise<boolean> | null = null;
 

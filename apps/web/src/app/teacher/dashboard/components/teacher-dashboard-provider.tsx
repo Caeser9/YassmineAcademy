@@ -5,7 +5,9 @@ import { apiFetch } from '@/lib/api-fetch';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { DashboardFrame } from '../../../components/dashboard-frame';
 import type { ApiError, NotificationsResponse, TeacherDashboardResponse } from '@yassmine/shared';
+import { LoadingState } from '../../../components/page-loader';
 
 type TeacherContextValue = { dashboard: TeacherDashboardResponse; apiBaseUrl: string; viewerTimeZone: string; unreadNotifications: number; setUnreadNotifications: (count: number) => void; setPendingPayments: (count: number) => void };
 const TeacherDashboardContext = createContext<TeacherContextValue | null>(null);
@@ -47,8 +49,8 @@ export function TeacherDashboardProvider({ children }: { children: ReactNode }) 
     }, 60_000);
     return () => clearInterval(timer);
   }, [apiBaseUrl, ready]);
-  if (!dashboard) return <main className="teacher-page dashboard-loading"><p className="signup-feedback form-error" role="status">{message}</p></main>;
-  return <TeacherDashboardContext.Provider value={{ dashboard, apiBaseUrl, viewerTimeZone, unreadNotifications, setUnreadNotifications, setPendingPayments }}><main className="teacher-dashboard"><TeacherSidebar dashboard={dashboard} unread={unreadNotifications} /><div className="dashboard-content">{children}</div></main></TeacherDashboardContext.Provider>;
+  if (!dashboard) return <main className="teacher-page dashboard-loading"><LoadingState message={message} fullScreen /></main>;
+  return <TeacherDashboardContext.Provider value={{ dashboard, apiBaseUrl, viewerTimeZone, unreadNotifications, setUnreadNotifications, setPendingPayments }}><DashboardFrame className="teacher-dashboard" sidebar={<TeacherSidebar dashboard={dashboard} unread={unreadNotifications} />}>{children}</DashboardFrame></TeacherDashboardContext.Provider>;
 }
 
 export function useTeacherDashboard() {

@@ -44,6 +44,17 @@ export function lacksCredit(student: string) {
       WHERE permission.lesson_id = lessons.id AND permission.student_id = ${student} AND (permission.join_allowed OR permission.charged IS FALSE)))`;
 }
 
+/** The end of a homework's due date, in the academy's time zone. */
+const HOMEWORK_DEADLINE = '((lesson_homework.due_at + 1)::timestamp AT TIME ZONE teacher_profiles.time_zone)';
+/** Columns of a homework. Use with `FROM lesson_homework JOIN teacher_profiles ON teacher_profiles.id = lesson_homework.teacher_id`. */
+export const HOMEWORK_COLUMNS = `lesson_homework.id, lesson_homework.title, lesson_homework.instructions, lesson_homework.due_at::text AS due_at, lesson_homework.completed_at,
+  lesson_homework.completed_at < ${HOMEWORK_DEADLINE} AS on_time,
+  (lesson_homework.completed_at IS NULL AND lesson_homework.due_at IS NOT NULL AND now() >= ${HOMEWORK_DEADLINE}) AS overdue`;
+export type HomeworkRow = { id: string; title: string; instructions: string; due_at: string | null; completed_at: Date | null; on_time: boolean | null; overdue: boolean };
+export const homeworkView = (row: HomeworkRow) => ({
+  id: row.id, title: row.title, instructions: row.instructions, dueAt: row.due_at, completedAt: row.completed_at?.toISOString() ?? null, onTime: row.on_time, overdue: row.overdue,
+});
+
 type LessonListFilters = {
   relation: 'upcoming' | 'past';
   q?: string;

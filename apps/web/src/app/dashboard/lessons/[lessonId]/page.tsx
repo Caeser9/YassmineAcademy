@@ -7,6 +7,7 @@ import type { ApiError, LessonDetailResponse } from '@yassmine/shared';
 import { formatDateTime, levelLabel, useStudentDashboard } from '../../components/student-dashboard-provider';
 import { AbsenceControl } from '../../../components/absence-control';
 import { JoinLessonButton } from '../../../components/join-lesson-button';
+import { LoadingState } from '../../../components/page-loader';
 
 const statusLabels: Record<LessonDetailResponse['status'], string> = { scheduled: 'Scheduled', cancelled: 'Cancelled', completed: 'Done', no_show: 'Missed' };
 
@@ -23,7 +24,7 @@ export default function StudentLessonDetailPage({ params }: { params: Promise<{ 
   useEffect(load, [load]);
 
   async function cancel() { if (!window.confirm('Cancel this lesson?')) return; const r = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/cancel`, { method: 'POST', credentials: 'include' }); const p: unknown = await r.json().catch(() => null); if (r.ok) { setMessage((p as { message: string }).message); load(); } else setMessage((p as ApiError | null)?.error?.message ?? 'Lesson could not be cancelled.'); }
-  if (!lesson) return <p className="signup-feedback form-error" role="status">{message}</p>;
+  if (!lesson) return <LoadingState message={message} />;
 
   const minutes = Math.round((new Date(lesson.endsAt).getTime() - new Date(lesson.startsAt).getTime()) / 60_000);
   const isClassSession = Boolean(lesson.className);
@@ -62,6 +63,6 @@ export default function StudentLessonDetailPage({ params }: { params: Promise<{ 
       </section>
     ) : null}
 
-    {message && <p className="signup-feedback" role="status">{message}</p>}
+    {message && !message.startsWith('Loading') ? <p className="signup-feedback" role="status">{message}</p> : null}
   </>;
 }
