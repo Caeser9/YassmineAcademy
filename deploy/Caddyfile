@@ -1,6 +1,10 @@
 # HTTPS certificates are requested and renewed by Caddy on its own.
 {
 	metrics
+	# Behind another web server, only that one may say who the visitor is.
+	servers {
+		trusted_proxies static {$TRUSTED_PROXY}
+	}
 }
 
 # Read by Prometheus inside the server. Never published outside.
@@ -8,12 +12,14 @@
 	metrics
 }
 
-{$DOMAIN} {
+{$CADDY_SCHEME}{$DOMAIN} {
 	encode zstd gzip
 
 	# The API, under /api: the prefix is removed before it is called.
 	handle_path /api/* {
-		reverse_proxy api:4100
+		reverse_proxy api:4100 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 
 	handle {
@@ -29,6 +35,6 @@
 	}
 }
 
-www.{$DOMAIN} {
+{$CADDY_SCHEME}www.{$DOMAIN} {
 	redir https://{$DOMAIN}{uri} permanent
 }

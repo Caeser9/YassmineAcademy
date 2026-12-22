@@ -75,10 +75,13 @@ services:
     <<: *common
     image: caddy:2-alpine
     ports:
-      - "80:80"
-      - "443:443"
+      # On a server shared with other sites, .env moves these ports inside, behind its nginx.
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
     environment:
       DOMAIN: ${DOMAIN}
+      CADDY_SCHEME: ${CADDY_SCHEME:-https://}
+      TRUSTED_PROXY: ${TRUSTED_PROXY:-127.0.0.1/32}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import * as argon2 from 'argon2';
 import { Client } from 'pg';
+import { emailLogo, renderEmail } from '../src/auth/email-template';
 
 const apiRoot = resolve(__dirname, '..');
 const port = 4199;
@@ -1428,6 +1429,15 @@ async function run() {
     expectStatus(await change(tokens()[2]!, strong), 400, 'expired');
     expectStatus(await ask(email), 200, 'same answer'); await new Promise((resolve) => setTimeout(resolve, 800));
     assert.equal(tokens().length, 3, 'three emails an hour at most');
+  });
+
+  await step('emails: one shared look, and names are never read as HTML', async () => {
+    const emails = readdirSync(outbox).map((file) => JSON.parse(readFileSync(join(outbox, file), 'utf8')) as { subject: string; html: string; text: string });
+    assert.ok(emails.length > 20, `${emails.length} emails`);
+    for (const email of emails) assert.ok(email.html.startsWith('<!doctype html>') && email.html.includes(`cid:${emailLogo.cid}`) && email.text.length > 40, email.subject);
+    assert.ok(readFileSync(emailLogo.path).length > 1000, 'the logo exists');
+    const { html } = renderEmail({ language: 'fr', title: 'A <b>', greeting: 'Bonjour <img src=x>,', lines: ['Motif : "<script>"'], button: { label: 'Ouvrir', url: 'https://a.test/?x="><i>' } }, { name: 'Test', url: 'https://a.test' });
+    assert.ok(!/<b>|<img src=x|<script|<i>/.test(html), 'escaped'); assert.match(html, /<strong[^>]*>Motif :<\/strong>/);
   });
 
   await step('database guards: capacity trigger and lesson audience', async () => {

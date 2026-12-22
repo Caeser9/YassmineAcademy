@@ -25,7 +25,7 @@ groups:
       - alert: DiskAlmostFull
         expr: 1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} > 0.8
         for: 10m
-        annotations: { summary: "Le disque est rempli à plus de 80 %", action: "docker system df, puis docker image prune -a" }
+        annotations: { summary: "Le disque est rempli à plus de 80 %", action: "df -h, puis docker system df" }
       - alert: MemoryAlmostFull
         expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.1
         for: 10m

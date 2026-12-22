@@ -185,6 +185,8 @@ Le réglage `DEPLOY` de `jenkins/.env` décide de la fin :
 
 # Partie C. Le serveur
 
+> Le serveur héberge déjà d'autres sites derrière nginx ? Suis [serveur-partage.md](serveur-partage.md) à la place des étapes 6 à 11.
+
 > Attends d'avoir validé le budget avant l'étape 6 : c'est la première dépense.
 
 ## Étape 5. Un gestionnaire de mots de passe
@@ -361,7 +363,7 @@ grep -E '^[A-Z_]+=$' .env
 2. Note l'identité du serveur. Si une autre machine prenait sa place, Jenkins refuserait de lui parler :
 
    ```powershell
-   [IO.File]::WriteAllText("$PWD\jenkins\secrets\known_hosts", ((ssh-keyscan -t ed25519 IP_DU_SERVEUR) -join "`n") + "`n")
+   $cle = ssh -i "$HOME\.ssh\yassmine" deploy@IP_DU_SERVEUR "cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub"; [IO.File]::WriteAllText("$PWD\jenkins\secrets\known_hosts", "IP_DU_SERVEUR $cle`n")
    ```
 
 3. Dans `jenkins/.env`, remplis :
@@ -523,7 +525,7 @@ Si le serveur entier s'arrête, son monitoring s'arrête avec lui et ne peut pas
 **Revenir en arrière**
 
 - La bonne méthode : `git revert IDENTIFIANT`, puis `git push`.
-- En urgence, directement sur le serveur, avec l'identifiant complet d'une version installée depuis moins de 30 jours :
+- En urgence, directement sur le serveur, avec l'identifiant complet de l'une des cinq dernières versions :
 
   ```bash
   cd /opt/yassmine && docker images localhost:5000/yassmine-api
@@ -553,7 +555,7 @@ Ces retours concernent le code, pas la base. Si la version récente a modifié l
 | Comprendre une erreur | `docker compose logs --tail 100 api` (ou `web`, `db`, `caddy`) |
 | Les e-mails ne partent pas | `docker compose logs api \| grep gmail`. Vérifie le mot de passe d'application, sinon essaie `GMAIL_SMTP_PORT=587` |
 | J'ai modifié `.env` | `docker compose up -d`, puis `./monitoring/start.sh` |
-| Disque plein | `df -h`, puis `docker system df` et `docker image prune -a` |
+| Disque plein | `df -h`, puis `docker system df`. `docker image prune -a` seulement si le serveur ne sert qu'à YassmineAcademy |
 | Données perdues ou abîmées | `./restore.sh` : il demande confirmation et garde l'ancienne base |
 | Serveur perdu | Nouveau serveur, étapes 7 à 10 avec les **anciens** secrets dans `.env` et `backup.env`. Puis Build Now et `./restore.sh` |
 

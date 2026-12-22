@@ -19,7 +19,11 @@ if start "$tag"; then
   echo "$tag" > .release
   # The configuration of Caddy may have changed without its image changing.
   TAG="$tag" docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
-  docker image prune --all --force --filter "until=720h" > /dev/null
+  # Keeps the five latest versions. Only our images: the server may hold those of other projects.
+  for part in api web; do
+    docker images "localhost:5000/yassmine-$part" --format '{{.Tag}}' | { grep -vxF -e "$tag" -e "${previous:-$tag}" || true; } | tail -n +4 |
+      while read -r old; do docker rmi "localhost:5000/yassmine-$part:$old" > /dev/null 2>&1 || true; done
+  done
   echo "Version $tag is online"
 else
   echo "Version $tag did not start. Last lines:" >&2
