@@ -2,6 +2,8 @@
 
 import { usePathname } from 'next/navigation';
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { LanguageSwitch } from './language-switch';
+import { t } from '@/lib/i18n';
 
 /** Same width as the `max-width: 52rem` breakpoint of globals.css. */
 const SMALL_SCREEN = '(max-width: 52rem)';
@@ -15,10 +17,17 @@ const STORAGE_KEY = 'dashboard-menu';
  * Until the screen size is known, `open` stays null and the CSS shows the default (open on a
  * computer, closed on a phone). The menu only animates once it is in place, never on loading.
  */
-export function DashboardFrame({ className, sidebar, children }: Readonly<{ className: string; sidebar: ReactNode; children: ReactNode }>) {
+export function DashboardFrame({ className, sidebar, keepOpen = false, children }: Readonly<{
+  className: string;
+  sidebar: ReactNode;
+  /** The guided tour shows the menu, without changing the visitor's choice. */
+  keepOpen?: boolean;
+  children: ReactNode;
+}>) {
   const pathname = usePathname();
   const [small, setSmall] = useState(false);
-  const [open, setOpen] = useState<boolean | null>(null);
+  const [chosen, setOpen] = useState<boolean | null>(null);
+  const open = keepOpen || chosen;
   const [animated, setAnimated] = useState(false);
 
   // Before the first paint: a menu left closed never shows for a frame.
@@ -60,9 +69,10 @@ export function DashboardFrame({ className, sidebar, children }: Readonly<{ clas
       <div className="dashboard-backdrop" aria-hidden="true" onClick={() => setOpen(false)} />
       <div className="dashboard-main">
         <div className="dashboard-topbar">
-          <button type="button" className="dashboard-menu-toggle" aria-controls="dashboard-sidebar" aria-expanded={visible} aria-label={visible ? 'Close the menu' : 'Open the menu'} onClick={toggle}>
+          <button type="button" className="dashboard-menu-toggle" aria-controls="dashboard-sidebar" aria-expanded={visible} aria-label={visible ? t('Close the menu') : t('Open the menu')} onClick={toggle}>
             <span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" />
           </button>
+          <LanguageSwitch />
         </div>
         <div className="dashboard-content">{children}</div>
       </div>

@@ -7,6 +7,7 @@ import { formatDinars, type TeacherCreditRow, type TeacherCreditsResponse } from
 import { balanceText, balanceTone, creditKey, creditLabel } from '../../../components/credits-view';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../../components/list-controls';
 import { useTeacherDashboard } from '../components/teacher-dashboard-provider';
+import { t } from '@/lib/i18n';
 
 export default function TeacherCreditsPage() {
   const { apiBaseUrl } = useTeacherDashboard();
@@ -32,21 +33,21 @@ export default function TeacherCreditsPage() {
   const amount = owed.reduce((sum, row) => sum - row.balance * (row.priceMillimes ?? 0), 0);
 
   return <>
-    <section className="dashboard-hero"><p className="home-eyebrow">Credits</p><h1>Sessions left for each student.</h1><p>One session uses one credit when it ends. Open a student to record a payment.</p></section>
-    <section className="dashboard-section" aria-label="Student credits">
-      {failed ? <p className="class-notice class-notice-error" role="alert">The credits could not be loaded. Refresh the page.</p> : !rows ? <p role="status">Loading the credits…</p> : <>
-        {owed.length ? <p className="class-notice class-notice-warning">{owed.reduce((sum, row) => sum - row.balance, 0)} session(s) to pay, about {formatDinars(amount)} at the current prices.</p> : null}
-        <ListToolbar list={list} placeholder="Student or service">
-          <FilterSelect label="Balance" value={list.filters.state} options={[['all', 'All'], ['owed', 'To pay'], ['low', '0 or 1 left'], ['good', '2 or more left']]} onChange={(value) => list.setFilter('state', value)} />
-          {kinds.size > 1 ? <FilterSelect label="For" value={list.filters.kind} options={[['all', 'Everything'], ...kinds]} onChange={(value) => list.setFilter('kind', value)} /> : null}
+    <section className="dashboard-hero"><p className="home-eyebrow">{t('Credits')}</p><h1>{t('Sessions left for each student.')}</h1><p>{t('One session uses one credit when it ends. Open a student to record a payment.')}</p></section>
+    <section className="dashboard-section" aria-label={t('Student credits')}>
+      {failed ? <p className="class-notice class-notice-error" role="alert">{t('The credits could not be loaded. Refresh the page.')}</p> : !rows ? <p role="status">{t('Loading the credits…')}</p> : <>
+        {owed.length ? <p className="class-notice class-notice-warning">{t('{count} session(s) to pay, about {formatDinars} at the current prices.', { count: owed.reduce((sum, row) => sum - row.balance, 0), formatDinars: formatDinars(amount) })}</p> : null}
+        <ListToolbar list={list} placeholder={t('Student or service')}>
+          <FilterSelect label={t('Balance')} value={list.filters.state} options={[['all', t('All')], ['owed', t('To pay')], ['low', t('0 or 1 left')], ['good', t('2 or more left')]]} onChange={(value) => list.setFilter('state', value)} />
+          {kinds.size > 1 ? <FilterSelect label={t('For')} value={list.filters.kind} options={[['all', t('Everything')], ...kinds]} onChange={(value) => list.setFilter('kind', value)} /> : null}
         </ListToolbar>
         <ListSummary list={list} noun="balance" />
         {pageItems.length ? <ul className="teacher-lesson-list">{pageItems.map((row) => <li key={`${row.student.id}-${creditKey(row)}`}>
-          <div><strong><a href={`/teacher/dashboard/students/${row.student.id}#credits`}>{row.student.name}</a></strong><span>{creditLabel(row)}{row.inClass ? '' : ' · not in a class now'}</span></div>
+          <div><strong><a href={`/teacher/dashboard/students/${row.student.id}#credits`}>{row.student.name}</a></strong><span>{creditLabel(row)}{row.inClass ? '' : t(' · not in a class now')}</span></div>
           <span className={`credit-balance ${balanceTone(row.balance)}`}>{balanceText(row)}</span>
-          <a className="text-button" href={`/teacher/dashboard/students/${row.student.id}#credits`} aria-label={`Record a payment for ${row.student.name}`}>Record a payment</a>
-        </li>)}</ul> : <ListEmpty list={list} title="No balance yet" text="Students appear here once they are in a class." />}
-        <Pagination list={list} label="Credit pages" />
+          <a className="text-button" href={`/teacher/dashboard/students/${row.student.id}#credits`} aria-label={t('Record a payment for {name}', { name: row.student.name })}>{t('Record a payment')}</a>
+        </li>)}</ul> : <ListEmpty list={list} title={t('No balance yet')} text={t('Students appear here once they are in a class.')} />}
+        <Pagination list={list} label={t('Credit pages')} />
       </>}
     </section>
   </>;

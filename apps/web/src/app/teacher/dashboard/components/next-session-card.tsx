@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api-fetch';
 import { useCallback, useEffect, useState } from 'react';
 import type { GoogleConnectionStatus, LessonDetailResponse, TeacherLessonOverview } from '@yassmine/shared';
 import { StartLessonPanel } from './start-lesson-panel';
+import { dateLocale, t } from '@/lib/i18n';
 
 function sameDay(a: Date, b: Date, timeZone: string) {
   const key = (date: Date) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
@@ -25,22 +26,22 @@ export function NextSessionCard({ next, apiBaseUrl, timeZone }: { next: TeacherL
 
   const startsAt = new Date(next.startsAt);
   const minutes = Math.round((new Date(next.endsAt).getTime() - startsAt.getTime()) / 60_000);
-  const time = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(startsAt);
-  const when = startsAt <= new Date() ? `In progress since ${time}`
-    : sameDay(startsAt, new Date(), timeZone) ? `Today at ${time}`
-    : `${new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', timeZone }).format(startsAt)} at ${time}`;
+  const time = new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(startsAt);
+  const when = startsAt <= new Date() ? t('In progress since {time}', { time })
+    : sameDay(startsAt, new Date(), timeZone) ? t('Today at {time}', { time })
+    : t('{v0} at {time}', { v0: new Intl.DateTimeFormat(dateLocale(), { weekday: 'long', day: 'numeric', month: 'long', timeZone }).format(startsAt), time });
 
   return <section className="dashboard-section next-lesson-join teacher-next-session" aria-labelledby="teacher-next-title">
     <div>
-      <p className="dashboard-card-label">Next session</p>
+      <p className="dashboard-card-label">{t('Next session')}</p>
       <h2 id="teacher-next-title">{next.studentName}</h2>
-      <p>{when} · {minutes} min · {next.classId ? 'Class session' : 'Individual lesson'} · <a href={`/teacher/dashboard/lessons/${next.id}`}>Session details</a></p>
+      <p>{when} · {minutes} {t('min ·')} {next.classId ? t('Class session') : t('Individual lesson')} · <a href={`/teacher/dashboard/lessons/${next.id}`}>{t('Session details')}</a></p>
       {message ? <p className="teacher-next-message" role="status">{message}</p> : null}
     </div>
     <div className="teacher-next-actions">
       {lesson
         ? <StartLessonPanel lesson={lesson} google={google} apiBaseUrl={apiBaseUrl} timeZone={timeZone} onChange={patchLesson} onMessage={setMessage} />
-        : <p className="teacher-muted">Loading…</p>}
+        : <p className="teacher-muted">{t('Loading…')}</p>}
     </div>
   </section>;
 }

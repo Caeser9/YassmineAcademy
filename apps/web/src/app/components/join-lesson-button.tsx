@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { lessonJoinWindow, LESSON_JOIN_LEAD_MINUTES } from '@yassmine/shared';
+import { dateLocale, t } from '@/lib/i18n';
 
 function clock(date: Date, timeZone: string) {
-  return new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(date);
+  return new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(date);
 }
 function day(date: Date, timeZone: string) {
-  return new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', timeZone }).format(date);
+  return new Intl.DateTimeFormat(dateLocale(), { weekday: 'long', day: 'numeric', month: 'long', timeZone }).format(date);
 }
 function sameDay(a: Date, b: Date, timeZone: string) {
   const key = (date: Date) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
@@ -15,7 +16,7 @@ function sameDay(a: Date, b: Date, timeZone: string) {
 }
 function countdown(ms: number) {
   const minutes = Math.ceil(ms / 60_000);
-  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 60) return t('{minutes} min', { minutes });
   const hours = Math.floor(minutes / 60);
   return `${hours} h ${String(minutes % 60).padStart(2, '0')}`;
 }
@@ -68,38 +69,38 @@ export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, 
   }, [window.open, url, onWindowOpen]);
 
   const className = `join-lesson${compact ? ' join-lesson-compact' : ''}`;
-  if (status === 'cancelled') return <div className={className}><span className="join-lesson-state">This lesson was cancelled.</span></div>;
-  if (window.ended || status === 'completed' || status === 'no_show') return <div className={className}><span className="join-lesson-state">This lesson has ended.</span></div>;
+  if (status === 'cancelled') return <div className={className}><span className="join-lesson-state">{t('This lesson was cancelled.')}</span></div>;
+  if (window.ended || status === 'completed' || status === 'no_show') return <div className={className}><span className="join-lesson-state">{t('This lesson has ended.')}</span></div>;
 
   if (paymentRequired) return <div className={className}>
-    <button className="join-lesson-button" type="button" disabled>Join lesson</button>
-    <span className="join-lesson-state" role="status">You have no session left for this class. <a href="/dashboard/payments">Pay to join</a>, or ask your teacher to let you in. This page updates by itself.</span>
+    <button className="join-lesson-button" type="button" disabled>{t('Join lesson')}</button>
+    <span className="join-lesson-state" role="status">{t('You have no session left for this class.')} <a href="/dashboard/payments">{t('Pay to join')}</a>{t(', or ask your teacher to let you in. This page updates by itself.')}</span>
   </div>;
 
   if (!window.open) {
     const opens = window.opensAt;
-    const when = sameDay(opens, new Date(now), timeZone) ? `at ${clock(opens, timeZone)}` : `on ${day(opens, timeZone)} at ${clock(opens, timeZone)}`;
+    const when = sameDay(opens, new Date(now), timeZone) ? t('at {clock}', { clock: clock(opens, timeZone) }) : t('on {day} at {clock}', { day: day(opens, timeZone), clock: clock(opens, timeZone) });
     return <div className={className}>
-      <button className="join-lesson-button" type="button" disabled aria-disabled="true">Join lesson</button>
-      <span className="join-lesson-state">Opens {LESSON_JOIN_LEAD_MINUTES} minutes before the start, {when}{opens.getTime() - now < 6 * 3_600_000 ? ` · in ${countdown(opens.getTime() - now)}` : ''}.</span>
+      <button className="join-lesson-button" type="button" disabled aria-disabled="true">{t('Join lesson')}</button>
+      <span className="join-lesson-state">{t('Opens {LESSON_JOIN_LEAD_MINUTES} minutes before the start, {when}{v4}.', { LESSON_JOIN_LEAD_MINUTES, when, v4: opens.getTime() - now < 6 * 3_600_000 ? t(' · in {countdown}', { countdown: countdown(opens.getTime() - now) }) : '' })}</span>
     </div>;
   }
 
   if (onStart) {
     return <div className={className}>
       <button className={`join-lesson-button${startBlocked ? '' : ' join-lesson-live'}`} type="button" disabled={starting || startBlocked} onClick={onStart}>
-        {startBlocked ? null : <span className="join-lesson-pulse" aria-hidden="true" />}{starting ? 'Opening…' : 'Start lesson'}
+        {startBlocked ? null : <span className="join-lesson-pulse" aria-hidden="true" />}{starting ? t('Opening…') : t('Start lesson')}
       </button>
-      <span className="join-lesson-state">{url ? 'Opens the meeting and notifies your students.' : missingLinkHint ?? 'Creates the Google Meet, opens it and notifies your students.'}</span>
+      <span className="join-lesson-state">{url ? t('Opens the meeting and notifies your students.') : missingLinkHint ?? t('Creates the Google Meet, opens it and notifies your students.')}</span>
     </div>;
   }
 
   return <div className={className}>
     {url
-      ? <a className="join-lesson-button join-lesson-live" href={url} target="_blank" rel="noopener noreferrer"><span className="join-lesson-pulse" aria-hidden="true" />Join lesson</a>
-      : <button className="join-lesson-button" type="button" disabled><span className="join-lesson-spinner" aria-hidden="true" />{waitsForTeacher ? 'Waiting for your teacher…' : 'Preparing the meeting…'}</button>}
-    <span className="join-lesson-state" role="status">{url ? `Open until ${clock(window.closesAt, timeZone)}.` : missingLinkHint ?? (waitsForTeacher
-      ? 'Your teacher has not started the lesson yet. The button turns green as soon as she starts it.'
-      : 'The Google Meet link is being created. The button turns green as soon as it is ready.')}</span>
+      ? <a className="join-lesson-button join-lesson-live" href={url} target="_blank" rel="noopener noreferrer"><span className="join-lesson-pulse" aria-hidden="true" />{t('Join lesson')}</a>
+      : <button className="join-lesson-button" type="button" disabled><span className="join-lesson-spinner" aria-hidden="true" />{waitsForTeacher ? t('Waiting for your teacher…') : t('Preparing the meeting…')}</button>}
+    <span className="join-lesson-state" role="status">{url ? t('Open until {clock}.', { clock: clock(window.closesAt, timeZone) }) : missingLinkHint ?? (waitsForTeacher
+      ? t('Your teacher has not started the lesson yet. The button turns green as soon as she starts it.')
+      : t('The Google Meet link is being created. The button turns green as soon as it is ready.'))}</span>
   </div>;
 }

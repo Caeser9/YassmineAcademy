@@ -134,7 +134,7 @@ export class DashboardService {
   }
 
   async studentDashboard(account: StudentAccount): Promise<StudentDashboardResponse> {
-    const [profile, upcomingLessons, pastLessons, homework, vocabulary, notifications, latestNote, credits] = await Promise.all([
+    const [profile, upcomingLessons, pastLessons, homework, vocabulary, notifications, latestNote, credits, tour] = await Promise.all([
       this.profile(account),
       this.lessons(account.id, 'upcoming'),
       this.lessons(account.id, 'past'),
@@ -147,6 +147,7 @@ export class DashboardService {
         [account.id],
       ),
       this.db.pool.query<{ total: number }>('SELECT COALESCE(sum(delta), 0)::int AS total FROM credit_entries WHERE student_id = $1', [account.id]),
+      this.db.pool.query<{ seen: boolean }>('SELECT tour_seen_at IS NOT NULL AS seen FROM users WHERE id = $1', [account.id]),
     ]);
     return {
       profile,
@@ -157,7 +158,12 @@ export class DashboardService {
       vocabularyToReview: Number(vocabulary.rows[0]?.count ?? 0),
       latestLessonNote: latestNote.rows[0]?.shared_notes ?? null,
       unreadNotificationsCount: Number(notifications.rows[0]?.count ?? 0),
+      tourSeen: tour.rows[0]?.seen ?? true,
     };
+  }
+
+  async markTourSeen(studentId: string) {
+    await this.db.pool.query('UPDATE users SET tour_seen_at = COALESCE(tour_seen_at, now()) WHERE id = $1', [studentId]);
   }
 
   async updateStudentProfile(account: StudentAccount, input: StudentProfileInput): Promise<StudentDashboardProfile> {

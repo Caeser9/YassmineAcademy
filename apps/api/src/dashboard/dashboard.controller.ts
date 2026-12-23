@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Inject, Post, Put, Query, Req, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Post, Put, Query, Req, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
 import type { Request } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -37,6 +37,13 @@ export class DashboardController {
   @SkipThrottle()
   async lessons(@Req() request: Request, @Query() query: Record<string, unknown>): Promise<StudentLessonListResponse> {
     return this.dashboard.studentLessonPage((await this.studentAccount(request)).id, parseListQuery(lessonListQuerySchema, query));
+  }
+
+  /** The guided tour was finished or skipped. */
+  @Post('student/tour')
+  @HttpCode(204)
+  async tourSeen(@Req() request: Request): Promise<void> {
+    await this.dashboard.markTourSeen((await this.studentAccount(request)).id);
   }
 
   @Put('student/profile')

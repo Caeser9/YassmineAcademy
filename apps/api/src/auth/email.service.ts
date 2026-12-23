@@ -6,15 +6,29 @@ import { randomUUID } from 'node:crypto';
 import { emailLogo, renderEmail, type EmailContent } from './email-template';
 
 type EmailConfiguration = {
-  transport: 'gmail' | 'outbox';
+  transport: 'smtp' | 'outbox';
   outboxDir?: string;
+  smtpHost: string;
+  smtpPort: number;
   smtpUser: string;
-  smtpAppPassword: string;
+  smtpPassword: string;
   senderName: string;
   publicUrl: string;
 };
 
-const smtpPort = Number(process.env.GMAIL_SMTP_PORT || 465);
+/** The mailbox of the academy's own domain when SMTP_HOST is set, otherwise Gmail. */
+function smtpSettings() {
+  const smtpHost = process.env.SMTP_HOST?.trim();
+  if (smtpHost) return {
+    smtpHost, smtpPort: Number(process.env.SMTP_PORT || 465),
+    smtpUser: process.env.SMTP_USER?.trim(), smtpPassword: process.env.SMTP_PASSWORD,
+  };
+  return {
+    smtpHost: 'smtp.gmail.com', smtpPort: Number(process.env.GMAIL_SMTP_PORT || 465),
+    // Google shows its app passwords with spaces.
+    smtpUser: process.env.GMAIL_SMTP_USER?.trim(), smtpPassword: process.env.GMAIL_SMTP_APP_PASSWORD?.replace(/\s/g, ''),
+  };
+}
 
 @Injectable()
 export class EmailService {
@@ -28,14 +42,13 @@ export class EmailService {
       if (!outboxDir) throw new Error('EMAIL_OUTBOX_DIR is required when EMAIL_TRANSPORT=outbox.');
       mkdirSync(outboxDir, { recursive: true });
       const publicUrl = (process.env.WEB_PUBLIC_URL?.trim() || 'http://localhost:3000').replace(/\/$/, '');
-      this.config = { transport: 'outbox', outboxDir, smtpUser: 'outbox', smtpAppPassword: '', senderName: 'Yassmine Academy', publicUrl };
+      this.config = { transport: 'outbox', outboxDir, smtpHost: '', smtpPort: 0, smtpUser: 'outbox', smtpPassword: '', senderName: 'Yassmine Academy', publicUrl };
       return;
     }
-    const smtpUser = process.env.GMAIL_SMTP_USER?.trim();
-    const smtpAppPassword = process.env.GMAIL_SMTP_APP_PASSWORD?.replace(/\s/g, '');
+    const { smtpHost, smtpPort, smtpUser, smtpPassword } = smtpSettings();
     const publicUrl = process.env.WEB_PUBLIC_URL?.trim();
 
-    if (!smtpUser || !smtpAppPassword || !publicUrl) {
+    if (!smtpUser || !smtpPassword || !publicUrl) {
       this.config = null;
       return;
     }
@@ -44,9 +57,11 @@ export class EmailService {
       const url = new URL(publicUrl);
       if (!['http:', 'https:'].includes(url.protocol) || url.search || url.hash) throw new Error('Invalid public URL');
       this.config = {
-        transport: 'gmail',
+        transport: 'smtp',
+        smtpHost,
+        smtpPort,
         smtpUser,
-        smtpAppPassword,
+        smtpPassword,
         senderName: process.env.GMAIL_SENDER_NAME?.trim() || 'Yassmine Academy',
         publicUrl: url.toString().replace(/\/$/, ''),
       };
@@ -73,22 +88,33 @@ export class EmailService {
     try {
       const transport = nodemailer.createTransport({
         // Port 465 is encrypted from the start; 587 switches to encryption first (some hosts block 465).
-        host: 'smtp.gmail.com', port: smtpPort, secure: smtpPort === 465, requireTLS: true,
-        auth: { user: this.config.smtpUser, pass: this.config.smtpAppPassword },
+        host: this.config.smtpHost, port: this.config.smtpPort, secure: this.config.smtpPort === 465, requireTLS: true,
+        auth: { user: this.config.smtpUser, pass: this.config.smtpPassword },
       });
       await transport.sendMail({ from: { name: this.config.senderName, address: this.config.smtpUser }, to, subject, html, text, attachments: [emailLogo] });
     } catch {
-      this.logger.error(JSON.stringify({ event: 'gmail_delivery_failed' }));
+      this.logger.error(JSON.stringify({ event: 'email_delivery_failed' }));
       throw new ServiceUnavailableException({ error: { code: 'EMAIL_DELIVERY_UNAVAILABLE', message: 'Email delivery is temporarily unavailable. Please try again later.' } });
     }
   }
 
-  async sendVerificationEmail(to: string, token: string, expiresInHours: number) {
+  /** In the language chosen when signing up. The other emails are in French, like the notifications. */
+  async sendVerificationEmail(to: string, token: string, expiresInHours: number, locale: 'fr' | 'en' = 'fr') {
+    const url = `${this.config?.publicUrl}/verify-email#token=${token}`;
+    if (locale === 'fr') return this.sendEmail(to, 'Confirmez votre adresse e-mail - Yassmine Academy', {
+      language: 'fr',
+      title: 'Confirmez votre adresse e-mail',
+      greeting: 'Bonjour,',
+      lines: ['Bienvenue à Yassmine Academy.', "Une dernière étape pour ouvrir votre compte : confirmez que cette adresse est bien la vôtre."],
+      button: { label: 'Confirmer mon adresse', url },
+      showLink: true,
+      notes: [`Ce lien expire dans ${expiresInHours} heures.`],
+    });
     await this.sendEmail(to, 'Verify your Yassmine Academy email address', {
       language: 'en',
       title: 'Verify your email address',
       lines: ['Welcome to Yassmine Academy.', 'One last step to open your account: confirm that this address is yours.'],
-      button: { label: 'Verify my email address', url: `${this.config?.publicUrl}/verify-email#token=${token}` },
+      button: { label: 'Verify my email address', url },
       showLink: true,
       notes: [`This link expires in ${expiresInHours} hours.`],
     });

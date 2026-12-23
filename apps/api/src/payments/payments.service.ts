@@ -227,7 +227,7 @@ export class PaymentsService {
 
   private async tellConfirmed(paymentId: string) {
     const payment = await this.one(paymentId);
-    await this.messages.paymentAnswered(payment.student.id, 'Paiement confirmé', [this.describe(payment), `Reçu n° ${payment.receipt}, à télécharger dans votre espace, page « Payments ».`]);
+    await this.messages.paymentAnswered(payment.student.id, 'Paiement confirmé', [this.describe(payment), `Reçu n° ${payment.receipt}, à télécharger dans votre espace, page « Paiements ».`]);
   }
 
   async confirm(paymentId: string, input: PaymentConfirmInput): Promise<void> {

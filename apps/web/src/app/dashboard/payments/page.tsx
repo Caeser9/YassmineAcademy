@@ -8,6 +8,7 @@ import { balanceText, balanceTone, creditKey, creditLabel } from '../../componen
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useServerList } from '../../components/list-controls';
 import { apiBase, methodLabels, PaymentSummary, paymentStatusLabels, proofProblem, proofTypes, sendPayment, sessionCount, today, uploadProof } from '../../components/payments';
 import { ProofPicker } from '../../components/proof-picker';
+import { t } from '@/lib/i18n';
 
 export default function StudentPaymentsPage() {
   const [balances, setBalances] = useState<CreditBalance[] | null>(null);
@@ -47,7 +48,7 @@ export default function StudentPaymentsPage() {
     setBusy(true);
     setNotice(null);
     try { const warning = await work(); setNotice(typeof warning === 'string' ? { ok: false, text: warning } : { ok: true, text: success }); reload(); return true; }
-    catch (caught) { setNotice({ ok: false, text: caught instanceof Error ? caught.message : 'The payment could not be saved.' }); return false; }
+    catch (caught) { setNotice({ ok: false, text: caught instanceof Error ? caught.message : t('The payment could not be saved.') }); return false; }
     finally { setBusy(false); }
   }
 
@@ -62,8 +63,8 @@ export default function StudentPaymentsPage() {
       if (!proof) return undefined;
       // The payment is already declared: a file that fails can still be added from the list.
       try { await uploadProof(id, proof); return undefined; }
-      catch (caught) { return `Payment sent, but not the proof. ${caught instanceof Error ? caught.message : ''} Add it from the list below.`; }
-    }, 'Payment sent. Your sessions are added once your teacher confirms it.');
+      catch (caught) { return t('Payment sent, but not the proof. {v0} Add it from the list below.', { v0: caught instanceof Error ? caught.message : '' }); }
+    }, t('Payment sent. Your sessions are added once your teacher confirms it.'));
     if (sent) { requestId.current = null; setReference(''); setProof(null); }
   }
 
@@ -76,60 +77,60 @@ export default function StudentPaymentsPage() {
   }
 
   function withdraw(payment: PaymentView) {
-    if (!window.confirm('Withdraw this payment declaration?')) return;
-    void act(() => sendPayment('DELETE', `/learning/payments/${payment.id}`), 'Declaration withdrawn.');
+    if (!window.confirm(t('Withdraw this payment declaration?'))) return;
+    void act(() => sendPayment('DELETE', `/learning/payments/${payment.id}`), t('Declaration withdrawn.'));
   }
 
   return <>
-    <section className="dashboard-hero"><p className="home-eyebrow">Payments</p><h1>Pay for your sessions.</h1><p>Pay with the method you prefer, then tell us here. Your teacher confirms it and your sessions are added.</p></section>
-    {failed ? <p className="class-notice class-notice-error" role="alert">The payment page could not be loaded. Refresh the page.</p> : !balances || !methods ? <p role="status">Loading…</p> : <>
+    <section className="dashboard-hero"><p className="home-eyebrow">{t('Payments')}</p><h1>{t('Pay for your sessions.')}</h1><p>{t('Pay with the method you prefer, then tell us here. Your teacher confirms it and your sessions are added.')}</p></section>
+    {failed ? <p className="class-notice class-notice-error" role="alert">{t('The payment page could not be loaded. Refresh the page.')}</p> : !balances || !methods ? <p role="status">{t('Loading…')}</p> : <>
       <section className="dashboard-section" aria-labelledby="how-title">
-        <p className="dashboard-card-label">Step 1</p>
-        <h2 id="how-title">How to pay</h2>
-        {methods.length ? <ul className="credit-cards">{methods.map((item) => <li key={item.kind}><strong>{methodLabels[item.kind]}</strong><span className="notification-lines">{item.details || 'Give it directly to your teacher.'}</span></li>)}</ul>
-          : <p className="class-notice class-notice-warning">No payment method is available yet. Please contact your teacher.</p>}
+        <p className="dashboard-card-label">{t('Step 1')}</p>
+        <h2 id="how-title">{t('How to pay')}</h2>
+        {methods.length ? <ul className="credit-cards">{methods.map((item) => <li key={item.kind}><strong>{methodLabels[item.kind]}</strong><span className="notification-lines">{item.details || t('Give it directly to your teacher.')}</span></li>)}</ul>
+          : <p className="class-notice class-notice-warning">{t('No payment method is available yet. Please contact your teacher.')}</p>}
       </section>
       {methods.length ? <section className="dashboard-section" aria-labelledby="declare-title">
-        <p className="dashboard-card-label">Step 2</p>
-        <h2 id="declare-title">Tell us you paid</h2>
-        {!balances.length ? <p className="teacher-muted">Choose school support or an English service in <a href="/dashboard/profile">your profile</a> first.</p> : <form className="class-form" onSubmit={(event) => void declare(event)}>
-          <label>For<select required value={target ? creditKey(target) : ''} onChange={(event) => { edited(); setKey(event.target.value); }}>
-            <option value="">Choose…</option>
-            {balances.map((item) => <option key={creditKey(item)} value={creditKey(item)}>{creditLabel(item)} · {formatDinars(item.priceMillimes!)} per session</option>)}
+        <p className="dashboard-card-label">{t('Step 2')}</p>
+        <h2 id="declare-title">{t('Tell us you paid')}</h2>
+        {!balances.length ? <p className="teacher-muted">{t('Choose school support or an English service in')} <a href="/dashboard/profile">{t('your profile')}</a> {t('first.')}</p> : <form className="class-form" onSubmit={(event) => void declare(event)}>
+          <label>{t('For')}<select required value={target ? creditKey(target) : ''} onChange={(event) => { edited(); setKey(event.target.value); }}>
+            <option value="">{t('Choose…')}</option>
+            {balances.map((item) => <option key={creditKey(item)} value={creditKey(item)}>{t('{creditLabel} · {formatDinars} per session', { creditLabel: creditLabel(item), formatDinars: formatDinars(item.priceMillimes!) })}</option>)}
           </select></label>
           {target ? <p className={`credit-balance ${balanceTone(target.balance)}`}>{balanceText(target)}</p> : null}
           <div className="class-form-row">
-            <label>Sessions<input type="number" required min={1} max={100} value={count} onChange={(event) => { edited(); setCount(event.target.value); }} /></label>
-            <label>Paid with<select required value={method?.kind ?? ''} onChange={(event) => { edited(); setMethodKind(event.target.value); }}>
-              <option value="">Choose…</option>{methods.map((item) => <option key={item.kind} value={item.kind}>{methodLabels[item.kind]}</option>)}
+            <label>{t('Sessions')}<input type="number" required min={1} max={100} value={count} onChange={(event) => { edited(); setCount(event.target.value); }} /></label>
+            <label>{t('Paid with')}<select required value={method?.kind ?? ''} onChange={(event) => { edited(); setMethodKind(event.target.value); }}>
+              <option value="">{t('Choose…')}</option>{methods.map((item) => <option key={item.kind} value={item.kind}>{methodLabels[item.kind]}</option>)}
             </select></label>
-            <label>Paid on<input type="date" required max={today()} value={paidOn} onChange={(event) => { edited(); setPaidOn(event.target.value); }} /></label>
+            <label>{t('Paid on')}<input type="date" required max={today()} value={paidOn} onChange={(event) => { edited(); setPaidOn(event.target.value); }} /></label>
           </div>
-          <div className="service-actions" role="group" aria-label="Usual numbers of sessions">{[1, 4, 8, 12].map((value) => <button key={value} className="text-button" type="button" aria-pressed={sessions === value} onClick={() => { edited(); setCount(String(value)); }}>{sessionCount(value)}</button>)}</div>
-          {method && method.kind !== 'cash' ? <label>Transaction or order number (optional)<small>It helps your teacher find the payment.</small><input maxLength={120} value={reference} onChange={(event) => { edited(); setReference(event.target.value); }} /></label> : null}
+          <div className="service-actions" role="group" aria-label={t('Usual numbers of sessions')}>{[1, 4, 8, 12].map((value) => <button key={value} className="text-button" type="button" aria-pressed={sessions === value} onClick={() => { edited(); setCount(String(value)); }}>{sessionCount(value)}</button>)}</div>
+          {method && method.kind !== 'cash' ? <label>{t('Transaction or order number (optional)')}<small>{t('It helps your teacher find the payment.')}</small><input maxLength={120} value={reference} onChange={(event) => { edited(); setReference(event.target.value); }} /></label> : null}
           <ProofPicker file={proof} disabled={busy} onChoose={(file) => chooseProof(file, setProof)} onRemove={() => setProof(null)} />
-          {target && sessions > 0 ? <p className="payment-total">Total: <strong>{formatDinars(sessions * target.priceMillimes!)}</strong></p> : null}
-          <div><button className="register-button compact" type="submit" disabled={busy || !target || !method || sessions < 1}>{busy ? 'Sending…' : 'I have paid'}</button></div>
+          {target && sessions > 0 ? <p className="payment-total">{t('Total:')} <strong>{formatDinars(sessions * target.priceMillimes!)}</strong></p> : null}
+          <div><button className="register-button compact" type="submit" disabled={busy || !target || !method || sessions < 1}>{busy ? t('Sending…') : t('I have paid')}</button></div>
         </form>}
         {notice ? <p className={`class-notice ${notice.ok ? 'class-notice-success' : 'class-notice-error'}`} role={notice.ok ? 'status' : 'alert'}>{notice.text}</p> : null}
       </section> : null}
     </>}
     <section className="dashboard-section" aria-labelledby="my-payments-title">
-      <p className="dashboard-card-label">History</p>
-      <h2 id="my-payments-title">My payments</h2>
-      <ListToolbar list={list} placeholder="Service, reference or receipt">
-        <FilterSelect label="Status" value={list.filters.status} options={[['all', 'All'], ...Object.entries(paymentStatusLabels)]} onChange={(value) => list.setFilter('status', value)} />
+      <p className="dashboard-card-label">{t('History')}</p>
+      <h2 id="my-payments-title">{t('My payments')}</h2>
+      <ListToolbar list={list} placeholder={t('Service, reference or receipt')}>
+        <FilterSelect label={t('Status')} value={list.filters.status} options={[['all', t('All')], ...Object.entries(paymentStatusLabels)]} onChange={(value) => list.setFilter('status', value)} />
       </ListToolbar>
       {error ? <p className="class-notice class-notice-error" role="alert">{error}</p> : null}
       <ListSummary list={list} noun="payment" />
       {data?.payments.length ? <ul className={`teacher-lesson-list${list.loading ? ' is-loading' : ''}`}>{data.payments.map((payment) => <li key={payment.id}>
         <PaymentSummary payment={payment} path={`/learning/payments/${payment.id}`} />
-        {payment.status === 'pending' ? <label className="file-upload-button">{payment.hasProof ? 'Replace the proof' : 'Add a proof'}
-          <input className="visually-hidden file-upload-input" type="file" accept={proofTypes} disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; chooseProof(file, (chosen) => void act(() => uploadProof(payment.id, chosen), 'Proof sent to your teacher.')); }} />
+        {payment.status === 'pending' ? <label className="file-upload-button">{payment.hasProof ? t('Replace the proof') : t('Add a proof')}
+          <input className="visually-hidden file-upload-input" type="file" accept={proofTypes} disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; chooseProof(file, (chosen) => void act(() => uploadProof(payment.id, chosen), t('Proof sent to your teacher.'))); }} />
         </label> : null}
-        {payment.status === 'pending' ? <button className="link-button danger" type="button" disabled={busy} onClick={() => withdraw(payment)}>Withdraw</button> : null}
-      </li>)}</ul> : data && !list.loading ? <ListEmpty list={list} title="No payment yet" text="Your payments and receipts appear here." /> : null}
-      <Pagination list={list} label="Payment pages" />
+        {payment.status === 'pending' ? <button className="link-button danger" type="button" disabled={busy} onClick={() => withdraw(payment)}>{t('Withdraw')}</button> : null}
+      </li>)}</ul> : data && !list.loading ? <ListEmpty list={list} title={t('No payment yet')} text={t('Your payments and receipts appear here.')} /> : null}
+      <Pagination list={list} label={t('Payment pages')} />
     </section>
   </>;
 }

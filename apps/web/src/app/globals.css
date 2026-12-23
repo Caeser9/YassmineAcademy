@@ -1809,7 +1809,7 @@ textarea:focus-visible {
   color: var(--color-navy);
   font-size: var(--font-size-small);
   font-weight: var(--weight-bold);
-  text-transform: capitalize;
+  text-transform: none;
 }
 
 .teacher-student-card dl {
@@ -2286,7 +2286,7 @@ textarea:focus-visible {
   font-size: var(--font-size-small);
   font-weight: var(--weight-bold);
   line-height: 1;
-  text-transform: capitalize;
+  text-transform: none;
   vertical-align: middle;
 }
 
@@ -3996,4 +3996,55 @@ p + .lesson-filters {
 @media (prefers-reduced-motion: reduce) {
   .page-loader-fill { background: var(--color-navy); animation: page-loader-breathe 2.4s ease-in-out infinite; }
   @keyframes page-loader-breathe { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+}
+
+/* Short help under a field. */
+.field-hint { margin: var(--space-2) 0 0; color: var(--color-muted); font-size: var(--font-size-small); line-height: 1.5; }
+.onboarding-intro + .field-hint { margin: 0 0 var(--space-6); }
+.signup-next { display: grid; gap: var(--space-3); margin: var(--space-5) 0; padding-left: 1.25rem; line-height: 1.6; }
+
+/* First steps of a new student. */
+.onboarding-progress { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); max-width: 40rem; margin: 0 0 var(--space-6); padding: 0; list-style: none; }
+.onboarding-progress li { display: grid; gap: var(--space-2); align-content: start; padding-top: var(--space-3); border-top: 4px solid var(--color-soft-ink); color: var(--color-muted); font-size: var(--font-size-small); }
+.onboarding-progress li[data-state='current'] { border-color: var(--color-red); color: var(--color-navy); font-weight: var(--weight-bold); }
+.onboarding-progress li[data-state='done'] { border-color: var(--color-navy); color: var(--color-navy); }
+.onboarding-progress-number { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; background: var(--color-soft-ink); color: var(--color-ink); font-weight: var(--weight-bold); }
+.onboarding-progress li[data-state='current'] .onboarding-progress-number { background: var(--color-red); color: var(--color-white); }
+.onboarding-progress li[data-state='done'] .onboarding-progress-number { background: var(--color-navy); color: var(--color-white); }
+
+/* Guided tour: one item of the menu is lit, the rest of the page is dark. */
+.tour { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; overflow: hidden; }
+.tour::backdrop { background: transparent; }
+.tour-light { position: fixed; border-radius: 0.6rem; box-shadow: 0 0 0 3px var(--color-white), 0 0 0 200vmax rgb(10 20 55 / 62%); }
+.tour-card { position: fixed; top: clamp(1rem, calc(var(--tour-top, 30vh) - 2rem), calc(100dvh - 20rem)); left: calc(var(--tour-left, 20rem) + 1.75rem); display: grid; gap: var(--space-5); width: min(24rem, calc(100vw - 2rem)); padding: var(--space-5); border-radius: 1rem; background: var(--color-white); color: var(--color-ink); box-shadow: 0 1rem 3rem rgb(10 20 55 / 30%); }
+.tour-card h2 { margin: var(--space-2) 0; color: var(--color-navy); font-size: 1.35rem; line-height: 1.25; }
+.tour-card p { margin: 0; line-height: 1.6; }
+.tour-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-3); }
+.tour-actions .link-button { margin-right: auto; }
+@media (max-width: 52rem) {
+  .tour-card { top: auto; right: 1rem; bottom: 1rem; left: 1rem; width: auto; }
+  /* The lit item is low on the screen: the card goes above it. */
+  .tour-card[data-place='top'] { top: 1rem; bottom: auto; }
+}
+.help-questions { margin-top: var(--space-4); }
+.help-questions a { color: var(--color-navy); font-weight: var(--weight-semibold); white-space: nowrap; }
+
+/* Language of the site: in every header. */
+.language-switch { display: inline-flex; flex: none; border: 1px solid var(--color-control-border); border-radius: var(--radius-button); overflow: hidden; background: var(--color-white); }
+.language-switch button { min-width: 2.5rem; min-height: 2.25rem; padding: 0 var(--space-2); border: 0; background: transparent; color: var(--color-navy); font: inherit; font-size: var(--font-size-small); font-weight: var(--weight-semibold); cursor: pointer; }
+.language-switch button[aria-pressed='true'] { background: var(--color-navy); color: var(--color-white); }
+.language-switch button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -4px; }
+.signup-header { position: relative; }
+.signup-header .language-switch { position: absolute; right: var(--page-gutter); }
+.signup-header .language-switch button[aria-pressed='true'] { background: var(--color-red); }
+.dashboard-topbar .language-switch { margin-left: auto; }
+@media (max-width: 48rem) {
+  .signup-header { justify-content: space-between; gap: var(--space-4); }
+  .signup-header .language-switch { position: static; }
+  .language-switch button { min-width: 2.25rem; }
+  /* One line on a phone: signing out stays in the menu of the account, and signing up is the first button of the page. */
+  .home-nav { flex-wrap: nowrap; }
+  .home-nav .home-logout, .home-nav .home-nav-cta[href='/signup'] { display: none; }
+  .home-nav a { white-space: nowrap; }
+  .home-brand { flex: 0 1 8.5rem; min-width: 5.5rem; }
 }

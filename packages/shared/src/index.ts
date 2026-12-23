@@ -152,6 +152,8 @@ export type StudentDashboardResponse = {
   latestLessonNote: string | null;
   unreadNotificationsCount?: number;
   recentNotifications?: NotificationItem[];
+  /** The guided tour was finished or skipped: it no longer opens by itself. */
+  tourSeen: boolean;
 };
 
 export type UpdateStudentProfileResponse = { profile: StudentDashboardProfile };

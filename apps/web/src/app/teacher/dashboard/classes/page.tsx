@@ -15,6 +15,7 @@ import { Meter } from '../../../components/meter';
 import { GoogleConnectionCard } from './google-connection';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../../components/list-controls';
 import { LoadingState } from '../../../components/page-loader';
+import { t } from '@/lib/i18n';
 
 type ClassFilters = { state: string; track: string; format: string; schoolStage: string; serviceId: string; seats: string };
 const classFilters: ClassFilters = { state: 'active', track: 'all', format: 'all', schoolStage: 'all', serviceId: 'all', seats: 'all' };
@@ -37,17 +38,17 @@ function ClassCard({ item, viewerTimeZone }: { item: ClassSummary; viewerTimeZon
   return <li className={`class-card${item.archived ? ' class-card-archived' : ''}`}>
     <div className="class-card-header">
       <span className={`class-chip class-chip-${item.track}`}>{classKind(item)}</span>
-      {item.track === 'training' ? <span className="class-chip">{item.level ? levelLabels[item.level] : 'All levels'}</span> : null}
-      {item.openToRequests && !item.archived ? <span className="class-chip group-chip-good">Open to requests</span> : null}
-      {item.archived ? <span className="class-chip">Archived</span> : null}
+      {item.track === 'training' ? <span className="class-chip">{item.level ? levelLabels[item.level] : t('All levels')}</span> : null}
+      {item.openToRequests && !item.archived ? <span className="class-chip group-chip-good">{t('Open to requests')}</span> : null}
+      {item.archived ? <span className="class-chip">{t('Archived')}</span> : null}
     </div>
     <h3><a href={`/teacher/dashboard/classes/${item.id}`}>{item.name}</a></h3>
-    <ul className="class-slot-chips" aria-label="Weekly timetable">{item.slots.map((slot) => <li key={`${slot.weekday}-${slot.startTime}`}>{slotLabel(slot)}</li>)}</ul>
-    <Meter value={item.memberCount} max={item.capacity} label="Students" />
-    <Meter value={item.sessionsDone} max={item.sessionsTotal} label="Sessions done" />
+    <ul className="class-slot-chips" aria-label={t('Weekly timetable')}>{item.slots.map((slot) => <li key={`${slot.weekday}-${slot.startTime}`}>{slotLabel(slot)}</li>)}</ul>
+    <Meter value={item.memberCount} max={item.capacity} label={t('Students')} />
+    <Meter value={item.sessionsDone} max={item.sessionsTotal} label={t('Sessions done')} />
     <div className="class-card-footer">
-      <span>{item.nextSessionAt ? <>Next session<strong>{formatTeacherDate(item.nextSessionAt, viewerTimeZone)}</strong></> : item.archived ? 'Class archived' : 'No upcoming session'}</span>
-      <span>{item.unitCount} course unit{item.unitCount === 1 ? '' : 's'}</span>
+      <span>{item.nextSessionAt ? <>{t('Next session')}<strong>{formatTeacherDate(item.nextSessionAt, viewerTimeZone)}</strong></> : item.archived ? t('Class archived') : t('No upcoming session')}</span>
+      <span>{t('{unitCount} course unit{v2}', { unitCount: item.unitCount, v2: item.unitCount === 1 ? '' : 's' })}</span>
     </div>
   </li>;
 }
@@ -87,16 +88,16 @@ export default function TeacherClassesPage() {
 
   const loadClasses = () => {
     void apiFetch(`${apiBaseUrl}/v1/teacher/classes`)
-      .then(async (response) => { const payload: unknown = await response.json().catch(() => null); if (!response.ok) throw new Error(errorText(payload, 'Classes could not be loaded.', viewerTimeZone)); return payload as TeacherClassesResponse; })
+      .then(async (response) => { const payload: unknown = await response.json().catch(() => null); if (!response.ok) throw new Error(errorText(payload, t('Classes could not be loaded.'), viewerTimeZone)); return payload as TeacherClassesResponse; })
       .then((result) => { setClasses(result.classes); if (!result.classes.length) setFormOpen(true); })
-      .catch((error: unknown) => setLoadError(error instanceof Error ? error.message : 'Classes could not be loaded.'));
+      .catch((error: unknown) => setLoadError(error instanceof Error ? error.message : t('Classes could not be loaded.')));
   };
   useEffect(loadClasses, [apiBaseUrl]);
   useEffect(() => { setCapacity(max); }, [max]);
   useEffect(() => {
     void apiFetch(`${apiBaseUrl}/v1/teacher/services`, { credentials: 'include' })
       .then(async (response) => { if (!response.ok) throw new Error(); setCatalogue(await response.json() as ServiceCatalogueResponse); })
-      .catch(() => setLoadError('The services could not be loaded. Refresh the page before creating an English course class.'));
+      .catch(() => setLoadError(t('The services could not be loaded. Refresh the page before creating an English course class.')));
   }, [apiBaseUrl]);
   // "Create a class" links of the overview fill in the kind of class.
   useEffect(() => {
@@ -126,10 +127,10 @@ export default function TeacherClassesPage() {
         body: JSON.stringify({ name, track, format: effectiveFormat, schoolStage: track === 'support' ? stage : null, serviceId: service?.id ?? null, level: track === 'training' && level !== 'all' ? level : null, openToRequests: effectiveFormat === 'group' && openToRequests, studentIds, capacity: Math.min(capacity, max), meetingUrl: meetingUrl.trim() || null, ...schedule }),
       });
       const payload: unknown = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(errorText(payload, 'The class could not be created.', dashboard.timeZone));
+      if (!response.ok) throw new Error(errorText(payload, t('The class could not be created.'), dashboard.timeZone));
       window.location.assign(`/teacher/dashboard/classes/${(payload as TeacherClassDetailResponse).class.id}`);
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'The class could not be created.');
+      setFormError(error instanceof Error ? error.message : t('The class could not be created.'));
     } finally { setCreating(false); }
   }
 
@@ -141,11 +142,11 @@ export default function TeacherClassesPage() {
   return <>
     <section className="dashboard-hero class-page-hero">
       <div>
-        <p className="home-eyebrow">Classes</p>
-        <h1>Groups and one-to-one courses.</h1>
-        <p>Each class has a weekly timetable and its own course plan. Course content opens for students one session at a time.</p>
+        <p className="home-eyebrow">{t('Classes')}</p>
+        <h1>{t('Groups and one-to-one courses.')}</h1>
+        <p>{t('Each class has a weekly timetable and its own course plan. Course content opens for students one session at a time.')}</p>
       </div>
-      {classes && !formOpen ? <button className="register-button" type="button" onClick={openForm}>+ New class</button> : null}
+      {classes && !formOpen ? <button className="register-button" type="button" onClick={openForm}>{t('+ New class')}</button> : null}
     </section>
 
     <ClassRequests apiBaseUrl={apiBaseUrl} timeZone={viewerTimeZone} showEmpty onAccepted={() => { loadClasses(); setAccepted((count) => count + 1); }} />
@@ -154,76 +155,76 @@ export default function TeacherClassesPage() {
 
     {formOpen ? <section ref={formSection} className="dashboard-section class-panel" aria-labelledby="new-class-title">
       <div className="class-panel-heading">
-        <div><p className="dashboard-card-label">New class</p><h2 id="new-class-title">Create a class</h2></div>
-        {classes?.length ? <button className="text-button" type="button" onClick={() => setFormOpen(false)}>Close</button> : null}
+        <div><p className="dashboard-card-label">{t('New class')}</p><h2 id="new-class-title">{t('Create a class')}</h2></div>
+        {classes?.length ? <button className="text-button" type="button" onClick={() => setFormOpen(false)}>{t('Close')}</button> : null}
       </div>
       <form className="class-form" onSubmit={(event) => void create(event)}>
-        <label>Class name<input required minLength={2} maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Primary group – Tuesday" /></label>
+        <label>{t('Class name')}<input required minLength={2} maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder={t('e.g. Primary group – Tuesday')} /></label>
         <fieldset className="class-choice">
-          <legend>Type of class</legend>
+          <legend>{t('Type of class')}</legend>
           <div className="track-options">
             <label className={`track-option${track === 'support' ? ' track-option-selected' : ''}`}>
               <input type="radio" name="class-track" checked={track === 'support'} onChange={() => chooseTrack('support')} />
-              <span><strong>School support</strong><small>Group of up to 10 pupils at the same school stage.</small></span>
+              <span><strong>{t('School support')}</strong><small>{t('Group of up to 10 pupils at the same school stage.')}</small></span>
             </label>
             <label className={`track-option${track === 'training' ? ' track-option-selected' : ''}`}>
               <input type="radio" name="class-track" checked={track === 'training'} onChange={() => chooseTrack('training')} />
-              <span><strong>English course</strong><small>Small group of up to 4, or one-to-one.</small></span>
+              <span><strong>{t('English course')}</strong><small>{t('Small group of up to 4, or one-to-one.')}</small></span>
             </label>
           </div>
         </fieldset>
         <div className="class-form-row">
           {track === 'support'
-            ? <label>School stage<select value={stage} onChange={(event) => setStage(event.target.value as SchoolStage)}>{(Object.keys(stageLabels) as SchoolStage[]).map((value) => <option key={value} value={value}>{stageLabels[value]}{catalogue ? ` (${catalogue.supportWaiting[value]} waiting)` : ''}</option>)}</select></label>
-            : <label>Format<select value={format} onChange={(event) => setFormat(event.target.value as ClassFormat)}><option value="group">Small group</option><option value="individual">One-to-one</option></select></label>}
-          {track === 'training' ? <label>Service<select required value={service?.id ?? ''} onChange={(event) => setServiceId(event.target.value)}>
-            <option value="">{!catalogue ? 'Loading…' : offered.length ? 'Choose the service…' : 'No service in this format'}</option>
-            {offered.map((item) => <option key={item.id} value={item.id}>{item.name} · {formatDinars(item.prices[effectiveFormat]!)} ({item.waiting[effectiveFormat]} waiting)</option>)}
+            ? <label>{t('School stage')}<select value={stage} onChange={(event) => setStage(event.target.value as SchoolStage)}>{(Object.keys(stageLabels) as SchoolStage[]).map((value) => <option key={value} value={value}>{stageLabels[value]}{catalogue ? t(' ({v0} waiting)', { v0: catalogue.supportWaiting[value] }) : ''}</option>)}</select></label>
+            : <label>{t('Format')}<select value={format} onChange={(event) => setFormat(event.target.value as ClassFormat)}><option value="group">{t('Small group')}</option><option value="individual">{t('One-to-one')}</option></select></label>}
+          {track === 'training' ? <label>{t('Service')}<select required value={service?.id ?? ''} onChange={(event) => setServiceId(event.target.value)}>
+            <option value="">{!catalogue ? t('Loading…') : offered.length ? t('Choose the service…') : t('No service in this format')}</option>
+            {offered.map((item) => <option key={item.id} value={item.id}>{t('{name} · {formatDinars} ({v4} waiting)', { name: item.name, formatDinars: formatDinars(item.prices[effectiveFormat]!), v4: item.waiting[effectiveFormat] })}</option>)}
           </select></label> : null}
-          {track === 'training' ? <label>English level<select required value={level} onChange={(event) => setLevel(event.target.value)}>
-            <option value="">Choose the level…</option>
-            <option value="all">All levels</option>
+          {track === 'training' ? <label>{t('English level')}<select required value={level} onChange={(event) => setLevel(event.target.value)}>
+            <option value="">{t('Choose the level…')}</option>
+            <option value="all">{t('All levels')}</option>
             {Object.entries(levelLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label> : null}
-          {max > 1 ? <label>Maximum students<input type="number" min={1} max={max} value={capacity} onChange={(event) => setCapacity(Number(event.target.value))} /></label> : <p className="teacher-muted class-form-note">One student only.</p>}
+          {max > 1 ? <label>{t('Maximum students')}<input type="number" min={1} max={max} value={capacity} onChange={(event) => setCapacity(Number(event.target.value))} /></label> : <p className="teacher-muted class-form-note">{t('One student only.')}</p>}
         </div>
         {effectiveFormat === 'group' ? <label className="candidate-option"><input type="checkbox" checked={openToRequests} onChange={(event) => setOpenToRequests(event.target.checked)} />
-          <span>Open to requests<small>Students who want this kind of class see its timetable, level and price, and can ask to join. You accept or decline each request.</small></span></label> : null}
+          <span>{t('Open to requests')}<small>{t('Students who want this kind of class see its timetable, level and price, and can ask to join. You accept or decline each request.')}</small></span></label> : null}
         <fieldset className="class-choice">
-          <legend>Students</legend>
+          <legend>{t('Students')}</legend>
           <CandidatePicker url={`${apiBaseUrl}/v1/teacher/class-candidates`} query={candidateQuery} max={Math.max(1, Math.min(capacity || 1, max))} selected={studentIds} onChange={setStudentIds} />
         </fieldset>
-        <label>Fixed meeting link <small>Optional. Leave empty to get a new Google Meet automatically for each session (Google account connected above). Students get the link 5 minutes before each session.</small>
+        <label>{t('Fixed meeting link')} <small>{t('Optional. Leave empty to get a new Google Meet automatically for each session (Google account connected above). Students get the link 5 minutes before each session.')}</small>
           <input type="url" value={meetingUrl} onChange={(event) => setMeetingUrl(event.target.value)} placeholder="https://meet.google.com/abc-defg-hij" />
         </label>
         <fieldset className="class-choice">
-          <legend>Dates and weekly times</legend>
+          <legend>{t('Dates and weekly times')}</legend>
           <ScheduleEditor idPrefix="new-class" track={track} value={schedule} onChange={setSchedule} timeZone={dashboard.timeZone} />
         </fieldset>
         {formError ? <p className="signup-feedback form-error" role="alert">{formError}</p> : null}
-        <button className="register-button" type="submit" disabled={creating || !previewSchedule(schedule, dashboard.timeZone).count}>{creating ? 'Creating sessions…' : 'Create class and sessions'}</button>
+        <button className="register-button" type="submit" disabled={creating || !previewSchedule(schedule, dashboard.timeZone).count}>{creating ? t('Creating sessions…') : t('Create class and sessions')}</button>
       </form>
     </section> : null}
 
     <section className="dashboard-section" aria-labelledby="active-classes-title">
       <div className="class-panel-heading">
-        <div><p className="dashboard-card-label">Your classes</p><h2 id="active-classes-title">{filters.state === 'archived' ? 'Archived classes' : 'Active classes'}</h2></div>
-        {active.length ? <p className="teacher-muted">{active.length} active class{active.length > 1 ? 'es' : ''} · {students} student{students === 1 ? '' : 's'}</p> : null}
+        <div><p className="dashboard-card-label">{t('Your classes')}</p><h2 id="active-classes-title">{filters.state === 'archived' ? t('Archived classes') : t('Active classes')}</h2></div>
+        {active.length ? <p className="teacher-muted">{t('{active} active class{v2} · {students} student{v6}', { active: active.length, v2: active.length > 1 ? 'es' : '', students, v6: students === 1 ? '' : 's' })}</p> : null}
       </div>
-      {classes?.length ? <ListToolbar list={list} placeholder="Class name">
-        <FilterSelect label="Show" value={filters.state} options={[['active', 'Active'], ['archived', 'Archived']]} onChange={(value) => list.setFilter('state', value)} />
-        <FilterSelect label="Track" value={filters.track} options={[['all', 'All tracks'], ['support', 'School support'], ['training', 'English training']]} onChange={(value) => list.setFilter('track', value)} />
-        {filters.track !== 'support' ? <FilterSelect label="Format" value={filters.format} options={[['all', 'All formats'], ['group', 'Group'], ['individual', 'One-to-one']]} onChange={(value) => list.setFilter('format', value)} /> : null}
-        {filters.track !== 'support' && catalogue?.services.length ? <FilterSelect label="Service" value={filters.serviceId} options={[['all', 'All services'], ...catalogue.services.map((item) => [item.id, item.name] as const)]} onChange={(value) => list.setFilter('serviceId', value)} /> : null}
-        {filters.track !== 'training' ? <FilterSelect label="School level" value={filters.schoolStage} options={[['all', 'All levels'], ['primary', 'Primary'], ['middle', 'Middle school'], ['secondary', 'Secondary'], ['baccalaureate', 'Baccalaureate']]} onChange={(value) => list.setFilter('schoolStage', value)} /> : null}
-        <FilterSelect label="Seats" value={filters.seats} options={[['all', 'Any'], ['open', 'Seats left'], ['full', 'Full']]} onChange={(value) => list.setFilter('seats', value)} />
+      {classes?.length ? <ListToolbar list={list} placeholder={t('Class name')}>
+        <FilterSelect label={t('Show')} value={filters.state} options={[['active', t('Active')], ['archived', t('Archived')]]} onChange={(value) => list.setFilter('state', value)} />
+        <FilterSelect label={t('Track')} value={filters.track} options={[['all', t('All tracks')], ['support', t('School support')], ['training', t('English training')]]} onChange={(value) => list.setFilter('track', value)} />
+        {filters.track !== 'support' ? <FilterSelect label={t('Format')} value={filters.format} options={[['all', t('All formats')], ['group', t('Group')], ['individual', t('One-to-one')]]} onChange={(value) => list.setFilter('format', value)} /> : null}
+        {filters.track !== 'support' && catalogue?.services.length ? <FilterSelect label={t('Service')} value={filters.serviceId} options={[['all', t('All services')], ...catalogue.services.map((item) => [item.id, item.name] as const)]} onChange={(value) => list.setFilter('serviceId', value)} /> : null}
+        {filters.track !== 'training' ? <FilterSelect label={t('School level')} value={filters.schoolStage} options={[['all', t('All levels')], ['primary', t('Primary')], ['middle', t('Middle school')], ['secondary', t('Secondary')], ['baccalaureate', t('Baccalaureate')]]} onChange={(value) => list.setFilter('schoolStage', value)} /> : null}
+        <FilterSelect label={t('Seats')} value={filters.seats} options={[['all', t('Any')], ['open', t('Seats left')], ['full', t('Full')]]} onChange={(value) => list.setFilter('seats', value)} />
       </ListToolbar> : null}
       {classes?.length ? <ListSummary list={list} noun="class" plural="classes" /> : null}
-      {!classes ? <LoadingState message={loadError || 'Loading classes…'} />
+      {!classes ? <LoadingState message={loadError || t('Loading classes…')} />
         : pageItems.length ? <ul className="class-cards">{pageItems.map((item) => <ClassCard key={item.id} item={item} viewerTimeZone={viewerTimeZone} />)}</ul>
-        : !classes.length ? <div className="class-empty"><h3>No class yet</h3><p>Create your first group or one-to-one course above. Sessions are generated from its weekly timetable.</p></div>
-        : <ListEmpty list={list} title={filters.state === 'archived' ? 'No archived class' : 'No active class'} text={filters.state === 'archived' ? 'Archived classes appear here.' : 'Create a class above.'} />}
-      <Pagination list={list} label="Class pages" />
+        : !classes.length ? <div className="class-empty"><h3>{t('No class yet')}</h3><p>{t('Create your first group or one-to-one course above. Sessions are generated from its weekly timetable.')}</p></div>
+        : <ListEmpty list={list} title={filters.state === 'archived' ? t('No archived class') : t('No active class')} text={filters.state === 'archived' ? t('Archived classes appear here.') : t('Create a class above.')} />}
+      <Pagination list={list} label={t('Class pages')} />
     </section>
   </>;
 }

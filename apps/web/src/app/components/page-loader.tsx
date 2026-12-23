@@ -1,9 +1,11 @@
+import { t } from '@/lib/i18n';
+
 /**
  * The page loader: the logo, transparent at first, fills up step by step from left to right.
  * `fullScreen` covers the whole window (a dashboard opening); otherwise it fills the page area.
  * The label is read by screen readers only.
  */
-export function PageLoader({ label = 'Loading…', fullScreen = false }: Readonly<{ label?: string; fullScreen?: boolean }>) {
+export function PageLoader({ label = t('Loading…'), fullScreen = false }: Readonly<{ label?: string; fullScreen?: boolean }>) {
   return (
     <div className={`page-loader${fullScreen ? ' page-loader-full' : ''}`} role="status" aria-live="polite">
       <div className="page-loader-logo" aria-hidden="true">

@@ -3,15 +3,17 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { useEffect, useState } from 'react';
-import { formatDinars, type ClassFormat, type LearningOptionsResponse, type OpenGroup, type SchoolStage, type StudentTrack } from '@yassmine/shared';
+import { learningFocusAreas, formatDinars, type ClassFormat, type LearningOptionsResponse, type OpenGroup, type SchoolStage, type StudentTrack } from '@yassmine/shared';
+import { lazyText, t } from '@/lib/i18n';
 
 export type TrackValue = { track?: StudentTrack; schoolStage?: SchoolStage | null; preferredFormat?: ClassFormat | null; serviceIds?: string[] };
 export type TrackErrors = Partial<Record<'track' | 'schoolStage' | 'preferredFormat' | 'serviceIds', string>>;
 
-export const trackLabels: Record<StudentTrack, string> = { support: 'School support', training: 'English course' };
-export const stageLabels: Record<SchoolStage, string> = { primary: 'Primary school', middle: 'Middle school', secondary: 'Secondary school', baccalaureate: 'Baccalaureate' };
-export const levelLabels: Record<NonNullable<OpenGroup['level']>, string> = { beginner: 'Beginner', elementary: 'Elementary', intermediate: 'Intermediate', upper_intermediate: 'Upper-intermediate', advanced: 'Advanced' };
-export const formatLabels: Record<ClassFormat, string> = { group: 'Small group', individual: 'One-to-one' };
+export const trackLabels: Record<StudentTrack, string> = lazyText({ support: 'School support', training: 'English course' });
+export const stageLabels: Record<SchoolStage, string> = lazyText({ primary: 'Primary school', middle: 'Middle school', secondary: 'Secondary school', baccalaureate: 'Baccalaureate' });
+export const levelLabels: Record<NonNullable<OpenGroup['level']>, string> = lazyText({ beginner: 'Beginner', elementary: 'Elementary', intermediate: 'Intermediate', upper_intermediate: 'Upper-intermediate', advanced: 'Advanced' });
+export const focusLabels: Record<(typeof learningFocusAreas)[number], string> = lazyText({ speaking: 'Speaking with confidence', listening: 'Understanding conversations', reading: 'Reading and comprehension', writing: 'Writing clearly', grammar: 'Grammar and accuracy', vocabulary: 'Useful vocabulary' });
+export const formatLabels: Record<ClassFormat, string> = lazyText({ group: 'Small group', individual: 'One-to-one' });
 
 /** Lets a student choose school support, or an English course with its format and services. */
 export function TrackFields({ idPrefix, value, onChange, errors }: {
@@ -43,26 +45,26 @@ export function TrackFields({ idPrefix, value, onChange, errors }: {
   const toggle = (id: string) => onChange({ ...value, serviceIds: chosen.includes(id) ? chosen.filter((item) => item !== id) : [...chosen, id] });
 
   return <fieldset className="form-field track-fields">
-    <legend>What are you joining?</legend>
+    <legend>{t('What are you joining?')}</legend>
     <div className="track-options">
       <label className={`track-option${value.track === 'support' ? ' track-option-selected' : ''}`}>
         <input type="radio" name={`${idPrefix}-track`} checked={value.track === 'support'} onChange={() => choose('support')} />
-        <span><strong>School support</strong><small>From primary school to the baccalaureate. Lessons in groups of up to 10.</small></span>
+        <span><strong>{t('School support')}</strong><small>{t('From primary school to the baccalaureate. Lessons in groups of up to 10.')}</small></span>
       </label>
       <label className={`track-option${value.track === 'training' ? ' track-option-selected' : ''}`}>
         <input type="radio" name={`${idPrefix}-track`} checked={value.track === 'training'} onChange={() => choose('training')} />
-        <span><strong>English course</strong><small>Improve your English in a small group (up to 4) or one-to-one.</small></span>
+        <span><strong>{t('English course')}</strong><small>{t('Improve your English in a small group (up to 4) or one-to-one.')}</small></span>
       </label>
     </div>
     {errors?.track && <p className="field-error">{errors.track}</p>}
 
     {value.track === 'support' ? <div className="form-field">
-      <label htmlFor={`${idPrefix}-stage`}>School level</label>
+      <label htmlFor={`${idPrefix}-stage`}>{t('School level')}</label>
       <select id={`${idPrefix}-stage`} value={value.schoolStage ?? ''} onChange={(event) => onChange({ ...value, schoolStage: (event.target.value || null) as SchoolStage | null })} aria-invalid={Boolean(errors?.schoolStage)}>
-        <option value="">Choose…</option>
+        <option value="">{t('Choose…')}</option>
         {(Object.keys(stageLabels) as SchoolStage[]).map((stage) => {
           const price = options?.supportPrices[stage];
-          return <option key={stage} value={stage}>{stageLabels[stage]}{price ? ` · ${formatDinars(price)} per session` : ''}</option>;
+          return <option key={stage} value={stage}>{stageLabels[stage]}{price ? t(' · {formatDinars} per session', { formatDinars: formatDinars(price) }) : ''}</option>;
         })}
       </select>
       {errors?.schoolStage && <p className="field-error">{errors.schoolStage}</p>}
@@ -70,28 +72,28 @@ export function TrackFields({ idPrefix, value, onChange, errors }: {
 
     {value.track === 'training' ? <>
       <div className="form-field">
-        <span className="track-format-label">How would you like to learn?</span>
+        <span className="track-format-label">{t('How would you like to learn?')}</span>
         <div className="track-options">
           {(Object.keys(formatLabels) as ClassFormat[]).map((item) => <label key={item} className={`track-option${format === item ? ' track-option-selected' : ''}`}>
             <input type="radio" name={`${idPrefix}-format`} checked={format === item} onChange={() => chooseFormat(item)} />
-            <span><strong>{formatLabels[item]}</strong><small>{item === 'group' ? 'Up to 4 learners with the same goals.' : 'Lessons just for you.'}</small></span>
+            <span><strong>{formatLabels[item]}</strong><small>{item === 'group' ? t('Up to 4 learners with the same goals.') : t('Lessons just for you.')}</small></span>
           </label>)}
         </div>
         {errors?.preferredFormat && <p className="field-error">{errors.preferredFormat}</p>}
       </div>
       {format ? <div className="form-field" role="group" aria-labelledby={`${idPrefix}-services`}>
-        <span className="track-format-label" id={`${idPrefix}-services`}>Which services do you want? <small>You can choose more than one.</small></span>
-        {loadError ? <p className="field-error" role="alert">The services could not be loaded. Refresh the page and try again.</p>
-          : !options ? <p role="status">Loading services…</p>
+        <span className="track-format-label" id={`${idPrefix}-services`}>{t('Which services do you want?')} <small>{t('You can choose more than one.')}</small></span>
+        {loadError ? <p className="field-error" role="alert">{t('The services could not be loaded. Refresh the page and try again.')}</p>
+          : !options ? <p role="status">{t('Loading services…')}</p>
           : offered.length ? <div className="track-options">{offered.map((service) => <label key={service.id} className={`track-option${chosen.includes(service.id) ? ' track-option-selected' : ''}`}>
               <input type="checkbox" checked={chosen.includes(service.id)} onChange={() => toggle(service.id)} />
               <span>
                 <strong>{service.name}</strong>
-                <span className="track-option-price">{formatDinars(service.prices[format]!)} per session</span>
+                <span className="track-option-price">{t('{formatDinars} per session', { formatDinars: formatDinars(service.prices[format]!) })}</span>
                 {service.description ? <small>{service.description.split('\n').filter((line) => line.trim()).join(' · ')}</small> : null}
               </span>
             </label>)}</div>
-          : <p>No service is offered in this format at the moment. Choose the other format.</p>}
+          : <p>{t('No service is offered in this format at the moment. Choose the other format.')}</p>}
         {errors?.serviceIds && <p className="field-error">{errors.serviceIds}</p>}
       </div> : null}
     </> : null}

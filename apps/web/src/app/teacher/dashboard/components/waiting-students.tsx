@@ -7,12 +7,13 @@ import type { WaitingStudent, WaitingStudentsResponse } from '@yassmine/shared';
 import { availabilityText } from '../../../components/availability';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../../components/list-controls';
 import { formatLabels, levelLabels, stageLabels } from '../../../components/track-fields';
+import { dateLocale, t } from '@/lib/i18n';
 
 /** From two students, a group earns more than a one-to-one lesson: it is worth opening. */
 const READY_FOR_GROUP = 2;
 
 const kindKey = (item: WaitingStudent) => item.service ? `${item.service.id}-${item.format}` : item.schoolStage ?? '';
-const kindLabel = (item: WaitingStudent) => item.service ? `${item.service.name} · ${formatLabels[item.format]}` : `School support · ${item.schoolStage ? stageLabels[item.schoolStage] : ''}`;
+const kindLabel = (item: WaitingStudent) => item.service ? `${item.service.name} · ${formatLabels[item.format]}` : t('School support · {v0}', { v0: item.schoolStage ? stageLabels[item.schoolStage] : '' });
 const createLink = (item: WaitingStudent) => `/teacher/dashboard/classes?${item.service
   ? new URLSearchParams({ track: 'training', format: item.format, service: item.service.id })
   : new URLSearchParams({ track: 'support', stage: item.schoolStage ?? '' })}`;
@@ -40,27 +41,27 @@ export function WaitingStudents({ apiBaseUrl, reloadKey = 0 }: { apiBaseUrl: str
   });
   const chosen = kinds.get(list.filters.kind);
 
-  if (failed) return <p className="class-notice class-notice-warning" role="alert">The students waiting for a class could not be loaded. Refresh the page.</p>;
+  if (failed) return <p className="class-notice class-notice-warning" role="alert">{t('The students waiting for a class could not be loaded. Refresh the page.')}</p>;
   if (!students?.length) return null;
   return <section className="dashboard-section" aria-labelledby="waiting-title">
-    <p className="dashboard-card-label">Waiting for a class</p>
-    <h2 id="waiting-title">Students without a class</h2>
-    <ListToolbar list={list} placeholder="Name, service or level">
-      <FilterSelect label="Waiting for" value={list.filters.kind} options={[['all', 'Everything'], ...[...kinds].map(([key, kind]) => [key, `${kind.label} (${kind.count})`] as const)]} onChange={(value) => list.setFilter('kind', value)} />
+    <p className="dashboard-card-label">{t('Waiting for a class')}</p>
+    <h2 id="waiting-title">{t('Students without a class')}</h2>
+    <ListToolbar list={list} placeholder={t('Name, service or level')}>
+      <FilterSelect label={t('Waiting for')} value={list.filters.kind} options={[['all', t('Everything')], ...[...kinds].map(([key, kind]) => [key, `${kind.label} (${kind.count})`] as const)]} onChange={(value) => list.setFilter('kind', value)} />
     </ListToolbar>
     <ListSummary list={list} noun="request" />
-    {chosen ? <p className="class-notice">{chosen.count} student{chosen.count > 1 ? 's' : ''} waiting for {chosen.label}{chosen.ready ? ': ready to open a class.' : `: a group is worth opening from ${READY_FOR_GROUP} students.`} <a href={chosen.link}>Create the class</a></p> : null}
+    {chosen ? <p className="class-notice">{t('{count} student{plural} waiting for {label}', { count: chosen.count, plural: chosen.count > 1 ? 's' : '', label: chosen.label })}{chosen.ready ? t(': ready to open a class.') : t(': a group is worth opening from {READY_FOR_GROUP} students.', { READY_FOR_GROUP })} <a href={chosen.link}>{t('Create the class')}</a></p> : null}
     {pageItems.length ? <ul className="teacher-lesson-list">{pageItems.map((item) => <li key={`${item.id}-${kindKey(item)}`}>
       <div>
         <strong><a href={`/teacher/dashboard/students/${item.id}`}>{item.name}</a></strong>
-        <span>{kindLabel(item)} · {item.estimatedLevel ? levelLabels[item.estimatedLevel] : 'level test pending'} · since {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(item.since))}</span>
-        {item.availability.length ? <span>Free: {availabilityText(item.availability)}</span> : null}
+        <span>{t('{kindLabel} · {v2} · since {v4}', { kindLabel: kindLabel(item), v2: item.estimatedLevel ? levelLabels[item.estimatedLevel] : t('level test pending'), v4: new Intl.DateTimeFormat(dateLocale(), { dateStyle: 'medium' }).format(new Date(item.since)) })}</span>
+        {item.availability.length ? <span>{t('Free: {availabilityText}', { availabilityText: availabilityText(item.availability) })}</span> : null}
       </div>
       <div className="service-actions">
-        <a className="text-button" href={`/teacher/dashboard/students/${item.id}`} aria-label={`View the profile of ${item.name}`}>View profile</a>
-        {kinds.get(kindKey(item))?.ready ? <a className="text-button" href={createLink(item)} aria-label={`Create a class for ${kindLabel(item)}`}>Create a class</a> : null}
+        <a className="text-button" href={`/teacher/dashboard/students/${item.id}`} aria-label={t('View the profile of {name}', { name: item.name })}>{t('View profile')}</a>
+        {kinds.get(kindKey(item))?.ready ? <a className="text-button" href={createLink(item)} aria-label={t('Create a class for {kindLabel}', { kindLabel: kindLabel(item) })}>{t('Create a class')}</a> : null}
       </div>
-    </li>)}</ul> : <ListEmpty list={list} title="No student" text="" />}
-    <Pagination list={list} label="Waiting student pages" />
+    </li>)}</ul> : <ListEmpty list={list} title={t('No student')} text="" />}
+    <Pagination list={list} label={t('Waiting student pages')} />
   </section>;
 }

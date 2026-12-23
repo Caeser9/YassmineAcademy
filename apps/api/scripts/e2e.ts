@@ -80,6 +80,7 @@ async function startFakeGoogle() {
       }
       // Stands for the password leak service: only one password is "leaked".
       if (url.pathname.startsWith('/range/')) {
+        if (leakServiceFailures > 0) { leakServiceFailures -= 1; return send(503, {}); }
         const sha1 = createHash('sha1').update(leakedPassword).digest('hex').toUpperCase();
         response.writeHead(200, { 'Content-Type': 'text/plain' });
         return response.end(`${'0'.repeat(35)}:1\r\n${url.pathname.endsWith(sha1.slice(0, 5)) ? sha1.slice(5) : 'F'.repeat(35)}:9`);
@@ -98,6 +99,8 @@ async function startFakeGoogle() {
   });
 }
 
+/** How many of the next calls to the password leak service fail. */
+let leakServiceFailures = 0;
 const leakedPassword = 'leaked-in-the-e2e-test';
 
 // ---------- tiny test harness ----------
@@ -277,6 +280,27 @@ async function run() {
     expectStatus(await teacher.call('POST', '/auth/login/mfa', { code: totpNow(totpSecret) }), 200, 'teacher MFA');
   });
 
+  await step('guided tour: opens once, remembered in the account', async () => {
+    assert.equal((await studentA.call('GET', '/dashboard/student')).body.tourSeen, false);
+    expectStatus(await anonymous.call('POST', '/dashboard/student/tour'), 401, 'not signed in');
+    expectStatus(await teacher.call('POST', '/dashboard/student/tour'), 401, 'not a student');
+    expectStatus(await studentA.call('POST', '/dashboard/student/tour'), 204, 'seen');
+    expectStatus(await studentA.call('POST', '/dashboard/student/tour'), 204, 'seen again');
+    assert.equal((await studentA.call('GET', '/dashboard/student')).body.tourSeen, true);
+    assert.equal((await studentB.call('GET', '/dashboard/student')).body.tourSeen, false, 'only this student');
+  });
+
+  await step('signup: a short failure of the password check is retried', async () => {
+    const strong = randomBytes(18).toString('base64url');
+    const body = { email: 'retry@e2e.test', password: strong, passwordConfirmation: strong, dateOfBirth: '1990-03-04', termsAccepted: true, timeZone: tz, locale: 'fr' };
+    leakServiceFailures = 3;
+    const down = await anonymous.call('POST', '/auth/signup', body);
+    expectStatus(down, 503, 'service down'); assert.equal(down.body.error.code, 'PASSWORD_CHECK_UNAVAILABLE');
+    leakServiceFailures = 2;
+    expectStatus(await anonymous.call('POST', '/auth/signup', body), 201, 'third try works');
+    assert.equal(leakServiceFailures, 0);
+  });
+
   await step('signup: a student under 18 gives the contact of a parent', async () => {
     const strong = randomBytes(18).toString('base64url');
     const body = { email: 'young@e2e.test', password: strong, passwordConfirmation: strong, dateOfBirth: '2016-03-04', termsAccepted: true, timeZone: tz, locale: 'en' };
@@ -286,6 +310,11 @@ async function run() {
     expectStatus(await anonymous.call('POST', '/auth/signup-guardian', body), 404, 'no guardian accounts');
     const created = await anonymous.call('POST', '/auth/signup', { ...body, parentName: 'Mona Tester', parentPhone: '+216 20 000 000', parentConsent: true });
     expectStatus(created, 201, 'created');
+    // The verification email is in the language of the site when signing up.
+    assert.equal(latestEmailTo('young@e2e.test')!.subject, 'Verify your Yassmine Academy email address');
+    expectStatus(await anonymous.call('POST', '/auth/signup', { ...body, email: 'jeune@e2e.test', dateOfBirth: '1990-03-04', locale: 'fr' }), 201, 'French account');
+    const french = latestEmailTo('jeune@e2e.test')!;
+    assert.match(french.subject, /^Confirmez votre adresse e-mail/); assert.match(french.text, /verify-email#token=/);
     const row = await db.query("SELECT role, parent_name, parent_phone, parent_consent_at IS NOT NULL AS consent FROM users WHERE email = 'young@e2e.test'");
     assert.deepEqual(row.rows[0], { role: 'student', parent_name: 'Mona Tester', parent_phone: '+216 20 000 000', consent: true });
     expectStatus(await anonymous.call('POST', '/auth/signup', { ...body, email: 'other@e2e.test', parentName: 'Mona Tester', parentPhone: '+216 20 000 000', parentConsent: false }), 400, 'the parent must agree');
@@ -1210,7 +1239,7 @@ async function run() {
     await move(s1!.id, '23 hours 50 minutes'); await ticks();
     const [paid, ...more] = emails('newcomer@e2e.test');
     assert.ok(paid, 'reminded'); assert.equal(more.length, 0, 'once, after several passes');
-    assert.match(paid.text, /Join lesson/); assert.match(paid.text, /annoncez votre absence avant/); assert.ok(!paid.text.includes(link), 'no meeting link');
+    assert.match(paid.text, /Rejoindre la séance/); assert.match(paid.text, /annoncez votre absence avant/); assert.ok(!paid.text.includes(link), 'no meeting link');
     const unpaid = emails('student-b@e2e.test');
     assert.equal(unpaid.length, 1); assert.match(unpaid[0]!.text, /sans paiement confirmé/); assert.ok(!unpaid[0]!.text.includes('Join lesson'));
     const told = (await newcomer.call('GET', '/notifications')).body.notifications[0];

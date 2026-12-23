@@ -9,6 +9,7 @@ import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useServe
 type NotificationFilters = { state: string; type: string };
 const initialFilters: NotificationFilters = { state: 'all', type: 'all' };
 import { formatDateTime, useStudentDashboard } from '../components/student-dashboard-provider';
+import { t } from '@/lib/i18n';
 
 export default function NotificationsPage() {
   const { apiBaseUrl, viewerTimeZone, setDashboard } = useStudentDashboard();
@@ -55,7 +56,7 @@ export default function NotificationsPage() {
         reload();
       }
     } catch {
-      setMessage('Impossible de marquer toutes les notifications comme lues.');
+      setMessage(t('The notifications could not be marked as read.'));
     }
   }
 
@@ -64,38 +65,36 @@ export default function NotificationsPage() {
   return (
     <>
       <section className="dashboard-hero" aria-labelledby="notifications-title">
-        <p className="home-eyebrow">Centre d&apos;alertes</p>
-        <h1 id="notifications-title">Historique des notifications.</h1>
-        <p>Retrouvez toutes les invitations Google Meet, rappels de leçons et mises à jour de votre professeur.</p>
+        <p className="home-eyebrow">{t('Alerts')}</p>
+        <h1 id="notifications-title">{t('Your notifications.')}</h1>
+        <p>{t('Google Meet invitations, lesson reminders and updates from your teacher.')}</p>
       </section>
 
       <section className="dashboard-section">
         <div className="dashboard-section-heading">
           <div>
-            <p className="dashboard-card-label">Historique</p>
-            <h2>Vos messages et invitations</h2>
+            <p className="dashboard-card-label">{t('History')}</p>
+            <h2>{t('Your messages and invitations')}</h2>
           </div>
           {unreadCount > 0 && (
             <button
               type="button"
               className="text-button"
               onClick={() => void markAllAsRead()}
-            >
-              Tout marquer comme lu ({unreadCount})
-            </button>
+            >{t('Mark all as read ({unreadCount})', { unreadCount })} </button>
           )}
         </div>
 
-        <ListToolbar list={list} label="Rechercher" placeholder="Titre ou message">
-          <FilterSelect label="Afficher" value={list.filters.state} options={[['all', 'Toutes'], ['unread', 'Non lues'], ['read', 'Lues']]} onChange={(value) => list.setFilter('state', value)} />
-          <FilterSelect label="Type" value={list.filters.type} options={[['all', 'Tous'], ['google_meet', 'Google Meet'], ['lesson_update', 'Leçons'], ['general', 'Général']]} onChange={(value) => list.setFilter('type', value)} />
+        <ListToolbar list={list} placeholder={t('Title or message')}>
+          <FilterSelect label={t('Show')} value={list.filters.state} options={[['all', t('All')], ['unread', t('Unread')], ['read', t('Read')]]} onChange={(value) => list.setFilter('state', value)} />
+          <FilterSelect label={t('Type')} value={list.filters.type} options={[['all', t('All')], ['google_meet', t('Google Meet')], ['lesson_update', t('Lessons')], ['general', t('General')]]} onChange={(value) => list.setFilter('type', value)} />
         </ListToolbar>
         {error ? <p className="class-notice class-notice-error" role="alert">{error}</p> : null}
         <ListSummary list={list} noun="notification" />
         {loading ? (
-          <p className="teacher-muted">Chargement des notifications…</p>
+          <p className="teacher-muted">{t('Loading your notifications…')}</p>
         ) : notifications.length === 0 ? (
-          <ListEmpty list={list} title="Aucune notification pour le moment" text="Lorsque votre professeur démarre un Google Meet ou vous assigne du travail, une alerte apparaîtra ici." />
+          <ListEmpty list={list} title={t('No notifications yet')} text={t('When your teacher starts a Google Meet or gives you work, it will appear here.')} />
         ) : (
           <div className="notifications-list">
             {notifications.map((item) => {
@@ -113,9 +112,9 @@ export default function NotificationsPage() {
                         {isMeet ? '📹' : '🔔'}
                       </span>
                       <span className="notification-type-label">
-                        {isMeet ? 'Google Meet' : 'Notification'}
+                        {isMeet ? t('Google Meet') : t('Notification')}
                       </span>
-                      {isUnread && <span className="notification-unread-dot" title="Non lue"></span>}
+                      {isUnread && <span className="notification-unread-dot" title={t('Unread')}></span>}
                     </div>
                     <time className="notification-time">
                       {formatDateTime(item.createdAt, viewerTimeZone)}
@@ -138,7 +137,7 @@ export default function NotificationsPage() {
                           if (isUnread) void markAsRead(item.id);
                         }}
                       >
-                        {isMeet ? 'Rejoindre la réunion Google Meet ↗' : 'Ouvrir le lien ↗'}
+                        {isMeet ? t('Join the Google Meet ↗') : t('Open the link ↗')}
                       </a>
                     )}
                     {isUnread && (
@@ -147,7 +146,7 @@ export default function NotificationsPage() {
                         className="text-button notification-read-btn"
                         onClick={() => void markAsRead(item.id)}
                       >
-                        Marquer comme lue
+                        {t('Mark as read')}
                       </button>
                     )}
                   </div>
@@ -157,7 +156,7 @@ export default function NotificationsPage() {
           </div>
         )}
 
-        <Pagination list={list} label="Pages de notifications" />
+        <Pagination list={list} label={t('Notification pages')} />
         {message && <p className="signup-feedback" role="status">{message}</p>}
       </section>
     </>

@@ -4,6 +4,8 @@ import Image from 'next/image';
 import { FormEvent, useEffect, useState } from 'react';
 import type { ApiError, SessionResponse, TotpEnableResponse, TotpSetupResponse } from '@yassmine/shared';
 import { apiFetch } from '@/lib/api-fetch';
+import { LanguageSwitch } from '@/app/components/language-switch';
+import { t } from '@/lib/i18n';
 
 type Stage = 'loading' | 'intro' | 'scan' | 'codes' | 'done';
 
@@ -25,7 +27,7 @@ export default function TeacherSecurityPage() {
         if (session.user?.role !== 'teacher' && session.user?.role !== 'admin') { window.location.replace('/'); return; }
         setStage(session.mfaEnrollmentRequired ? 'intro' : 'done');
       })
-      .catch(() => setMessage('The service is temporarily unavailable. Please try again.'));
+      .catch(() => setMessage(t('The service is temporarily unavailable. Please try again.')));
   }, [apiBaseUrl]);
 
   async function startSetup() {
@@ -33,17 +35,17 @@ export default function TeacherSecurityPage() {
     try {
       const response = await apiFetch(`${apiBaseUrl}/v1/auth/totp/setup`, { method: 'POST' });
       const payload: unknown = await response.json().catch(() => null);
-      if (!response.ok) { setMessage((payload as ApiError | null)?.error?.message ?? 'Setup could not start. Please try again.'); return; }
+      if (!response.ok) { setMessage((payload as ApiError | null)?.error?.message ?? t('Setup could not start. Please try again.')); return; }
       setSetup(payload as TotpSetupResponse);
       setStage('scan');
     } catch {
-      setMessage('The service is temporarily unavailable. Please try again.');
+      setMessage(t('The service is temporarily unavailable. Please try again.'));
     } finally { setBusy(false); }
   }
 
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!/^\d{6}$/.test(code.trim())) { setMessage('Enter the 6-digit code from your authenticator app.'); return; }
+    if (!/^\d{6}$/.test(code.trim())) { setMessage(t('Enter the 6-digit code from your authenticator app.')); return; }
     setBusy(true); setMessage('');
     try {
       const response = await apiFetch(`${apiBaseUrl}/v1/auth/totp/enable`, {
@@ -51,11 +53,11 @@ export default function TeacherSecurityPage() {
       });
       const payload: unknown = await response.json().catch(() => null);
       setCode('');
-      if (!response.ok) { setMessage((payload as ApiError | null)?.error?.message ?? 'This code is invalid. Please try again.'); return; }
+      if (!response.ok) { setMessage((payload as ApiError | null)?.error?.message ?? t('This code is invalid. Please try again.')); return; }
       setRecoveryCodes((payload as TotpEnableResponse).recoveryCodes);
       setStage('codes');
     } catch {
-      setMessage('The service is temporarily unavailable. Please try again.');
+      setMessage(t('The service is temporarily unavailable. Please try again.'));
     } finally { setBusy(false); }
   }
 
@@ -64,21 +66,21 @@ export default function TeacherSecurityPage() {
   return (
     <main className="login-page">
       <header className="signup-header">
-        <a className="brand" href="/" aria-label="YasmineAcademy home">
+        <a className="brand" href="/" aria-label={t('YasmineAcademy home')}>
           <Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority />
-        </a>
+        </a><LanguageSwitch />
       </header>
       <section className="login-layout" aria-labelledby="security-title">
         <div className="login-card">
-          <p className="home-eyebrow">Account security</p>
-          <h1 id="security-title">Two-step verification</h1>
+          <p className="home-eyebrow">{t('Account security')}</p>
+          <h1 id="security-title">{t('Two-step verification')}</h1>
 
-          {stage === 'loading' && <p className="login-intro" role="status">{message || 'Loading…'}</p>}
+          {stage === 'loading' && <p className="login-intro" role="status">{message || t('Loading…')}</p>}
 
           {stage === 'intro' && <>
-            <p className="login-intro">Your teacher account protects students&apos; personal data, so it needs a second step at sign-in: a 6-digit code from an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password…).</p>
+            <p className="login-intro">{t('Your teacher account protects students’ personal data, so it needs a second step at sign-in: a 6-digit code from an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password…).')}</p>
             {message && <p className="signup-feedback form-error" role="alert">{message}</p>}
-            <button className="register-button" type="button" disabled={busy} onClick={() => void startSetup()}>{busy ? 'Preparing…' : 'Set up two-step verification'}</button>
+            <button className="register-button" type="button" disabled={busy} onClick={() => void startSetup()}>{busy ? t('Preparing…') : t('Set up two-step verification')}</button>
           </>}
 
           {stage === 'scan' && setup && <form className="login-form totp-setup" onSubmit={confirm} noValidate>
@@ -86,46 +88,46 @@ export default function TeacherSecurityPage() {
               <li>
                 <span className="totp-step-number" aria-hidden="true">1</span>
                 <div>
-                  <strong>Scan this QR code</strong>
-                  <p>Open your authenticator app, tap <strong>+</strong> or <strong>Add account</strong>, then <strong>Scan a QR code</strong>.</p>
-                  <img className="totp-qr" src={setup.qrCodeDataUrl} alt="QR code to add YasmineAcademy to your authenticator app" width={208} height={208} />
+                  <strong>{t('Scan this QR code')}</strong>
+                  <p>{t('Open your authenticator app, tap')} <strong>+</strong> {t('or')} <strong>{t('Add account')}</strong>{t(', then')} <strong>{t('Scan a QR code')}</strong>.</p>
+                  <img className="totp-qr" src={setup.qrCodeDataUrl} alt={t('QR code to add YasmineAcademy to your authenticator app')} width={208} height={208} />
                   <details className="totp-manual">
-                    <summary>Can&apos;t scan the code?</summary>
-                    <p>Choose <strong>Enter a setup key</strong> in the app, select <strong>Time-based</strong>, and type:</p>
+                    <summary>{t('Can’t scan the code?')}</summary>
+                    <p>{t('Choose')} <strong>{t('Enter a setup key')}</strong> {t('in the app, select')} <strong>{t('Time-based')}</strong>{t(', and type:')}</p>
                     <code className="totp-key">{groupedSecret}</code>
-                    <p>On the phone itself? <a href={setup.otpauthUri}>Open in your authenticator app</a>.</p>
+                    <p>{t('On the phone itself?')} <a href={setup.otpauthUri}>{t('Open in your authenticator app')}</a>.</p>
                   </details>
                 </div>
               </li>
               <li>
                 <span className="totp-step-number" aria-hidden="true">2</span>
                 <div className="form-field">
-                  <label htmlFor="totp-code"><strong>Enter the 6-digit code</strong> shown in the app</label>
+                  <label htmlFor="totp-code"><strong>{t('Enter the 6-digit code')}</strong> {t('shown in the app')}</label>
                   <input id="totp-code" className="totp-code-input" inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} required placeholder="123456"
                     value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} />
                 </div>
               </li>
             </ol>
             {message && <p className="signup-feedback form-error" role="alert">{message}</p>}
-            <button className="register-button" type="submit" disabled={busy || code.length !== 6}>{busy ? 'Verifying…' : 'Turn on two-step verification'}</button>
+            <button className="register-button" type="submit" disabled={busy || code.length !== 6}>{busy ? t('Verifying…') : t('Turn on two-step verification')}</button>
           </form>}
 
           {stage === 'codes' && <>
-            <p className="signup-feedback success-message" role="status">Two-step verification is on.</p>
-            <p className="login-intro">Save these recovery codes somewhere safe (printed or in a password manager). Each one lets you sign in once if you lose your phone. They will not be shown again.</p>
+            <p className="signup-feedback success-message" role="status">{t('Two-step verification is on.')}</p>
+            <p className="login-intro">{t('Save these recovery codes somewhere safe (printed or in a password manager). Each one lets you sign in once if you lose your phone. They will not be shown again.')}</p>
             <ul className="totp-recovery-codes">
               {recoveryCodes.map((recoveryCode) => <li key={recoveryCode}>{recoveryCode}</li>)}
             </ul>
             <div className="totp-recovery-actions">
-              <button className="text-button" type="button" onClick={() => { void navigator.clipboard?.writeText(recoveryCodes.join('\n')).then(() => setCopied(true)); }}>{copied ? 'Copied ✓' : 'Copy codes'}</button>
-              <a className="text-button" download="yasmineacademy-recovery-codes.txt" href={`data:text/plain;charset=utf-8,${encodeURIComponent(`YasmineAcademy recovery codes\n\n${recoveryCodes.join('\n')}\n`)}`}>Download .txt</a>
+              <button className="text-button" type="button" onClick={() => { void navigator.clipboard?.writeText(recoveryCodes.join('\n')).then(() => setCopied(true)); }}>{copied ? t('Copied ✓') : t('Copy codes')}</button>
+              <a className="text-button" download="yasmineacademy-recovery-codes.txt" href={`data:text/plain;charset=utf-8,${encodeURIComponent(`YasmineAcademy recovery codes\n\n${recoveryCodes.join('\n')}\n`)}`}>{t('Download .txt')}</a>
             </div>
-            <a className="register-button" href="/teacher/dashboard">I saved them — go to my dashboard</a>
+            <a className="register-button" href="/teacher/dashboard">{t('I saved them — go to my dashboard')}</a>
           </>}
 
           {stage === 'done' && <>
-            <p className="login-intro">Two-step verification is already enabled for this account.</p>
-            <a className="verification-button" href="/teacher/dashboard">Go to my dashboard</a>
+            <p className="login-intro">{t('Two-step verification is already enabled for this account.')}</p>
+            <a className="verification-button" href="/teacher/dashboard">{t('Go to my dashboard')}</a>
           </>}
         </div>
       </section>

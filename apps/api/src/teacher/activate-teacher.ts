@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import * as argon2 from 'argon2';
 import { Pool } from 'pg';
 import { EmailService } from '../auth/email.service';
+import { isLeakedPassword } from '../auth/password-leaks';
 
 const verificationHours = Number(process.env.EMAIL_VERIFICATION_TTL_HOURS ?? 24);
 
@@ -34,17 +35,7 @@ function token() {
 }
 
 async function assertNotCompromised(password: string) {
-  const sha1 = createHash('sha1').update(password, 'utf8').digest('hex').toUpperCase();
-  let response: Response;
-  try {
-    response = await fetch(`https://api.pwnedpasswords.com/range/${sha1.slice(0, 5)}`, {
-      headers: { 'Add-Padding': 'true', 'User-Agent': 'YassmineAcademy-TeacherActivation' },
-      signal: AbortSignal.timeout(Number(process.env.HIBP_TIMEOUT_MS ?? 2500)),
-    });
-  } catch { throw new Error('The password safety check is temporarily unavailable.'); }
-  if (!response.ok) throw new Error('The password safety check is temporarily unavailable.');
-  const suffix = sha1.slice(5);
-  const exposed = (await response.text()).split(/\r?\n/).some((line) => line.split(':', 1)[0]?.toUpperCase() === suffix);
+  const exposed = await isLeakedPassword(password).catch(() => { throw new Error('The password safety check is temporarily unavailable.'); });
   if (exposed) throw new Error('Choose a teacher password that has not appeared in a data breach.');
 }
 
@@ -52,7 +43,7 @@ async function activateTeacher() {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.');
   const input = configuration();
   const email = new EmailService();
-  if (!email.isConfigured) throw new Error('Gmail delivery must be configured before activating the teacher.');
+  if (!email.isConfigured) throw new Error('Email delivery must be configured before activating the teacher.');
 
   const memoryCost = Number(process.env.ARGON2_MEMORY_COST ?? 65_536);
   const timeCost = Number(process.env.ARGON2_TIME_COST ?? 3);

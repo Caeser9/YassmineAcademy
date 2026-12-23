@@ -8,6 +8,7 @@ import { isMinor, LoginInput, LoginMfaInput, SessionUser, SignupInput, TotpSetup
 import { Database } from '../db/database';
 import { AuditService } from './audit.service';
 import { EmailService } from './email.service';
+import { isLeakedPassword } from './password-leaks';
 import { ACCESS_COOKIE, assertTokenConfiguration, newOpaqueToken, readCookie, sha256, signAccessToken, signMfaChallenge, verifyAccessToken, verifyMfaChallenge } from './tokens';
 import { assertTotpConfiguration, decryptSecret, encryptSecret, matchTotp, newRecoveryCodes, newTotpSecret, normalizeRecoveryCode, otpauthUri } from './totp';
 
@@ -56,23 +57,13 @@ export class AuthService {
   }
 
   private async assertNotCompromised(password: string) {
-    const sha1 = createHash('sha1').update(password, 'utf8').digest('hex').toUpperCase();
-    let compromisedPasswordRange: string;
+    let leaked: boolean;
     try {
-      const response = await fetch(`${process.env.PASSWORD_RANGE_URL?.trim() || 'https://api.pwnedpasswords.com/range'}/${sha1.slice(0, 5)}`, {
-        headers: { 'Add-Padding': 'true', 'User-Agent': 'YassmineAcademy-Signup' },
-        signal: AbortSignal.timeout(Number(process.env.HIBP_TIMEOUT_MS ?? 2500)),
-      });
-      if (!response.ok) throw new Error('HIBP_RESPONSE');
-      compromisedPasswordRange = await response.text();
+      leaked = await isLeakedPassword(password, (reason) => this.logger.warn(JSON.stringify({ event: 'password_check_failed', reason })));
     } catch {
       throw new ServiceUnavailableException({ error: { code: 'PASSWORD_CHECK_UNAVAILABLE', message: 'The password safety check is temporarily unavailable. Please try again in a moment.' } });
     }
-    const suffix = sha1.slice(5);
-    const matches = compromisedPasswordRange.split(/\r?\n/);
-    if (matches.some((line) => line.split(':', 1)[0]?.toUpperCase() === suffix)) {
-      throw new BadRequestException({ error: { code: 'COMPROMISED_PASSWORD', message: 'This password appeared in a data leak. Choose a different one.' } });
-    }
+    if (leaked) throw new BadRequestException({ error: { code: 'COMPROMISED_PASSWORD', message: 'This password appeared in a data leak. Choose a different one.' } });
   }
 
   private logFailure(stage: 'hibp_check' | 'password_hash' | 'database_write' | 'email_delivery', error: unknown) {
@@ -155,7 +146,7 @@ export class AuthService {
     if (!verification) return 'email_exists';
 
     try {
-      await this.email.sendVerificationEmail(verification.email, verification.token, EMAIL_VERIFICATION_TTL_HOURS);
+      await this.email.sendVerificationEmail(verification.email, verification.token, EMAIL_VERIFICATION_TTL_HOURS, input.locale);
     } catch (error) {
       this.logFailure('email_delivery', error);
     }
@@ -233,7 +224,7 @@ export class AuthService {
     if (!user) return false;
     await this.email.sendUpdate(user.email, 'Votre mot de passe a été changé - Yassmine Academy', user.name, [
       'Le mot de passe de votre compte vient d\'être changé, et tous vos appareils ont été déconnectés.',
-      "Si ce n'était pas vous, demandez tout de suite un nouveau lien depuis la page de connexion, « Forgot your password? ».",
+      "Si ce n'était pas vous, demandez tout de suite un nouveau lien depuis la page de connexion, « Mot de passe oublié ? ».",
     ]);
     return true;
   }

@@ -1,9 +1,14 @@
 import type { Metadata, Viewport } from 'next';
+import { LanguageProvider } from '@/lib/i18n';
+import { serverLang } from '@/lib/server-lang';
 import './globals.css';
 
-export const metadata: Metadata = { title: 'YasmineAcademy', description: 'Online English courses and school support' };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: 'YasmineAcademy', description: await serverLang() === 'fr' ? "Cours d'anglais et soutien scolaire en ligne" : 'Online English courses and school support' };
+}
 export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover' };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en"><body>{children}</body></html>;
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const lang = await serverLang();
+  return <html lang={lang}><body><LanguageProvider lang={lang}>{children}</LanguageProvider></body></html>;
 }

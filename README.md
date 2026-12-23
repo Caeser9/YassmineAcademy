@@ -41,7 +41,7 @@ Il remplace `pnpm dev` et utilise la même base, les mêmes fichiers et le même
 - Une adresse déjà enregistrée reçoit `409 EMAIL_ALREADY_REGISTERED` et le formulaire affiche l'erreur sous le champ email. Aucun second compte ni lien de vérification n'est créé.
 - La date de naissance est stockée comme `DATE`. `terms_accepted_at` et `terms_version` conservent la preuve d'acceptation ; `email_verified_at` est renseigné après validation du lien.
 - Les liens de vérification Gmail utilisent un jeton aléatoire de 256 bits, dont seul le SHA-256 est conservé. Ils expirent après 24 heures par défaut, ne servent qu'une fois et le jeton est transmis dans le fragment `#` de l'URL afin de ne pas être envoyé aux serveurs web dans la requête initiale.
-- Configurer `GMAIL_SMTP_USER`, `GMAIL_SMTP_APP_PASSWORD` et `WEB_PUBLIC_URL` dans `.env.local`. Utiliser un mot de passe d'application Google, jamais le mot de passe du compte.
+- Configurer `GMAIL_SMTP_USER`, `GMAIL_SMTP_APP_PASSWORD` et `WEB_PUBLIC_URL` dans `.env.local`. Utiliser un mot de passe d'application Google, jamais le mot de passe du compte. Pour envoyer depuis une adresse du domaine, remplir `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` et `SMTP_PASSWORD` : ils remplacent Gmail pour les e-mails du site, pas pour les alertes.
 - La connexion émet deux cookies `HttpOnly`, `SameSite=Lax` : un jeton d'accès signé (HS256) valable 15 minutes (`ya_access`), et un jeton de rafraîchissement opaque de 256 bits (`ya_refresh`, restreint à `/api/v1/auth`, seul son SHA-256 est stocké). Chaque rafraîchissement remplace le jeton ; réutiliser un jeton déjà remplacé révoque toute la session (détection de vol). Une session dure au plus 7 jours (`SESSION_TTL_HOURS`), la rotation ne la prolonge pas. La déconnexion révoque la session. En production, les cookies sont `Secure` et exigent HTTPS.
 - Côté navigateur, `apiFetch` (`apps/web/src/lib/api-fetch.ts`) rafraîchit automatiquement après un 401 ; les rafraîchissements simultanés sont sérialisés entre onglets (Web Locks).
 - Le compte enseignant exige la vérification en deux étapes (TOTP, application d'authentification). Après la première connexion, l'enseignante est dirigée vers `/teacher/security` ; tant que le TOTP n'est pas activé, seules les routes d'activation lui sont accessibles. Le secret est chiffré en AES-256-GCM (`TOTP_ENCRYPTION_KEY`), un code ne peut servir qu'une fois, et dix codes de secours à usage unique sont fournis.
@@ -168,6 +168,22 @@ Chaque liste de la plateforme a une recherche, des filtres et une pagination, av
 5. Copier l'identifiant et le secret dans `.env.local` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`), redémarrer l'API, puis connecter le compte depuis la page *Classes*.
 
 À vérifier avec le vrai compte : la création de Meet via l'API Calendar avec un compte Gmail personnel, et le fait qu'un élève non invité doit « demander à participer » (l'enseignante l'admet) — c'est le fonctionnement normal de Google Meet pour les comptes personnels.
+
+## Langues du site
+
+Le site est en **français** à la première visite ; le bouton **FR / EN** de chaque en-tête change la langue, gardée dans le cookie `lang`. Dans le code, le texte anglais est la clé : `t('Sign in')` donne « Se connecter » grâce au dictionnaire `apps/web/src/lib/fr.ts`. Pour corriger une traduction, on change seulement la partie droite de ce fichier.
+
+- `lib/i18n.tsx` : `t()` pour un texte, `lazyText()` pour les listes écrites hors d'un composant, `dateLocale()` pour les dates. `{count|séance|séances}` choisit le singulier ou le pluriel.
+- Les messages de l'API restent en anglais dans l'API et sont traduits à leur arrivée par `lib/api-fetch.ts` (`apiFetch`, `publicFetch`) ; ceux qui contiennent un nombre ou un nom ont un motif dans `frPatterns`.
+- `pnpm --filter @yassmine/web check:translations` liste les textes sans traduction. Un oubli ne casse rien : le texte s'affiche en anglais.
+- Jamais traduits : cours, devoirs, vocabulaire, noms et thèmes des services, questions du test de niveau. Les textes légaux, les notifications et les e-mails sont en français, sauf l'e-mail de vérification, écrit dans la langue choisie à l'inscription.
+- Pour ajouter une langue : un dictionnaire comme `fr.ts`, son entrée dans `i18n.tsx`, son code dans `lang.ts` et dans `supportedLocales` (`packages/shared`), son bouton dans `language-switch.tsx`.
+
+## Premiers pas, visite guidée et aide
+
+- Inscription, connexion et profil : de petites aides sous les champs (`.field-hint`). La barre des étapes est `components/onboarding-progress.tsx`.
+- Visite de l'espace élève : `dashboard/components/student-tour.tsx`, 7 étapes, chacune attachée à un lien du menu (`href`). Si ce lien change, changer aussi l'étape. Elle s'ouvre seule une fois ; `users.tour_seen_at` (migration `034`) la retient dans le compte. « Revoir la visite » est dans le menu et sur la page Aide.
+- Questions courantes : `dashboard/help/page.tsx`. À mettre à jour si une règle change (délai d'absence, crédits, paiements).
 
 ## Page d'accueil et textes légaux
 

@@ -2,8 +2,9 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import type { AvailabilitySlot } from '@yassmine/shared';
+import { lazyText, t } from '@/lib/i18n';
 
-export const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export const weekdays = lazyText(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']);
 /** The week as families read it here: Monday first. */
 const weekOrder = [1, 2, 3, 4, 5, 6, 0];
 
@@ -29,23 +30,23 @@ export function AvailabilityEditor({ value, timeZone, busy, onSave }: { value: A
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (slots.some((slot) => slot.startsAt >= slot.endsAt)) { setError('Each end time must be after its start time.'); return; }
+    if (slots.some((slot) => slot.startsAt >= slot.endsAt)) { setError(t('Each end time must be after its start time.')); return; }
     const ordered = [...slots].sort((a, b) => a.weekday - b.weekday || a.startsAt.localeCompare(b.startsAt));
-    if (ordered.some((slot, index) => index > 0 && ordered[index - 1]!.weekday === slot.weekday && ordered[index - 1]!.endsAt > slot.startsAt)) { setError('Two times overlap on the same day.'); return; }
+    if (ordered.some((slot, index) => index > 0 && ordered[index - 1]!.weekday === slot.weekday && ordered[index - 1]!.endsAt > slot.startsAt)) { setError(t('Two times overlap on the same day.')); return; }
     setError('');
     await onSave(slots);
   }
 
   return <form className="class-form" onSubmit={(event) => void save(event)}>
-    <p className="teacher-muted">Times are in the academy&apos;s time zone ({timeZone}), like the class timetables.</p>
+    <p className="teacher-muted">{t('Times are in the academy’s time zone ({timeZone}), like the class timetables.', { timeZone })}</p>
     {slots.map((slot, index) => <div className="class-form-row" key={index}>
-      <label>Day<select value={slot.weekday} onChange={(event) => change(index, { weekday: Number(event.target.value) })}>{weekOrder.map((day) => <option key={day} value={day}>{weekdays[day]}</option>)}</select></label>
-      <label>From<input type="time" required value={slot.startsAt} onChange={(event) => change(index, { startsAt: event.target.value })} /></label>
-      <label>To<input type="time" required value={slot.endsAt} onChange={(event) => change(index, { endsAt: event.target.value })} /></label>
-      <button className="text-button" type="button" onClick={() => { setError(''); setSlots((current) => current.filter((_, position) => position !== index)); }}>Remove</button>
+      <label>{t('Day')}<select value={slot.weekday} onChange={(event) => change(index, { weekday: Number(event.target.value) })}>{weekOrder.map((day) => <option key={day} value={day}>{weekdays[day]}</option>)}</select></label>
+      <label>{t('From')}<input type="time" required value={slot.startsAt} onChange={(event) => change(index, { startsAt: event.target.value })} /></label>
+      <label>{t('To')}<input type="time" required value={slot.endsAt} onChange={(event) => change(index, { endsAt: event.target.value })} /></label>
+      <button className="text-button" type="button" onClick={() => { setError(''); setSlots((current) => current.filter((_, position) => position !== index)); }}>{t('Remove')}</button>
     </div>)}
-    {slots.length < 14 ? <button className="text-button" type="button" onClick={() => setSlots((current) => [...current, { weekday: weekOrder[current.length % 7]!, startsAt: '17:00', endsAt: '20:00' }])}>+ Add a free time</button> : null}
+    {slots.length < 14 ? <button className="text-button" type="button" onClick={() => setSlots((current) => [...current, { weekday: weekOrder[current.length % 7]!, startsAt: '17:00', endsAt: '20:00' }])}>{t('+ Add a free time')}</button> : null}
     {error ? <p className="field-error" role="alert">{error}</p> : null}
-    <div><button className="register-button compact" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save my times'}</button></div>
+    <div><button className="register-button compact" type="submit" disabled={busy}>{busy ? t('Saving…') : t('Save my times')}</button></div>
   </form>;
 }

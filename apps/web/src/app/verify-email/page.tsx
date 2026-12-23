@@ -3,12 +3,15 @@
 import Image from 'next/image';
 import { useEffect, useRef, useState } from 'react';
 import type { ApiError, VerifyEmailResponse } from '@yassmine/shared';
+import { LanguageSwitch } from '@/app/components/language-switch';
+import { publicFetch } from '@/lib/api-fetch';
+import { t } from '@/lib/i18n';
 
 type VerificationState = 'checking' | 'verified' | 'invalid' | 'unavailable';
 
 export default function VerifyEmailPage() {
   const [state, setState] = useState<VerificationState>('checking');
-  const [message, setMessage] = useState('Verifying your email address…');
+  const [message, setMessage] = useState(t('Verifying your email address…'));
   const submitted = useRef(false);
 
   useEffect(() => {
@@ -20,12 +23,12 @@ export default function VerifyEmailPage() {
 
     if (!token) {
       setState('invalid');
-      setMessage('This verification link is invalid or has expired.');
+      setMessage(t('This verification link is invalid or has expired.'));
       return;
     }
 
     const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
-    void fetch(`${apiBaseUrl}/v1/auth/verify-email`, {
+    void publicFetch(`${apiBaseUrl}/v1/auth/verify-email`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'omit',
@@ -35,7 +38,7 @@ export default function VerifyEmailPage() {
         const payload: unknown = await response.json().catch(() => null);
         if (!response.ok) {
           const apiError = payload as ApiError | null;
-          throw new Error(apiError?.error?.message ?? 'Verification is temporarily unavailable.');
+          throw new Error(apiError?.error?.message ?? t('Verification is temporarily unavailable.'));
         }
         return payload as VerifyEmailResponse;
       })
@@ -45,38 +48,38 @@ export default function VerifyEmailPage() {
       })
       .catch((error: unknown) => {
         setState('unavailable');
-        setMessage(error instanceof Error ? error.message : 'Verification is temporarily unavailable.');
+        setMessage(error instanceof Error ? error.message : t('Verification is temporarily unavailable.'));
       });
   }, []);
 
   const isVerified = state === 'verified';
   const isChecking = state === 'checking';
   const title = isChecking
-    ? 'Verifying your email'
+    ? t('Verifying your email')
     : isVerified
-      ? 'Your email is verified'
+      ? t('Your email is verified')
       : state === 'unavailable'
-        ? 'Verification is unavailable'
-        : 'This link cannot be used';
+        ? t('Verification is unavailable')
+        : t('This link cannot be used');
   const description = isChecking
-    ? 'Please wait while we securely confirm your email address.'
+    ? t('Please wait while we securely confirm your email address.')
     : isVerified
-      ? 'Your Yassmine Academy account is ready to use.'
+      ? t('Your Yassmine Academy account is ready to use.')
       : state === 'unavailable'
-        ? 'Please try again in a moment. Your account remains protected.'
-        : 'The verification link may have expired or already been used.';
+        ? t('Please try again in a moment. Your account remains protected.')
+        : t('The verification link may have expired or already been used.');
 
   return (
     <main className="verification-page">
       <header className="signup-header">
-        <a className="brand" href="/" aria-label="YasmineAcademy home">
+        <a className="brand" href="/" aria-label={t('YasmineAcademy home')}>
           <Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority />
-        </a>
+        </a><LanguageSwitch />
       </header>
       <section className="verification-layout" aria-labelledby="verify-email-title">
         <div className="verification-card" data-state={state}>
           <span className="verification-icon" aria-hidden="true">{isChecking ? '' : isVerified ? '✓' : '!'}</span>
-          <p className="verification-eyebrow">Yassmine Academy</p>
+          <p className="verification-eyebrow">{t('Yassmine Academy')}</p>
           <h1 id="verify-email-title">{title}</h1>
           <p className="verification-description">{description}</p>
           <p className={`verification-message ${isVerified ? 'success-message' : isChecking ? '' : 'form-error'}`} role="status" aria-live="polite">
@@ -84,7 +87,7 @@ export default function VerifyEmailPage() {
           </p>
           {!isChecking && (
             <a className="verification-button" href={isVerified ? '/' : '/signup'}>
-              {isVerified ? 'Continue to Yassmine Academy' : 'Return to registration'}
+              {isVerified ? t('Continue to Yassmine Academy') : t('Return to registration')}
             </a>
           )}
         </div>

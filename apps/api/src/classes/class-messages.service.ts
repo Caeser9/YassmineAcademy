@@ -124,7 +124,7 @@ export class ClassMessagesService {
       if (left > 1 || left < -1) return;
       const label = await this.creditLabel(pocket);
       const line = left === 1 ? 'Il vous reste 1 séance.' : left === 0 ? "Vous n'avez plus de séance d'avance : réglez la suite pour pouvoir rejoindre la prochaine séance." : 'Votre dernière séance reste à régler.';
-      await this.tellStudents([studentId], `Crédits : ${label}`.slice(0, 160), [line, 'Pour ajouter des séances, ouvrez la page « Payments » de votre espace.'], `${webUrl()}/dashboard/payments`);
+      await this.tellStudents([studentId], `Crédits : ${label}`.slice(0, 160), [line, 'Pour ajouter des séances, ouvrez la page « Paiements » de votre espace.'], `${webUrl()}/dashboard/payments`);
     });
   }
 
@@ -169,8 +169,8 @@ export class ClassMessagesService {
       await this.tellStudents([studentId], title, [
         `Votre séance ${kind === 'hour' ? "commence dans moins d'une heure" : `a lieu ${when}`} : ${full(row.starts_at)} (heure de ${row.time_zone.split('/').pop()!.replace(/_/g, ' ')}).`,
         ...(row.without_credit
-          ? ["Vous n'avez plus de séance d'avance : sans paiement confirmé, vous ne pourrez pas la rejoindre.", 'Déclarez votre paiement dans votre espace, page « Payments », ou contactez votre professeur.']
-          : [`Le bouton « Join lesson » s'active ${LESSON_JOIN_LEAD_MINUTES} minutes avant le début, dans votre espace.`]),
+          ? ["Vous n'avez plus de séance d'avance : sans paiement confirmé, vous ne pourrez pas la rejoindre.", 'Déclarez votre paiement dans votre espace, page « Paiements », ou contactez votre professeur.']
+          : [`Le bouton « Rejoindre la séance » s'active ${LESSON_JOIN_LEAD_MINUTES} minutes avant le début, dans votre espace.`]),
         ...(kind === 'day' && row.can_be_free && row.free_until > new Date()
           ? [`Si vous ne pouvez pas venir, annoncez votre absence avant le ${full(row.free_until)} : la séance ne sera pas comptée.`] : []),
       ], `${webUrl()}/dashboard/${row.without_credit ? 'payments' : `lessons/${lessonId}`}`, lessonId);
@@ -194,7 +194,7 @@ export class ClassMessagesService {
       const title = rows.length === 1 ? `Rappel : devoir à finir ${when} (${rows[0]!.title})` : `Rappel : ${rows.length} devoirs à finir ${when}`;
       await this.tellStudents([studentId], title.slice(0, 160), [
         ...rows.map((row) => `« ${row.title} »${row.class_name ? `, ${row.class_name}` : ''} : à finir au plus tard ${date(row.due)}.`),
-        'Quand c\'est fait, confirmez-le dans votre espace, page « Homework », avec le bouton « Mark as completed ».',
+        'Quand c\'est fait, confirmez-le dans votre espace, page « Devoirs », avec le bouton « Marquer comme terminé ».',
       ], `${webUrl()}/dashboard/homework`);
     });
   }
@@ -223,7 +223,7 @@ export class ClassMessagesService {
       const lesson = studentIds.length ? await this.lessonText(lessonId) : null;
       if (lesson) await this.tellStudents(studentIds, `Paiement nécessaire : ${lesson.name}`.slice(0, 160), [
         `La séance du ${lesson.when} commence, mais vous n'avez plus de séance d'avance : vous ne pouvez pas la rejoindre pour le moment.`,
-        'Déclarez votre paiement dans votre espace, page « Payments », ou contactez votre professeur.',
+        'Déclarez votre paiement dans votre espace, page « Paiements », ou contactez votre professeur.',
       ], `${webUrl()}/dashboard/payments`);
     });
   }

@@ -3,6 +3,9 @@
 import Image from 'next/image';
 import { FormEvent, useRef, useState } from 'react';
 import { loginSchema, type ApiError, type LoginResponse } from '@yassmine/shared';
+import { LanguageSwitch } from '@/app/components/language-switch';
+import { publicFetch } from '@/lib/api-fetch';
+import { t } from '@/lib/i18n';
 
 type LoginField = 'email' | 'password';
 
@@ -34,14 +37,14 @@ export default function LoginPage() {
     if (submissionInProgress.current) return;
     const value = mfaCode.trim();
     if (useRecoveryCode ? value.length < 12 : !/^\d{6}$/.test(value)) {
-      setMessage(useRecoveryCode ? 'Enter one of your recovery codes.' : 'Enter the 6-digit code from your authenticator app.');
+      setMessage(useRecoveryCode ? t('Enter one of your recovery codes.') : t('Enter the 6-digit code from your authenticator app.'));
       return;
     }
     setMessage('');
     submissionInProgress.current = true;
     setIsSubmitting(true);
     try {
-      const response = await fetch(`${apiBaseUrl}/v1/auth/login/mfa`, {
+      const response = await publicFetch(`${apiBaseUrl}/v1/auth/login/mfa`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -50,13 +53,13 @@ export default function LoginPage() {
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         setMfaCode('');
-        setMessage((payload as ApiError | null)?.error?.message ?? 'We could not verify this code. Please try again.');
+        setMessage((payload as ApiError | null)?.error?.message ?? t('We could not verify this code. Please try again.'));
         return;
       }
       setMfaCode('');
       signedIn(payload as LoginResponse);
     } catch {
-      setMessage('The service is temporarily unavailable. Please try again.');
+      setMessage(t('The service is temporarily unavailable. Please try again.'));
     } finally {
       submissionInProgress.current = false;
       setIsSubmitting(false);
@@ -74,10 +77,10 @@ export default function LoginPage() {
       const next: Partial<Record<LoginField, string>> = {};
       for (const issue of parsed.error.issues) {
         const key = issue.path[0] as LoginField | undefined;
-        if (key && !next[key]) next[key] = issue.message;
+        if (key && !next[key]) next[key] = t(issue.message);
       }
       setErrors(next);
-      setMessage('Please correct the highlighted fields and try again.');
+      setMessage(t('Please correct the highlighted fields and try again.'));
       return;
     }
 
@@ -85,7 +88,7 @@ export default function LoginPage() {
     submissionInProgress.current = true;
     setIsSubmitting(true);
     try {
-      const response = await fetch(`${apiBaseUrl}/v1/auth/login`, {
+      const response = await publicFetch(`${apiBaseUrl}/v1/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -101,7 +104,7 @@ export default function LoginPage() {
           }
           setErrors(next);
         }
-        setMessage(apiError?.error?.message ?? 'We could not sign you in. Please try again.');
+        setMessage(apiError?.error?.message ?? t('We could not sign you in. Please try again.'));
         return;
       }
       const result = payload as LoginResponse | null;
@@ -112,7 +115,7 @@ export default function LoginPage() {
       }
       signedIn(result);
     } catch {
-      setMessage('The service is temporarily unavailable. Please try again.');
+      setMessage(t('The service is temporarily unavailable. Please try again.'));
     } finally {
       submissionInProgress.current = false;
       setIsSubmitting(false);
@@ -122,43 +125,43 @@ export default function LoginPage() {
   return (
     <main className="login-page">
       <header className="signup-header">
-        <a className="brand" href="/" aria-label="YasmineAcademy home">
+        <a className="brand" href="/" aria-label={t('YasmineAcademy home')}>
           <Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority />
-        </a>
+        </a><LanguageSwitch />
       </header>
       <section className="login-layout" aria-labelledby="login-title">
         <div className="login-card">
-          <p className="home-eyebrow">Welcome back</p>
-          <h1 id="login-title">Sign in to your account</h1>
-          <p className="login-intro">Continue your English learning journey.</p>
+          <p className="home-eyebrow">{t('Welcome back')}</p>
+          <h1 id="login-title">{t('Sign in to your account')}</h1>
+          <p className="login-intro">{mfaStep || successMessage ? t('Continue your English learning journey.') : t('First time here? Confirm your address first, with the link received by email.')}</p>
           {successMessage ? (
             <div className="login-success" role="status">
               <p className="signup-feedback success-message">{successMessage}</p>
-              <a className="verification-button" href="/">Continue to YasmineAcademy</a>
+              <a className="verification-button" href="/">{t('Continue to YasmineAcademy')}</a>
             </div>
           ) : mfaStep ? (
             <form className="login-form" onSubmit={submitMfa} noValidate>
               <div className="form-field">
-                <label htmlFor="login-mfa-code">{useRecoveryCode ? 'Recovery code' : 'Authentication code'}</label>
+                <label htmlFor="login-mfa-code">{useRecoveryCode ? t('Recovery code') : t('Authentication code')}</label>
                 <input
                   id="login-mfa-code" name="code" required autoFocus
                   inputMode={useRecoveryCode ? 'text' : 'numeric'} autoComplete="one-time-code" maxLength={useRecoveryCode ? 20 : 6}
                   value={mfaCode} onChange={(event) => setMfaCode(event.target.value)}
                 />
-                <p className="login-intro">{useRecoveryCode ? 'Each recovery code works only once.' : 'Open your authenticator app and enter the current 6-digit code.'}</p>
+                <p className="login-intro">{useRecoveryCode ? t('Each recovery code works only once.') : t('Open your authenticator app and enter the current 6-digit code.')}</p>
               </div>
               {message && <p className="signup-feedback form-error" role="alert">{message}</p>}
-              <button className="register-button" type="submit" disabled={isSubmitting}>{isSubmitting ? 'Verifying…' : 'Verify'}</button>
+              <button className="register-button" type="submit" disabled={isSubmitting}>{isSubmitting ? t('Verifying…') : t('Verify')}</button>
               <p className="login-help">
                 <button className="show-password" type="button" onClick={() => { setUseRecoveryCode((current) => !current); setMfaCode(''); setMessage(''); }}>
-                  {useRecoveryCode ? 'Use the authenticator app instead' : 'Lost your phone? Use a recovery code'}
+                  {useRecoveryCode ? t('Use the authenticator app instead') : t('Lost your phone? Use a recovery code')}
                 </button>
               </p>
             </form>
           ) : (
             <form className="login-form" onSubmit={submit} noValidate>
               <div className="form-field">
-                <label htmlFor="login-email">Email address</label>
+                <label htmlFor="login-email">{t('Email address')}</label>
                 <input
                   id="login-email" name="email" type="email" autoComplete="email" required maxLength={254}
                   value={email} onChange={(event) => { setEmail(event.target.value); setErrors((current) => ({ ...current, email: undefined })); }}
@@ -167,7 +170,7 @@ export default function LoginPage() {
                 {errors.email && <p className="field-error" id="login-email-error">{errors.email}</p>}
               </div>
               <div className="form-field">
-                <label htmlFor="login-password">Password</label>
+                <label htmlFor="login-password">{t('Password')}</label>
                 <div className="password-control">
                   <input
                     id="login-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" required maxLength={128}
@@ -175,17 +178,17 @@ export default function LoginPage() {
                     aria-invalid={Boolean(errors.password)} aria-describedby={errors.password ? 'login-password-error' : undefined}
                   />
                   <button className="show-password" type="button" aria-pressed={showPassword} onClick={() => setShowPassword((current) => !current)}>
-                    {showPassword ? 'Hide' : 'Show'}
+                    {showPassword ? t('Hide') : t('Show')}
                   </button>
                 </div>
                 {errors.password && <p className="field-error" id="login-password-error">{errors.password}</p>}
               </div>
               {message && <p className="signup-feedback form-error" role="alert">{message}</p>}
-              <button className="register-button" type="submit" disabled={isSubmitting}>{isSubmitting ? 'Signing in…' : 'Sign in'}</button>
+              <button className="register-button" type="submit" disabled={isSubmitting}>{isSubmitting ? t('Signing in…') : t('Sign in')}</button>
             </form>
           )}
-          <p className="login-help"><a href="/forgot-password">Forgot your password?</a></p>
-          <p className="go-back">New to YasmineAcademy? <a href="/signup">Create an account</a>.</p>
+          <p className="login-help"><a href="/forgot-password">{t('Forgot your password?')}</a></p>
+          <p className="go-back">{t('New to YasmineAcademy?')} <a href="/signup">{t('Create an account')}</a>.</p>
         </div>
       </section>
     </main>

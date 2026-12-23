@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api-fetch';
 import { useCallback, useState } from 'react';
 import type { ApiError, GoogleConnectionStatus, LessonDetailResponse, StartMeetResponse } from '@yassmine/shared';
 import { JoinLessonButton } from '../../../components/join-lesson-button';
+import { dateLocale, t } from '@/lib/i18n';
 
 type StartableLesson = Pick<LessonDetailResponse, 'id' | 'startsAt' | 'endsAt' | 'status' | 'videoUrl' | 'studentsNotifiedAt' | 'classId'>;
 
@@ -40,31 +41,31 @@ export function StartLessonPanel({ lesson, google, apiBaseUrl, timeZone, compact
     try {
       const response = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/start-meet`, { method: 'POST' });
       const payload: unknown = await response.json().catch(() => null);
-      if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? 'The lesson could not be started.');
+      if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? t('The lesson could not be started.'));
       const result = payload as StartMeetResponse;
       if (tab) { tab.opener = null; tab.location.href = result.meetUrl; } else window.open(result.meetUrl, '_blank', 'noopener,noreferrer');
       onChange({ videoUrl: result.meetUrl, studentsNotifiedAt: result.notifiedAt });
-      onMessage(!result.notified ? 'Meeting reopened. Your students were already notified, so nothing was sent again.'
-        : `${result.emailSent ? 'Lesson started: your students were notified by email and on their dashboard.' : 'Lesson started.'}${result.withoutCredit ? ` ${result.withoutCredit} student${result.withoutCredit > 1 ? 's have' : ' has'} no credit left and did not get the link. You can let them in from the session page.` : ''}`);
+      onMessage(!result.notified ? t('Meeting reopened. Your students were already notified, so nothing was sent again.')
+        : `${result.emailSent ? t('Lesson started: your students were notified by email and on their dashboard.') : t('Lesson started.')}${result.withoutCredit ? t(' {withoutCredit} student{v1} no credit left and did not get the link. You can let them in from the session page.', { withoutCredit: result.withoutCredit, v1: result.withoutCredit > 1 ? 's have' : ' has' }) : ''}`);
     } catch (error) {
       tab?.close();
-      onMessage(error instanceof Error ? error.message : 'The lesson could not be started.');
+      onMessage(error instanceof Error ? error.message : t('The lesson could not be started.'));
     } finally {
       setBusy(false);
     }
   }
 
   async function resend() {
-    if (!window.confirm('Send the notification and email to your students again?')) return;
+    if (!window.confirm(t('Send the notification and email to your students again?'))) return;
     setBusy(true);
     try {
       const response = await apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}/resend-notification`, { method: 'POST' });
       const payload: unknown = await response.json().catch(() => null);
-      if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? 'The notification could not be sent.');
+      if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? t('The notification could not be sent.'));
       onChange({ studentsNotifiedAt: (payload as StartMeetResponse).notifiedAt });
-      onMessage('Your students were notified again.');
+      onMessage(t('Your students were notified again.'));
     } catch (error) {
-      onMessage(error instanceof Error ? error.message : 'The notification could not be sent.');
+      onMessage(error instanceof Error ? error.message : t('The notification could not be sent.'));
     } finally {
       setBusy(false);
     }
@@ -77,13 +78,13 @@ export function StartLessonPanel({ lesson, google, apiBaseUrl, timeZone, compact
     <JoinLessonButton startsAt={lesson.startsAt} endsAt={lesson.endsAt} status={lesson.status} url={lesson.videoUrl} timeZone={timeZone} compact={compact}
       onWindowOpen={google?.connected && google.creationMode === 'automatic' ? refreshLink : undefined}
       onStart={() => void start()} starting={busy} startBlocked={blocked}
-      missingLinkHint={blocked ? <>This lesson has no meeting link yet. {lesson.classId
-        ? <a href={`/teacher/dashboard/classes/${lesson.classId}#settings`}>Add a fixed link to the class</a>
-        : <a href={`/teacher/dashboard/lessons/${lesson.id}`}>Add a link to the lesson</a>}{google?.configured ? <>, or <a href="/teacher/dashboard/classes">connect your Google account</a></> : null}, then come back here.</> : undefined} />
+      missingLinkHint={blocked ? <>{t('This lesson has no meeting link yet.')} {lesson.classId
+        ? <a href={`/teacher/dashboard/classes/${lesson.classId}#settings`}>{t('Add a fixed link to the class')}</a>
+        : <a href={`/teacher/dashboard/lessons/${lesson.id}`}>{t('Add a link to the lesson')}</a>}{google?.configured ? <>{t(', or')} <a href="/teacher/dashboard/classes">{t('connect your Google account')}</a></> : null}{t(', then come back here.')}</> : undefined} />
     {lesson.studentsNotifiedAt && running
       ? <p className="meet-notified" role="status">
-          <span aria-hidden="true">✓</span> Students notified at {new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(new Date(lesson.studentsNotifiedAt))}. Clicking Start lesson again only reopens the meeting.
-          {' '}<button className="link-button" type="button" disabled={busy} onClick={() => void resend()}>Resend notification</button>
+          <span aria-hidden="true">✓</span> {t('Students notified at')} {new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(new Date(lesson.studentsNotifiedAt))}{t('. Clicking Start lesson again only reopens the meeting.')}
+          {' '}<button className="link-button" type="button" disabled={busy} onClick={() => void resend()}>{t('Resend notification')}</button>
         </p>
       : null}
   </>;

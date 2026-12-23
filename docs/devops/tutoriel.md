@@ -553,7 +553,7 @@ Ces retours concernent le code, pas la base. Si la version récente a modifié l
 |---|---|
 | Le site ne répond plus | `docker compose ps`, puis `docker compose up -d` |
 | Comprendre une erreur | `docker compose logs --tail 100 api` (ou `web`, `db`, `caddy`) |
-| Les e-mails ne partent pas | `docker compose logs api \| grep gmail`. Vérifie le mot de passe d'application, sinon essaie `GMAIL_SMTP_PORT=587` |
+| Les e-mails ne partent pas | `docker compose logs api \| grep email_delivery_failed`. Vérifie le mot de passe d'application, sinon essaie `GMAIL_SMTP_PORT=587` |
 | J'ai modifié `.env` | `docker compose up -d`, puis `./monitoring/start.sh` |
 | Disque plein | `df -h`, puis `docker system df`. `docker image prune -a` seulement si le serveur ne sert qu'à YassmineAcademy |
 | Données perdues ou abîmées | `./restore.sh` : il demande confirmation et garde l'ancienne base |

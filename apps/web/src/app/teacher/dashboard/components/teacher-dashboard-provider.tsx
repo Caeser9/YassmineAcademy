@@ -8,19 +8,20 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { DashboardFrame } from '../../../components/dashboard-frame';
 import type { ApiError, NotificationsResponse, TeacherDashboardResponse } from '@yassmine/shared';
 import { LoadingState } from '../../../components/page-loader';
+import { dateLocale, t } from '@/lib/i18n';
 
 type TeacherContextValue = { dashboard: TeacherDashboardResponse; apiBaseUrl: string; viewerTimeZone: string; unreadNotifications: number; setUnreadNotifications: (count: number) => void; setPendingPayments: (count: number) => void };
 const TeacherDashboardContext = createContext<TeacherContextValue | null>(null);
 
 function TeacherSidebar({ dashboard, unread }: { dashboard: TeacherDashboardResponse; unread: number }) {
   const pathname = usePathname();
-  const links = [['Overview', '/teacher/dashboard'], ['Notifications', '/teacher/dashboard/notifications'], ['Classes', '/teacher/dashboard/classes'], ['Services', '/teacher/dashboard/services'], ['Students', '/teacher/dashboard/students'], ['Credits', '/teacher/dashboard/credits'], ['Payments', '/teacher/dashboard/payments'], ['Lessons', '/teacher/dashboard/lessons'], ['Availability', '/teacher/dashboard/availability']];
-  return <aside className="teacher-sidebar" aria-label="Teacher navigation"><a className="dashboard-brand" href="/" aria-label="YasmineAcademy home"><Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority /></a><div className="teacher-account"><span aria-hidden="true">{dashboard.teacherName.charAt(0).toUpperCase()}</span><div><strong>{dashboard.teacherName}</strong><small>Teacher account</small></div></div><nav className="dashboard-menu">{links.map(([label, href]) => <a href={href} key={href} aria-current={pathname === href || (href !== '/teacher/dashboard' && pathname.startsWith(`${href}/`)) ? 'page' : undefined}>{label}{href.endsWith('/classes') && dashboard.pendingRequests ? <span className="dashboard-badge" aria-label={`${dashboard.pendingRequests} requests to answer`}>{dashboard.pendingRequests}</span> : null}{href.endsWith('/payments') && dashboard.pendingPayments ? <span className="dashboard-badge" aria-label={`${dashboard.pendingPayments} payments to confirm`}>{dashboard.pendingPayments}</span> : null}{href.endsWith('/notifications') && unread ? <span className="dashboard-badge" aria-label={`${unread} unread`}>{unread}</span> : null}</a>)}</nav><div className="dashboard-sidebar-footer"><a href="/">Back to home</a></div></aside>;
+  const links = [[t('Overview'), '/teacher/dashboard'], [t('Notifications'), '/teacher/dashboard/notifications'], [t('Classes'), '/teacher/dashboard/classes'], [t('Services'), '/teacher/dashboard/services'], [t('Students'), '/teacher/dashboard/students'], [t('Credits'), '/teacher/dashboard/credits'], [t('Payments'), '/teacher/dashboard/payments'], [t('Lessons'), '/teacher/dashboard/lessons'], [t('Availability'), '/teacher/dashboard/availability']];
+  return <aside className="teacher-sidebar" aria-label={t('Teacher navigation')}><a className="dashboard-brand" href="/" aria-label={t('YasmineAcademy home')}><Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority /></a><div className="teacher-account"><span aria-hidden="true">{dashboard.teacherName.charAt(0).toUpperCase()}</span><div><strong>{dashboard.teacherName}</strong><small>{t('Teacher account')}</small></div></div><nav className="dashboard-menu">{links.map(([label, href]) => <a href={href} key={href} aria-current={pathname === href || (href !== '/teacher/dashboard' && pathname.startsWith(`${href}/`)) ? 'page' : undefined}>{label}{href.endsWith('/classes') && dashboard.pendingRequests ? <span className="dashboard-badge" aria-label={t('{pendingRequests} requests to answer', { pendingRequests: dashboard.pendingRequests })}>{dashboard.pendingRequests}</span> : null}{href.endsWith('/payments') && dashboard.pendingPayments ? <span className="dashboard-badge" aria-label={t('{pendingPayments} payments to confirm', { pendingPayments: dashboard.pendingPayments })}>{dashboard.pendingPayments}</span> : null}{href.endsWith('/notifications') && unread ? <span className="dashboard-badge" aria-label={t('{unread} unread', { unread })}>{unread}</span> : null}</a>)}</nav><div className="dashboard-sidebar-footer"><a href="/">{t('Back to home')}</a></div></aside>;
 }
 
 export function TeacherDashboardProvider({ children }: { children: ReactNode }) {
   const [dashboard, setDashboard] = useState<TeacherDashboardResponse | null>(null);
-  const [message, setMessage] = useState('Loading your teacher dashboard…');
+  const [message, setMessage] = useState(t('Loading your teacher dashboard…'));
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const setPendingPayments = useCallback((count: number) => setDashboard((current) => current && current.pendingPayments !== count ? { ...current, pendingPayments: count } : current), []);
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? '/api';
@@ -31,11 +32,11 @@ export function TeacherDashboardProvider({ children }: { children: ReactNode }) 
         const payload: unknown = await response.json().catch(() => null);
         if (response.status === 401) { window.location.replace('/login'); return null; }
         if (response.status === 403 && (payload as ApiError | null)?.error?.code === 'MFA_ENROLLMENT_REQUIRED') { window.location.replace('/teacher/security'); return null; }
-        if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? 'Your teacher dashboard is temporarily unavailable.');
+        if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? t('Your teacher dashboard is temporarily unavailable.'));
         return payload as TeacherDashboardResponse;
       })
       .then((result) => { if (result) { setDashboard(result); setUnreadNotifications(result.unreadNotifications); } })
-      .catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Your teacher dashboard is temporarily unavailable.'));
+      .catch((error: unknown) => setMessage(error instanceof Error ? error.message : t('Your teacher dashboard is temporarily unavailable.')));
   }, [apiBaseUrl]);
   // New requests appear in the menu without reloading the page.
   const ready = Boolean(dashboard);
@@ -60,7 +61,7 @@ export function useTeacherDashboard() {
 }
 
 export function formatTeacherDate(value: string, timeZone: string) {
-  return new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(new Date(value));
+  return new Intl.DateTimeFormat(dateLocale(), { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(new Date(value));
 }
 
 export function studentName(student: { displayName: string | null; firstName: string | null; lastName: string | null; email: string }) {

@@ -7,38 +7,43 @@ import { usePathname } from 'next/navigation';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { DashboardFrame } from '../../components/dashboard-frame';
 import type { ApiError, OnboardingStatusResponse, StudentDashboardResponse } from '@yassmine/shared';
+import { levelLabels } from '../../components/track-fields';
 import { LoadingState } from '../../components/page-loader';
+import { StudentTour } from './student-tour';
+import { dateLocale, t } from '@/lib/i18n';
 
 type DashboardContextValue = {
   dashboard: StudentDashboardResponse;
   setDashboard: (update: (current: StudentDashboardResponse) => StudentDashboardResponse) => void;
   viewerTimeZone: string;
   apiBaseUrl: string;
+  startTour: () => void;
 };
 
 const DashboardContext = createContext<DashboardContextValue | null>(null);
 
 function fallbackName(email: string) {
-  return email.split('@')[0]?.replace(/[._-]+/g, ' ') || 'Student';
+  return email.split('@')[0]?.replace(/[._-]+/g, ' ') || t('Student');
 }
 
-function DashboardSidebar({ dashboard, apiBaseUrl }: Pick<DashboardContextValue, 'dashboard' | 'apiBaseUrl'>) {
+function DashboardSidebar({ dashboard, apiBaseUrl, startTour }: Pick<DashboardContextValue, 'dashboard' | 'apiBaseUrl' | 'startTour'>) {
   const pathname = usePathname();
   const profile = dashboard.profile;
   const displayName = profile.displayName ?? fallbackName(profile.email);
-  const firstName = displayName.trim().split(/\s+/)[0] || 'Student';
+  const firstName = displayName.trim().split(/\s+/)[0] || t('Student');
   const navigation: Array<[string, string, number | undefined]> = [
-    ['Overview', '/dashboard', undefined],
-    ['Notifications', '/dashboard/notifications', dashboard.unreadNotificationsCount],
-    ['My course', '/dashboard/course', undefined],
-    ['Find a group', '/dashboard/groups', undefined],
-    ['My lessons', '/dashboard/lessons', undefined],
-    ['My credits', '/dashboard/credits', undefined],
-    ['Payments', '/dashboard/payments', undefined],
-    ['Homework', '/dashboard/homework', undefined],
-    ['Vocabulary', '/dashboard/vocabulary', undefined],
-    ['Lesson notes', '/dashboard/notes', undefined],
-    ['My profile', '/dashboard/profile', undefined],
+    [t('Overview'), '/dashboard', undefined],
+    [t('Notifications'), '/dashboard/notifications', dashboard.unreadNotificationsCount],
+    [t('My course'), '/dashboard/course', undefined],
+    [t('Find a group'), '/dashboard/groups', undefined],
+    [t('My lessons'), '/dashboard/lessons', undefined],
+    [t('My credits'), '/dashboard/credits', undefined],
+    [t('Payments'), '/dashboard/payments', undefined],
+    [t('Homework'), '/dashboard/homework', undefined],
+    [t('Vocabulary'), '/dashboard/vocabulary', undefined],
+    [t('Lesson notes'), '/dashboard/notes', undefined],
+    [t('My profile'), '/dashboard/profile', undefined],
+    [t('Help'), '/dashboard/help', undefined],
   ];
 
   async function logout() {
@@ -46,8 +51,8 @@ function DashboardSidebar({ dashboard, apiBaseUrl }: Pick<DashboardContextValue,
   }
 
   return (
-    <aside className="dashboard-sidebar" aria-label="Student navigation">
-      <a className="dashboard-brand" href="/" aria-label="YasmineAcademy home"><Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority /></a>
+    <aside className="dashboard-sidebar" aria-label={t('Student navigation')}>
+      <a className="dashboard-brand" href="/" aria-label={t('YasmineAcademy home')}><Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority /></a>
       <div className="dashboard-account"><span className="dashboard-avatar" aria-hidden="true">{profile.avatarPath ? <img src={`${apiBaseUrl}${profile.avatarPath}`} alt="" /> : firstName.charAt(0).toUpperCase()}</span><div><strong>{displayName}</strong><small>{profile.email}</small></div></div>
       <nav className="dashboard-menu">
         {navigation.map(([label, href, count]) => (
@@ -57,14 +62,16 @@ function DashboardSidebar({ dashboard, apiBaseUrl }: Pick<DashboardContextValue,
           </a>
         ))}
       </nav>
-      <div className="dashboard-sidebar-footer"><a href="/">Back to home</a><button type="button" onClick={() => void logout()}>Sign out</button></div>
+      <div className="dashboard-sidebar-footer"><button type="button" onClick={startTour}>{t('See the tour again')}</button><a href="/">{t('Back to home')}</a><button type="button" onClick={() => void logout()}>{t('Sign out')}</button></div>
     </aside>
   );
 }
 
 export function StudentDashboardProvider({ children }: { children: ReactNode }) {
   const [dashboard, setDashboard] = useState<StudentDashboardResponse | null>(null);
-  const [message, setMessage] = useState('Loading your dashboard…');
+  const [message, setMessage] = useState(t('Loading your dashboard…'));
+  const [touring, setTouring] = useState(false);
+  const pathname = usePathname();
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
   const viewerTimeZone = (() => {
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
@@ -78,7 +85,7 @@ export function StudentDashboardProvider({ children }: { children: ReactNode }) 
           window.location.replace('/login');
           return null;
         }
-        if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? 'Your dashboard is temporarily unavailable.');
+        if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? t('Your dashboard is temporarily unavailable.'));
         return payload as OnboardingStatusResponse;
       })
       .then(async (status) => {
@@ -86,11 +93,16 @@ export function StudentDashboardProvider({ children }: { children: ReactNode }) 
         if (status.nextPath !== '/dashboard') { window.location.replace(status.nextPath); return null; }
         const response = await apiFetch(`${apiBaseUrl}/v1/dashboard/student`, { credentials: 'include' });
         const payload: unknown = await response.json().catch(() => null);
-        if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? 'Your dashboard is temporarily unavailable.');
+        if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? t('Your dashboard is temporarily unavailable.'));
         return payload as StudentDashboardResponse;
       })
-      .then((result) => { if (result) setDashboard(result); })
-      .catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Your dashboard is temporarily unavailable.'));
+      .then((result) => {
+        if (!result) return;
+        setDashboard(result);
+        // The first visit starts with the tour, on the first page only.
+        if (!result.tourSeen && pathname === '/dashboard') setTouring(true);
+      })
+      .catch((error: unknown) => setMessage(error instanceof Error ? error.message : t('Your dashboard is temporarily unavailable.')));
   }, []);
 
   if (!dashboard) return <main className="dashboard-page dashboard-loading"><LoadingState message={message} fullScreen /></main>;
@@ -99,7 +111,19 @@ export function StudentDashboardProvider({ children }: { children: ReactNode }) 
     setDashboard((current) => current ? update(current) : current);
   };
 
-  return <DashboardContext.Provider value={{ dashboard, setDashboard: updateDashboard, viewerTimeZone, apiBaseUrl }}><DashboardFrame className="student-dashboard" sidebar={<DashboardSidebar dashboard={dashboard} apiBaseUrl={apiBaseUrl} />}>{children}</DashboardFrame></DashboardContext.Provider>;
+  const startTour = () => setTouring(true);
+  const closeTour = () => {
+    setTouring(false);
+    if (dashboard.tourSeen) return;
+    updateDashboard((current) => ({ ...current, tourSeen: true }));
+    // Without an answer from the server, the tour is simply offered again next time.
+    void apiFetch(`${apiBaseUrl}/v1/dashboard/student/tour`, { method: 'POST', credentials: 'include' }).catch(() => undefined);
+  };
+
+  return <DashboardContext.Provider value={{ dashboard, setDashboard: updateDashboard, viewerTimeZone, apiBaseUrl, startTour }}>
+    <DashboardFrame className="student-dashboard" keepOpen={touring} sidebar={<DashboardSidebar dashboard={dashboard} apiBaseUrl={apiBaseUrl} startTour={startTour} />}>{children}</DashboardFrame>
+    {touring ? <StudentTour onClose={closeTour} /> : null}
+  </DashboardContext.Provider>;
 }
 
 export function useStudentDashboard() {
@@ -109,15 +133,15 @@ export function useStudentDashboard() {
 }
 
 export function formatDateTime(value: string, timeZone: string) {
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(dateLocale(), {
     weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone,
   }).format(new Date(value));
 }
 
 export function levelLabel(level: StudentDashboardResponse['upcomingLessons'][number]['level']) {
-  return level === 'unsure' ? 'To be confirmed' : level.replace('_', '-').replace(/\b\w/g, (letter) => letter.toUpperCase());
+  return level === 'unsure' ? t('To be confirmed') : levelLabels[level];
 }
 
 export function lessonLabel(lesson: StudentDashboardResponse['upcomingLessons'][number]) {
-  return lesson.className ?? (lesson.kind === 'trial' ? 'Trial lesson' : 'Lesson');
+  return lesson.className ?? (lesson.kind === 'trial' ? t('Trial lesson') : t('Lesson'));
 }

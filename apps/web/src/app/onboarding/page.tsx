@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api-fetch';
 import { useEffect } from 'react';
 import type { ApiError, OnboardingStatusResponse } from '@yassmine/shared';
 import { PageLoader } from '../components/page-loader';
+import { t } from '@/lib/i18n';
 
 export default function OnboardingPage() {
   useEffect(() => {
@@ -13,11 +14,11 @@ export default function OnboardingPage() {
       .then(async (response) => {
         const payload: unknown = await response.json().catch(() => null);
         if (response.status === 401) { window.location.replace('/login'); return null; }
-        if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? 'Onboarding is temporarily unavailable.');
+        if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? t('Onboarding is temporarily unavailable.'));
         return payload as OnboardingStatusResponse;
       })
       .then((status) => { if (status) window.location.replace(status.nextPath); })
       .catch(() => window.location.replace('/login'));
   }, []);
-  return <main className="onboarding-page onboarding-loading"><PageLoader label="Preparing your learning space…" fullScreen /></main>;
+  return <main className="onboarding-page onboarding-loading"><PageLoader label={t('Preparing your learning space…')} fullScreen /></main>;
 }

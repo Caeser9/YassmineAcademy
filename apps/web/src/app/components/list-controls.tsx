@@ -4,6 +4,7 @@ import { apiFetch } from '@/lib/api-fetch';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ApiError, ListPage } from '@yassmine/shared';
+import { lazyText, t } from '@/lib/i18n';
 
 /*
  * Search, filters and pagination shared by every list of the platform.
@@ -84,11 +85,11 @@ export function useServerList<R extends ListPage, F extends Filters>(path: strin
     void apiFetch(`${path}${path.includes('?') ? '&' : '?'}${params.toString()}`, { signal: controller.signal })
       .then(async (response) => {
         const payload: unknown = await response.json().catch(() => null);
-        if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? 'The list could not be loaded.');
+        if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? t('The list could not be loaded.'));
         setData(payload as R);
         setError('');
       })
-      .catch((caught: unknown) => { if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : 'The list could not be loaded.'); })
+      .catch((caught: unknown) => { if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : t('The list could not be loaded.')); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [path, query, filters, page, pageSize, reloadKey]);
@@ -139,7 +140,7 @@ function normalize(value: string) {
   return value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 }
 
-export function ListToolbar<F extends Filters>({ list, placeholder, label = 'Search', children, searchable = true }: {
+export function ListToolbar<F extends Filters>({ list, placeholder, label = t('Search'), children, searchable = true }: {
   list: ListState<F>;
   placeholder: string;
   label?: string;
@@ -152,7 +153,7 @@ export function ListToolbar<F extends Filters>({ list, placeholder, label = 'Sea
       <input type="search" placeholder={placeholder} value={list.search} maxLength={80} onChange={(event) => list.setSearch(event.target.value)} />
     </label> : null}
     {children}
-    {list.active ? <button className="link-button" type="button" onClick={list.reset}>Clear filters</button> : null}
+    {list.active ? <button className="link-button" type="button" onClick={list.reset}>{t('Clear filters')}</button> : null}
   </form>;
 }
 
@@ -175,16 +176,16 @@ export function ListSummary<F extends Filters>({ list, noun, plural = `${noun}s`
   const first = list.total ? (list.page - 1) * list.pageSize + 1 : 0;
   const last = Math.min(list.total, list.page * list.pageSize);
   return <p className="lesson-results-count" role="status" aria-live="polite">
-    {list.total ? `${first}–${last} of ${list.total} ${list.total > 1 ? plural : noun}` : list.loading ? 'Loading…' : ''}
+    {list.total ? t('{first}–{last} of {total} {v3}', { first, last, total: list.total, v3: t(list.total > 1 ? plural : noun) }) : list.loading ? t('Loading…') : ''}
   </p>;
 }
 
 export function Pagination<F extends Filters>({ list, label }: { list: ListState<F>; label: string }) {
   if (list.pages <= 1) return null;
   return <nav className="lesson-pagination" aria-label={label}>
-    <button className="text-button" type="button" disabled={list.page <= 1 || list.loading} onClick={() => list.setPage(list.page - 1)}>← Previous</button>
-    <span>Page {list.page} of {list.pages}</span>
-    <button className="text-button" type="button" disabled={list.page >= list.pages || list.loading} onClick={() => list.setPage(list.page + 1)}>Next →</button>
+    <button className="text-button" type="button" disabled={list.page <= 1 || list.loading} onClick={() => list.setPage(list.page - 1)}>{t('← Previous')}</button>
+    <span>{t('Page {page} of {pages}', { page: list.page, pages: list.pages })}</span>
+    <button className="text-button" type="button" disabled={list.page >= list.pages || list.loading} onClick={() => list.setPage(list.page + 1)}>{t('Next →')}</button>
   </nav>;
 }
 
@@ -192,15 +193,15 @@ export function Pagination<F extends Filters>({ list, label }: { list: ListState
 export function ListEmpty<F extends Filters>({ list, title, text }: { list: ListState<F>; title: string; text: ReactNode }) {
   return <article className="dashboard-empty">
     {list.active
-      ? <><h3>Nothing matches</h3><p>Try another search or <button className="link-button" type="button" onClick={list.reset}>clear the filters</button>.</p></>
+      ? <><h3>{t('Nothing matches')}</h3><p>{t('Try another search or')} <button className="link-button" type="button" onClick={list.reset}>{t('clear the filters')}</button>.</p></>
       : <><h3>{title}</h3><p>{text}</p></>}
   </article>;
 }
 
 /** Period boundaries in the viewer's own time zone (the browser's), for date filters. */
 export type Period = 'all' | 'today' | 'week' | 'month';
-export const upcomingPeriods = [['all', 'Any time'], ['today', 'Today'], ['week', 'Next 7 days'], ['month', 'Next 30 days']] as const;
-export const pastPeriods = [['all', 'Any time'], ['today', 'Today'], ['week', 'Last 7 days'], ['month', 'Last 30 days']] as const;
+export const upcomingPeriods = lazyText([['all', 'Any time'], ['today', 'Today'], ['week', 'Next 7 days'], ['month', 'Next 30 days']] as const);
+export const pastPeriods = lazyText([['all', 'Any time'], ['today', 'Today'], ['week', 'Last 7 days'], ['month', 'Last 30 days']] as const);
 export function periodRange(period: string, direction: 'upcoming' | 'past'): { from?: string; to?: string } {
   if (period !== 'today' && period !== 'week' && period !== 'month') return {};
   const now = new Date();

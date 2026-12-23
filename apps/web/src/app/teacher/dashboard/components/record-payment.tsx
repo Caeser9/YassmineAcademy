@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { paymentMethodKinds, parseDinars, type CreditBalance, type CreditBalancesResponse, type PaymentMethodKind } from '@yassmine/shared';
 import { creditKey, creditLabel } from '../../../components/credits-view';
 import { apiBase, methodLabels, sendPayment, today } from '../../../components/payments';
+import { t } from '@/lib/i18n';
 
 /** Records money the teacher already received: confirmed at once, with its receipt and sessions. */
 export function RecordPayment({ studentId, balances, onSaved }: { studentId: string; balances: CreditBalance[]; onSaved: (balances: CreditBalance[]) => void }) {
@@ -29,7 +30,7 @@ export function RecordPayment({ studentId, balances, onSaved }: { studentId: str
     event.preventDefault();
     const amountMillimes = parseDinars(amountText);
     if (!target || sessions < 1) return;
-    if (!amountMillimes) { setNotice({ ok: false, text: 'Enter a valid amount, for example 120 or 32.500.' }); return; }
+    if (!amountMillimes) { setNotice({ ok: false, text: t('Enter a valid amount, for example 120 or 32.500.') }); return; }
     requestId.current ??= crypto.randomUUID();
     setBusy(true);
     setNotice(null);
@@ -41,11 +42,11 @@ export function RecordPayment({ studentId, balances, onSaved }: { studentId: str
       setCount('');
       setAmount(null);
       setReference('');
-      setNotice({ ok: true, text: 'Payment recorded and sessions added. The family was told. Its receipt is on the Payments page.' });
+      setNotice({ ok: true, text: t('Payment recorded and sessions added. The family was told. Its receipt is on the Payments page.') });
       const response = await apiFetch(`${apiBase}/teacher/students/${studentId}/credits`, { credentials: 'include' });
       if (response.ok) onSaved((await response.json() as CreditBalancesResponse).balances);
     } catch (error) {
-      setNotice({ ok: false, text: error instanceof Error ? error.message : 'The payment could not be saved.' });
+      setNotice({ ok: false, text: error instanceof Error ? error.message : t('The payment could not be saved.') });
     } finally {
       setBusy(false);
     }
@@ -53,21 +54,21 @@ export function RecordPayment({ studentId, balances, onSaved }: { studentId: str
 
   if (!balances.length) return null;
   return <form className="class-form credit-form" onSubmit={(event) => void save(event)}>
-    <h3>Record a payment you received</h3>
+    <h3>{t('Record a payment you received')}</h3>
     <div className="class-form-row">
-      <label>For<select required value={target ? creditKey(target) : ''} onChange={(event) => { edited(); setKey(event.target.value); }}>
-        <option value="">Choose…</option>
+      <label>{t('For')}<select required value={target ? creditKey(target) : ''} onChange={(event) => { edited(); setKey(event.target.value); }}>
+        <option value="">{t('Choose…')}</option>
         {balances.map((item) => <option key={creditKey(item)} value={creditKey(item)}>{creditLabel(item)}</option>)}
       </select></label>
-      <label>Sessions<input type="number" required min={1} max={100} value={count} onChange={(event) => { edited(); setCount(event.target.value); }} /></label>
-      <label>Amount received (DT)<input required inputMode="decimal" value={amountText} onChange={(event) => { edited(); setAmount(event.target.value); }} /></label>
+      <label>{t('Sessions')}<input type="number" required min={1} max={100} value={count} onChange={(event) => { edited(); setCount(event.target.value); }} /></label>
+      <label>{t('Amount received (DT)')}<input required inputMode="decimal" value={amountText} onChange={(event) => { edited(); setAmount(event.target.value); }} /></label>
     </div>
     <div className="class-form-row">
-      <label>Paid with<select value={method} onChange={(event) => { edited(); setMethod(event.target.value as PaymentMethodKind); }}>{paymentMethodKinds.map((kind) => <option key={kind} value={kind}>{methodLabels[kind]}</option>)}</select></label>
-      <label>Paid on<input type="date" required max={today()} value={paidOn} onChange={(event) => { edited(); setPaidOn(event.target.value); }} /></label>
-      <label>Reference (optional)<input maxLength={120} value={reference} onChange={(event) => { edited(); setReference(event.target.value); }} /></label>
+      <label>{t('Paid with')}<select value={method} onChange={(event) => { edited(); setMethod(event.target.value as PaymentMethodKind); }}>{paymentMethodKinds.map((kind) => <option key={kind} value={kind}>{methodLabels[kind]}</option>)}</select></label>
+      <label>{t('Paid on')}<input type="date" required max={today()} value={paidOn} onChange={(event) => { edited(); setPaidOn(event.target.value); }} /></label>
+      <label>{t('Reference (optional)')}<input maxLength={120} value={reference} onChange={(event) => { edited(); setReference(event.target.value); }} /></label>
     </div>
     {notice ? <p className={`class-notice ${notice.ok ? 'class-notice-success' : 'class-notice-error'}`} role={notice.ok ? 'status' : 'alert'}>{notice.text}</p> : null}
-    <div><button className="register-button compact" type="submit" disabled={busy || !target || sessions < 1}>{busy ? 'Saving…' : 'Record the payment'}</button></div>
+    <div><button className="register-button compact" type="submit" disabled={busy || !target || sessions < 1}>{busy ? t('Saving…') : t('Record the payment')}</button></div>
   </form>;
 }

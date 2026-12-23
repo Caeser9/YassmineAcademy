@@ -49,7 +49,7 @@ export default function PrivacyPage() {
     <p>Vous pouvez demander à voir les informations gardées, en recevoir une copie, les faire corriger ou supprimer, ou vous opposer à leur utilisation. Écrivez à <Fill value={site.email} what="e-mail de contact" /> : nous répondons en un mois au maximum. En cas de désaccord, vous pouvez saisir l'INPDP.</p>
 
     <h2>8. Cookies</h2>
-    <p>Le site utilise seulement les cookies nécessaires pour rester connecté. Il n'y a pas de cookie publicitaire ni de mesure d'audience.</p>
+    <p>Le site utilise seulement les cookies nécessaires pour rester connecté et pour retenir la langue choisie. Il n'y a pas de cookie publicitaire ni de mesure d'audience.</p>
 
     <h2>9. Sécurité</h2>
     <p>Les mots de passe sont chiffrés de façon irréversible, les documents privés ne sont accessibles qu'aux personnes concernées et le compte de l'enseignante est protégé par un double code.</p>

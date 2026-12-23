@@ -20,7 +20,7 @@ export const site = {
   /** How long the data of a student who left is kept: to be decided. */
   retention: '',
   /** Date shown on the legal pages. */
-  legalUpdated: '16 décembre 2026',
+  legalUpdated: '23 décembre 2026',
   /** True until a professional has checked the legal pages: they show a "draft" notice. */
   legalDraft: true,
 };

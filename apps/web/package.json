@@ -1,5 +1,5 @@
 {
-  "name": "@yassmine/web", "private": true, "version": "0.1.0", "scripts": { "dev": "next dev -p 3000", "build": "next build", "start": "next start -p 3000" },
+  "name": "@yassmine/web", "private": true, "version": "0.1.0", "scripts": { "dev": "next dev -p 3000", "build": "next build", "start": "next start -p 3000", "check:translations": "node scripts/check-translations.cjs" },
   "dependencies": { "@yassmine/shared": "workspace:*", "next": "^16.0.7", "react": "^19.2.1", "react-dom": "^19.2.1", "zod": "^3.25.76" },
   "devDependencies": { "@types/node": "^24.10.1", "@types/react": "^19.2.7", "@types/react-dom": "^19.2.3", "typescript": "^5.9.3" }
 }

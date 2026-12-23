@@ -1,16 +1,21 @@
+'use client';
+
 import Image from 'next/image';
 import type { ReactNode } from 'react';
 import { site } from '@/lib/site';
 import { AuthNavigation } from './auth-navigation';
+import { LanguageSwitch } from './language-switch';
+import { t } from '@/lib/i18n';
 
 export function SiteHeader() {
   return <header className="home-header">
-    <a className="home-brand" href="/" aria-label={`${site.name} home`}><Image src="/images/yassmine-academy-logo.png" alt={site.name} width={700} height={135} priority /></a>
-    <nav className="home-nav" aria-label="Main navigation">
-      <a href="/#courses">Courses</a>
-      <a href="/#services">Services</a>
-      <a href="/#how-it-works">How it works</a>
+    <a className="home-brand" href="/" aria-label={t('{name} home', { name: site.name })}><Image src="/images/yassmine-academy-logo.png" alt={site.name} width={700} height={135} priority /></a>
+    <nav className="home-nav" aria-label={t('Main navigation')}>
+      <a href="/#courses">{t('Courses')}</a>
+      <a href="/#services">{t('Services')}</a>
+      <a href="/#how-it-works">{t('How it works')}</a>
       <AuthNavigation />
+      <LanguageSwitch />
     </nav>
   </header>;
 }
@@ -18,12 +23,12 @@ export function SiteHeader() {
 export function SiteFooter() {
   return <footer className="home-footer">
     <span>© {site.name}</span>
-    <nav className="footer-links" aria-label="Footer">
+    <nav className="footer-links" aria-label={t('Footer')}>
       {site.email ? <a href={`mailto:${site.email}`}>{site.email}</a> : null}
       {site.phone ? <a href={`tel:${site.phone.replace(/[^\d+]/g, '')}`}>{site.phone}</a> : null}
-      <a href="/terms">Terms of use</a>
-      <a href="/privacy">Privacy</a>
-      <a href="/login">Sign in</a>
+      <a href="/terms">{t('Terms of use')}</a>
+      <a href="/privacy">{t('Privacy')}</a>
+      <a href="/login">{t('Sign in')}</a>
     </nav>
   </footer>;
 }

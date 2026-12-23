@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { lazyText, t } from '@/lib/i18n';
 
 /*
  * Formatted text for homework and vocabulary, stored as plain text with a few marks:
@@ -106,13 +107,13 @@ function serialize(root: HTMLElement) {
   return lines.map((line) => line.replace(/\s+$/, '')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-const tools: { command: string; label: string; icon: ReactNode; shortcut?: string }[] = [
+const tools: { command: string; label: string; icon: ReactNode; shortcut?: string }[] = lazyText([
   { command: 'bold', label: 'Bold', shortcut: 'Ctrl+B', icon: <strong>B</strong> },
   { command: 'italic', label: 'Italic', shortcut: 'Ctrl+I', icon: <em>I</em> },
   { command: 'underline', label: 'Underline', shortcut: 'Ctrl+U', icon: <u>U</u> },
   { command: 'insertUnorderedList', label: 'Bulleted list', icon: <svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="5" r="1.6" /><circle cx="4" cy="10" r="1.6" /><circle cx="4" cy="15" r="1.6" /><rect x="8" y="4.2" width="10" height="1.6" rx=".8" /><rect x="8" y="9.2" width="10" height="1.6" rx=".8" /><rect x="8" y="14.2" width="10" height="1.6" rx=".8" /></svg> },
   { command: 'insertOrderedList', label: 'Numbered list', icon: <svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><text x="1.5" y="7" fontSize="6" fontWeight="700" fontFamily="Arial">1</text><text x="1.5" y="16.5" fontSize="6" fontWeight="700" fontFamily="Arial">2</text><rect x="8" y="4.2" width="10" height="1.6" rx=".8" /><rect x="8" y="13.7" width="10" height="1.6" rx=".8" /></svg> },
-];
+]);
 
 /**
  * A small text editor: bold, italic, underline and lists, with a counter.
@@ -150,9 +151,9 @@ export function RichTextEditor({ label, value, onChange, maxLength, required = f
 
   return (
     <div className={`rich-editor${disabled ? ' is-disabled' : ''}${over ? ' is-over' : ''}`}>
-      <span className="rich-editor-label" id={`${id}-label`}>{label}{required ? null : <span className="rich-editor-optional">optional</span>}</span>
+      <span className="rich-editor-label" id={`${id}-label`}>{label}{required ? null : <span className="rich-editor-optional">{t('optional')}</span>}</span>
       <div className="rich-editor-box">
-        <div className="rich-editor-toolbar" role="toolbar" aria-label={`${label} formatting`}>
+        <div className="rich-editor-toolbar" role="toolbar" aria-label={t('{label} formatting', { label })}>
           {tools.map((tool, index) => <Fragment key={tool.command}>
             {index === 3 ? <span className="rich-editor-separator" aria-hidden="true" /> : null}
             <button type="button" className="rich-editor-tool" aria-label={tool.label} title={tool.shortcut ? `${tool.label} (${tool.shortcut})` : tool.label} aria-pressed={Boolean(active[tool.command])} disabled={disabled}
@@ -163,7 +164,7 @@ export function RichTextEditor({ label, value, onChange, maxLength, required = f
           aria-labelledby={`${id}-label`} aria-describedby={`${id}-count`} aria-required={required} aria-invalid={over || undefined} data-placeholder={placeholder}
           style={{ minHeight: `${rows * 1.6 + 1.5}rem` }} onInput={changed} onKeyUp={refresh} onMouseUp={refresh} onFocus={refresh} onPaste={paste} />
       </div>
-      <small id={`${id}-count`} className="rich-editor-count" aria-live="polite">{over ? `Too long: shorten it by ${value.length - maxLength} characters.` : `${value.length} / ${maxLength}`}</small>
+      <small id={`${id}-count`} className="rich-editor-count" aria-live="polite">{over ? t('Too long: shorten it by {v0} characters.', { v0: value.length - maxLength }) : `${value.length} / ${maxLength}`}</small>
     </div>
   );
 }
