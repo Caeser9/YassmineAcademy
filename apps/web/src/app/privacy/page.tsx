@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { site } from '@/lib/site';
 import { Fill, LegalPage } from '../components/site-shell';
 
-export const metadata: Metadata = { title: `Protection des données | ${site.name}` };
+export const metadata: Metadata = { title: `Protection des données | ${site.name}`, alternates: { canonical: '/privacy' }, ...(site.legalDraft ? { robots: { index: false } } : {}) };
 
 /** Must be kept in step with what the platform really stores and sends. */
 export default function PrivacyPage() {

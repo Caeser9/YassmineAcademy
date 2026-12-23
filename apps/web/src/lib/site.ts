@@ -4,6 +4,8 @@
  */
 export const site = {
   name: 'Yassmine Academy',
+  /** Official address, given to search engines and shown when a link is shared. */
+  url: 'https://yassmineacademy.com',
   /** Full name of the person legally responsible for the academy. */
   owner: '',
   address: '',
@@ -21,6 +23,6 @@ export const site = {
   retention: '',
   /** Date shown on the legal pages. */
   legalUpdated: '23 décembre 2026',
-  /** True until a professional has checked the legal pages: they show a "draft" notice. */
+  /** True until a professional has checked the legal pages: they show a "draft" notice and stay out of Google. */
   legalDraft: true,
 };

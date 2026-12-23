@@ -191,6 +191,12 @@ Le site est en **français** à la première visite ; le bouton **FR / EN** de c
 - `/terms` et `/privacy` sont en français. Les informations de l'académie (responsable, adresse, contact, hébergeur, INPDP, remboursement, conservation) se remplissent dans **`apps/web/src/lib/site.ts`** ; ce qui manque y est marqué « à compléter ». `legalDraft` affiche « Version de travail » jusqu'à la relecture par un professionnel. Si la plateforme garde ou envoie une nouvelle information, mettre à jour `/privacy`.
 - Loi organique tunisienne n° 2004-63 : déclaration préalable à l'INPDP (art. 7), accord du tuteur **et** autorisation du juge de la famille pour un enfant (art. 28), autorisation pour un transfert à l'étranger (art. 51 et 52). À vérifier avec un professionnel avant l'ouverture. L'accord du parent est demandé à l'inscription d'un mineur (`users.parent_consent_at`, migration `031`).
 
+## Google et partage du lien
+
+- `app/sitemap.ts` et `app/robots.ts` : l'accueil et l'inscription sont proposés à Google. Les pages privées portent `X-Robots-Tag: noindex` (`next.config.ts`). Une nouvelle page privée hors de ces dossiers est à y ajouter.
+- `/terms` et `/privacy` restent hors de Google tant que `legalDraft` vaut `true` dans `lib/site.ts`, puis y entrent toutes seules.
+- L'adresse officielle est `url` dans `lib/site.ts`. L'image montrée quand on partage le lien est `app/opengraph-image.png` (1200 x 630).
+
 ## Mot de passe oublié
 
 - `/forgot-password` envoie un lien par e-mail ; `/reset-password` permet de choisir un nouveau mot de passe (12 caractères minimum, refusé s'il figure dans une fuite connue).

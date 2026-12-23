@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { site } from '@/lib/site';
 import { Fill, LegalPage } from '../components/site-shell';
 
-export const metadata: Metadata = { title: `Conditions d'utilisation | ${site.name}` };
+export const metadata: Metadata = { title: `Conditions d'utilisation | ${site.name}`, alternates: { canonical: '/terms' }, ...(site.legalDraft ? { robots: { index: false } } : {}) };
 
 export default function TermsPage() {
   return <LegalPage title="Conditions d'utilisation" intro={`Ces conditions expliquent comment fonctionnent les cours et la plateforme ${site.name}. En créant un compte, vous les acceptez.`}>
