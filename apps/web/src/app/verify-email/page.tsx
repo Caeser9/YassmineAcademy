@@ -72,8 +72,8 @@ export default function VerifyEmailPage() {
   return (
     <main className="verification-page">
       <header className="signup-header">
-        <a className="brand" href="/" aria-label={t('YasmineAcademy home')}>
-          <Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority />
+        <a className="brand" href="/" aria-label={t('Yassmine Academy home')}>
+          <Image src="/images/yassmine-academy-logo.png" alt="Yassmine Academy" width={700} height={135} priority />
         </a><LanguageSwitch />
       </header>
       <section className="verification-layout" aria-labelledby="verify-email-title">

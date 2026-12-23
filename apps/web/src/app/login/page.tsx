@@ -125,8 +125,8 @@ export default function LoginPage() {
   return (
     <main className="login-page">
       <header className="signup-header">
-        <a className="brand" href="/" aria-label={t('YasmineAcademy home')}>
-          <Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority />
+        <a className="brand" href="/" aria-label={t('Yassmine Academy home')}>
+          <Image src="/images/yassmine-academy-logo.png" alt="Yassmine Academy" width={700} height={135} priority />
         </a><LanguageSwitch />
       </header>
       <section className="login-layout" aria-labelledby="login-title">
@@ -137,7 +137,7 @@ export default function LoginPage() {
           {successMessage ? (
             <div className="login-success" role="status">
               <p className="signup-feedback success-message">{successMessage}</p>
-              <a className="verification-button" href="/">{t('Continue to YasmineAcademy')}</a>
+              <a className="verification-button" href="/">{t('Continue to Yassmine Academy')}</a>
             </div>
           ) : mfaStep ? (
             <form className="login-form" onSubmit={submitMfa} noValidate>
@@ -188,7 +188,7 @@ export default function LoginPage() {
             </form>
           )}
           <p className="login-help"><a href="/forgot-password">{t('Forgot your password?')}</a></p>
-          <p className="go-back">{t('New to YasmineAcademy?')} <a href="/signup">{t('Create an account')}</a>.</p>
+          <p className="go-back">{t('New to Yassmine Academy?')} <a href="/signup">{t('Create an account')}</a>.</p>
         </div>
       </section>
     </main>

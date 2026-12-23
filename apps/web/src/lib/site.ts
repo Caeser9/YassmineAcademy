@@ -3,7 +3,7 @@
  * "à compléter" on the legal pages, and hidden on the home page.
  */
 export const site = {
-  name: 'YasmineAcademy',
+  name: 'Yassmine Academy',
   /** Full name of the person legally responsible for the academy. */
   owner: '',
   address: '',

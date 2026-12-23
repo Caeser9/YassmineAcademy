@@ -66,8 +66,8 @@ export default function TeacherSecurityPage() {
   return (
     <main className="login-page">
       <header className="signup-header">
-        <a className="brand" href="/" aria-label={t('YasmineAcademy home')}>
-          <Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority />
+        <a className="brand" href="/" aria-label={t('Yassmine Academy home')}>
+          <Image src="/images/yassmine-academy-logo.png" alt="Yassmine Academy" width={700} height={135} priority />
         </a><LanguageSwitch />
       </header>
       <section className="login-layout" aria-labelledby="security-title">
@@ -90,7 +90,7 @@ export default function TeacherSecurityPage() {
                 <div>
                   <strong>{t('Scan this QR code')}</strong>
                   <p>{t('Open your authenticator app, tap')} <strong>+</strong> {t('or')} <strong>{t('Add account')}</strong>{t(', then')} <strong>{t('Scan a QR code')}</strong>.</p>
-                  <img className="totp-qr" src={setup.qrCodeDataUrl} alt={t('QR code to add YasmineAcademy to your authenticator app')} width={208} height={208} />
+                  <img className="totp-qr" src={setup.qrCodeDataUrl} alt={t('QR code to add Yassmine Academy to your authenticator app')} width={208} height={208} />
                   <details className="totp-manual">
                     <summary>{t('Can’t scan the code?')}</summary>
                     <p>{t('Choose')} <strong>{t('Enter a setup key')}</strong> {t('in the app, select')} <strong>{t('Time-based')}</strong>{t(', and type:')}</p>
@@ -120,7 +120,7 @@ export default function TeacherSecurityPage() {
             </ul>
             <div className="totp-recovery-actions">
               <button className="text-button" type="button" onClick={() => { void navigator.clipboard?.writeText(recoveryCodes.join('\n')).then(() => setCopied(true)); }}>{copied ? t('Copied ✓') : t('Copy codes')}</button>
-              <a className="text-button" download="yasmineacademy-recovery-codes.txt" href={`data:text/plain;charset=utf-8,${encodeURIComponent(`YasmineAcademy recovery codes\n\n${recoveryCodes.join('\n')}\n`)}`}>{t('Download .txt')}</a>
+              <a className="text-button" download="yassmine-academy-recovery-codes.txt" href={`data:text/plain;charset=utf-8,${encodeURIComponent(`Yassmine Academy recovery codes\n\n${recoveryCodes.join('\n')}\n`)}`}>{t('Download .txt')}</a>
             </div>
             <a className="register-button" href="/teacher/dashboard">{t('I saved them — go to my dashboard')}</a>
           </>}

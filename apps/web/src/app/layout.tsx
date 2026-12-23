@@ -4,7 +4,7 @@ import { serverLang } from '@/lib/server-lang';
 import './globals.css';
 
 export async function generateMetadata(): Promise<Metadata> {
-  return { title: 'YasmineAcademy', description: await serverLang() === 'fr' ? "Cours d'anglais et soutien scolaire en ligne" : 'Online English courses and school support' };
+  return { title: 'Yassmine Academy', description: await serverLang() === 'fr' ? "Cours d'anglais et soutien scolaire en ligne" : 'Online English courses and school support' };
 }
 export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover' };
 

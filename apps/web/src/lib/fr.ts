@@ -370,7 +370,7 @@ export const fr: Record<string, string> = {
   'Lesson notes': 'Notes de séance',
   'My profile': 'Mon profil',
   'Student navigation': 'Navigation de l’élève',
-  'YasmineAcademy home': 'Accueil de YasmineAcademy',
+  'Yassmine Academy home': 'Accueil de Yassmine Academy',
   'Back to home': 'Retour à l’accueil',
   'Loading your dashboard…': 'Chargement de votre espace…',
   'Your dashboard is temporarily unavailable.': 'Votre espace est momentanément indisponible.',
@@ -673,7 +673,7 @@ export const fr: Record<string, string> = {
   'Welcome back': 'Bon retour',
   'Sign in to your account': 'Connectez-vous à votre compte',
   'Continue your English learning journey.': 'Continuez votre apprentissage.',
-  'Continue to YasmineAcademy': 'Continuer vers YasmineAcademy',
+  'Continue to Yassmine Academy': 'Continuer vers Yassmine Academy',
   'Recovery code': 'Code de secours',
   'Authentication code': 'Code d’authentification',
   'Each recovery code works only once.': 'Chaque code de secours ne fonctionne qu’une seule fois.',
@@ -685,7 +685,7 @@ export const fr: Record<string, string> = {
   'Password': 'Mot de passe',
   'Hide': 'Masquer',
   'Signing in…': 'Connexion…',
-  'New to YasmineAcademy?': 'Nouveau sur YasmineAcademy ?',
+  'New to Yassmine Academy?': 'Nouveau sur Yassmine Academy ?',
 
   // onboarding/course/page.tsx
   'One more thing': 'Une dernière chose',
@@ -1457,7 +1457,7 @@ export const fr: Record<string, string> = {
   'Add account': 'Ajouter un compte',
   ', then': ', puis',
   'Scan a QR code': 'Scanner un QR code',
-  'QR code to add YasmineAcademy to your authenticator app': 'QR code pour ajouter YasmineAcademy à votre application d’authentification',
+  'QR code to add Yassmine Academy to your authenticator app': 'QR code pour ajouter Yassmine Academy à votre application d’authentification',
   'Can’t scan the code?': 'Impossible de scanner le code ?',
   'Choose': 'Choisissez',
   'Enter a setup key': 'Saisir une clé de configuration',
@@ -1489,7 +1489,6 @@ export const fr: Record<string, string> = {
   'Please try again in a moment. Your account remains protected.': 'Réessayez dans un moment. Votre compte reste protégé.',
   'The verification link may have expired or already been used.': 'Le lien de vérification a peut-être expiré ou a déjà été utilisé.',
   'Yassmine Academy': 'Yassmine Academy',
-  'Continue to Yassmine Academy': 'Continuer vers Yassmine Academy',
   'Return to registration': 'Revenir à l’inscription',
 
   'The waiting students could not be loaded. You can still create the class and add them later.': 'Les élèves en attente n’ont pas pu être chargés. Vous pouvez quand même créer la classe et les ajouter plus tard.',

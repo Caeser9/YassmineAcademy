@@ -35,7 +35,7 @@ check() {
   local home login script offer
   # Caddy needs a moment to prepare its certificate.
   for _ in $(seq 30); do page / > /dev/null 2>&1 && break; sleep 1; done
-  home="$(page /)"; [[ "$home" == *YasmineAcademy* ]] || fail "$1: home page"
+  home="$(page /)"; [[ "$home" == *"Yassmine Academy"* ]] || fail "$1: home page"
   page /terms > /dev/null || fail "$1: terms"
   page /images/yassmine-academy-logo.png > /dev/null || fail "$1: images"
   login="$(page /login)"

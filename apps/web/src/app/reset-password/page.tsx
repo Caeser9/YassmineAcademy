@@ -62,7 +62,7 @@ export default function ResetPasswordPage() {
   </div>;
 
   return <main className="login-page">
-    <header className="signup-header"><a className="brand" href="/" aria-label={t('YasmineAcademy home')}><Image src="/images/yassmine-academy-logo.png" alt="YasmineAcademy" width={700} height={135} priority /></a><LanguageSwitch /></header>
+    <header className="signup-header"><a className="brand" href="/" aria-label={t('Yassmine Academy home')}><Image src="/images/yassmine-academy-logo.png" alt="Yassmine Academy" width={700} height={135} priority /></a><LanguageSwitch /></header>
     <section className="login-layout" aria-labelledby="reset-title">
       <div className="login-card">
         <p className="home-eyebrow">{t('Your account')}</p>

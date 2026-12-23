@@ -148,8 +148,8 @@ export class GoogleMeetService implements OnModuleInit, OnModuleDestroy {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        summary: `${lesson.class_name ?? 'Lesson'} — YasmineAcademy`,
-        description: 'Created automatically by YasmineAcademy. Students join from their dashboard.',
+        summary: `${lesson.class_name ?? 'Lesson'} — Yassmine Academy`,
+        description: 'Created automatically by Yassmine Academy. Students join from their dashboard.',
         start: { dateTime: lesson.starts_at.toISOString(), timeZone: lesson.time_zone },
         end: { dateTime: lesson.ends_at.toISOString(), timeZone: lesson.time_zone },
         visibility: 'private',

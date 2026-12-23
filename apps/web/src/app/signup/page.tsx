@@ -123,10 +123,10 @@ export default function SignupPage() {
   return (
     <div className="signup-page">
       <header className="signup-header">
-        <a className="brand" href="/" aria-label={t('YasmineAcademy home')}>
+        <a className="brand" href="/" aria-label={t('Yassmine Academy home')}>
           <Image
             src="/images/yassmine-academy-logo.png"
-            alt="YasmineAcademy"
+            alt="Yassmine Academy"
             width={700}
             height={135}
             priority
