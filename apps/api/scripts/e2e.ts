@@ -1483,6 +1483,35 @@ async function run() {
     );
   });
 
+  // Last: the teacher of the other steps no longer exists after it.
+  await step('the teacher account is given to a new address, with its classes', async () => {
+    const fresh = randomBytes(18).toString('base64url');
+    const replace = (email: string, flag = 'yes') => new Promise<{ code: number | null; output: string }>((done) => {
+      const child = spawn(process.execPath, ['--import', 'tsx', 'src/teacher/activate-teacher.ts'], {
+        cwd: apiRoot, stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...childEnv, TEACHER_REPLACE: flag, TEACHER_EMAIL: email, TEACHER_FIRST_NAME: 'New', TEACHER_LAST_NAME: 'Teacher', TEACHER_INITIAL_PASSWORD: fresh },
+      });
+      let output = ''; child.stdout.on('data', (part) => { output += part; }); child.stderr.on('data', (part) => { output += part; });
+      child.on('close', (code) => done({ code, output }));
+    });
+    const classes = async () => (await db.query("SELECT count(*)::int AS total FROM classes JOIN teacher_profiles ON teacher_profiles.id = teacher_id WHERE user_id = $1", [ids.teacher])).rows[0]!.total;
+    const before = await classes(); assert.ok(before > 0);
+    assert.match((await replace('new-teacher@e2e.test', 'no')).output, /already linked/);
+    assert.match((await replace('student-a@e2e.test')).output, /belongs to another account/);
+    expectStatus(await new Actor('unchanged').call('POST', '/auth/login', { email: 'teacher@e2e.test', password }), 200, 'nothing changed after a refusal');
+    const done = await replace('new-teacher@e2e.test');
+    assert.equal(done.code, 0, done.output); assert.match(done.output, /replaced/);
+    assert.equal(await classes(), before, 'same classes');
+    expectStatus(await new Actor('old').call('POST', '/auth/login', { email: 'teacher@e2e.test', password }), 401, 'old address');
+    const next = new Actor('new teacher');
+    assert.notEqual((await next.call('POST', '/auth/login', { email: 'new-teacher@e2e.test', password: fresh })).status, 200, 'address not confirmed yet');
+    const token = latestEmailTo('new-teacher@e2e.test')!.text.match(/verify-email#token=([\w-]+)/)![1];
+    expectStatus(await next.call('POST', '/auth/verify-email', { token }), 200, 'address confirmed');
+    const login = await next.call('POST', '/auth/login', { email: 'new-teacher@e2e.test', password: fresh });
+    expectStatus(login, 200, 'new address'); assert.equal(login.body.mfaEnrollmentRequired, true, 'two-step verification starts again');
+    assert.equal((await db.query("SELECT 1 FROM audit_log WHERE event = 'teacher_account_replaced'")).rowCount, 1);
+  });
+
   await db.end();
 }
 

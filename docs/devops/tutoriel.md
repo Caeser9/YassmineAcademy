@@ -418,6 +418,8 @@ cd /opt/yassmine && ./create-teacher.sh
 
 ✅ **Vérification** : déconnecte-toi puis reconnecte-toi. Le code à 6 chiffres est demandé.
 
+**Changer de compte enseignante** (nouvelle adresse e-mail) : `./create-teacher.sh --replace`. Les classes, les services, les prix et les paiements restent. L'ancienne adresse et l'ancien mot de passe ne marchent plus ; il faut confirmer la nouvelle adresse, puis activer de nouveau la double vérification.
+
 ---
 
 # Partie E. Sauvegarde et monitoring

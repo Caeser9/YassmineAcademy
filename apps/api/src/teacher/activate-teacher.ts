@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import * as argon2 from 'argon2';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { EmailService } from '../auth/email.service';
 import { isLeakedPassword } from '../auth/password-leaks';
 
@@ -39,6 +39,24 @@ async function assertNotCompromised(password: string) {
   if (exposed) throw new Error('Choose a teacher password that has not appeared in a data breach.');
 }
 
+/**
+ * Gives the teacher's account to a new address: same account, so the classes, services, payments and
+ * history stay. The former address and password stop working, and two-step verification starts again.
+ */
+async function replaceTeacher(client: PoolClient, userId: string, input: ReturnType<typeof configuration>, passwordHash: string) {
+  const taken = await client.query('SELECT 1 FROM users WHERE lower(email) = lower($1) AND id <> $2', [input.email, userId]);
+  if (taken.rowCount) throw new Error('This email already belongs to another account. Nothing was changed.');
+  await client.query(
+    `UPDATE users SET email = $2, email_verified_at = NULL, first_name = $3, last_name = $4, display_name = $5, time_zone = $6 WHERE id = $1`,
+    [userId, input.email, input.firstName, input.lastName, `${input.firstName} ${input.lastName}`, input.timeZone],
+  );
+  await client.query('INSERT INTO credentials (user_id, password_hash) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET password_hash = EXCLUDED.password_hash', [userId, passwordHash]);
+  for (const table of ['refresh_tokens', 'user_totp', 'totp_recovery_codes', 'password_reset_tokens', 'email_verification_tokens']) {
+    await client.query(`DELETE FROM ${table} WHERE user_id = $1`, [userId]);
+  }
+  await client.query("INSERT INTO audit_log (user_id, event) VALUES ($1, 'teacher_account_replaced')", [userId]);
+}
+
 async function activateTeacher() {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.');
   const input = configuration();
@@ -52,13 +70,21 @@ async function activateTeacher() {
   const verification = token();
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   const client = await pool.connect();
+  const replace = process.env.TEACHER_REPLACE === 'yes';
   let verificationWasResent = false;
   try {
     await client.query('BEGIN');
     const profile = await client.query<{ id: string; user_id: string | null }>('SELECT id, user_id FROM teacher_profiles WHERE is_default = TRUE FOR UPDATE');
     const defaultProfile = profile.rows[0];
     if (!defaultProfile) throw new Error('Default teacher profile is missing. Run database migrations first.');
-    if (defaultProfile.user_id) {
+    if (replace) {
+      if (!defaultProfile.user_id) throw new Error('There is no teacher account to replace. Create it first.');
+      const password = initialPassword();
+      await assertNotCompromised(password);
+      await replaceTeacher(client, defaultProfile.user_id, input, await argon2.hash(password, { type: argon2.argon2id, memoryCost, timeCost, parallelism }));
+      await client.query('UPDATE teacher_profiles SET display_name = $1, time_zone = $2, updated_at = now() WHERE id = $3', [`${input.firstName} ${input.lastName}`, input.timeZone, defaultProfile.id]);
+      await client.query("INSERT INTO email_verification_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, now() + ($3::int * interval '1 hour'))", [defaultProfile.user_id, verification.hash, verificationHours]);
+    } else if (defaultProfile.user_id) {
       const linkedAccount = await client.query<{ email: string; email_verified_at: Date | null }>(
         'SELECT email, email_verified_at FROM users WHERE id = $1 FOR UPDATE',
         [defaultProfile.user_id],
@@ -99,7 +125,7 @@ async function activateTeacher() {
   }
 
   await email.sendVerificationEmail(input.email, verification.value, verificationHours);
-  process.stdout.write(verificationWasResent ? 'Teacher verification email resent.\n' : 'Teacher account created. A verification email has been sent.\n');
+  process.stdout.write(replace ? 'Teacher account replaced. A verification email has been sent to the new address.\n' : verificationWasResent ? 'Teacher verification email resent.\n' : 'Teacher account created. A verification email has been sent.\n');
 }
 
 void activateTeacher().catch((error: unknown) => {
