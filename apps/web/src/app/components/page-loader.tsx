@@ -17,8 +17,8 @@ export function PageLoader({ label = t('Loading…'), fullScreen = false }: Read
   );
 }
 
-/** While the text says "Loading…", the loader; afterwards the text (an error to show). */
+/** While the text says "Loading…", in the language of the site, the loader; afterwards the text (an error to show). */
 export function LoadingState({ message, fullScreen = false }: Readonly<{ message: string; fullScreen?: boolean }>) {
-  if (/^Loading\b/i.test(message)) return <PageLoader label={message} fullScreen={fullScreen} />;
+  if (message.startsWith(t('Loading'))) return <PageLoader label={message} fullScreen={fullScreen} />;
   return <p className="signup-feedback form-error" role="status">{message}</p>;
 }

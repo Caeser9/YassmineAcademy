@@ -44,4 +44,7 @@ for (const file of fs.readdirSync(src, { recursive: true })) {
 const missing = [...used].filter(([text]) => !Object.hasOwn(fr, text));
 for (const [text, file] of missing) console.log(`${file}: ${text}`);
 console.log(`${used.size - missing.length}/${used.size} texts translated`);
-process.exitCode = missing.length ? 1 : 0;
+// LoadingState shows the animated logo when the text starts with the word "Loading", translated.
+const loading = Object.keys(fr).filter((text) => text.startsWith('Loading') && !fr[text].startsWith(fr.Loading));
+for (const text of loading) console.log(`Must start with "${fr.Loading}": ${text}`);
+process.exitCode = missing.length || loading.length ? 1 : 0;
