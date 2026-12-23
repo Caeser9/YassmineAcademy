@@ -9,7 +9,7 @@ import { t } from '@/lib/i18n';
 
 export function SiteHeader() {
   return <header className="home-header">
-    <a className="home-brand" href="/" aria-label={t('{name} home', { name: site.name })}><Image src="/images/yassmine-academy-logo.png" alt={site.name} width={700} height={135} priority /></a>
+    <a className="home-brand" href="/" aria-label={t('{name} home', { name: site.name })}><Image src="/images/logo-yassmine-academy.png" alt={site.name} width={700} height={135} priority /></a>
     <nav className="home-nav" aria-label={t('Main navigation')}>
       <a href="/#courses">{t('Courses')}</a>
       <a href="/#services">{t('Services')}</a>

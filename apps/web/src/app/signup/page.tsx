@@ -125,7 +125,7 @@ export default function SignupPage() {
       <header className="signup-header">
         <a className="brand" href="/" aria-label={t('Yassmine Academy home')}>
           <Image
-            src="/images/yassmine-academy-logo.png"
+            src="/images/logo-yassmine-academy.png"
             alt="Yassmine Academy"
             width={700}
             height={135}

@@ -36,7 +36,7 @@ export default function ForgotPasswordPage() {
   }
 
   return <main className="login-page">
-    <header className="signup-header"><a className="brand" href="/" aria-label={t('Yassmine Academy home')}><Image src="/images/yassmine-academy-logo.png" alt="Yassmine Academy" width={700} height={135} priority /></a><LanguageSwitch /></header>
+    <header className="signup-header"><a className="brand" href="/" aria-label={t('Yassmine Academy home')}><Image src="/images/logo-yassmine-academy.png" alt="Yassmine Academy" width={700} height={135} priority /></a><LanguageSwitch /></header>
     <section className="login-layout" aria-labelledby="forgot-title">
       <div className="login-card">
         <p className="home-eyebrow">{t('Your account')}</p>

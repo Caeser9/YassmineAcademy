@@ -52,7 +52,7 @@ function DashboardSidebar({ dashboard, apiBaseUrl, startTour }: Pick<DashboardCo
 
   return (
     <aside className="dashboard-sidebar" aria-label={t('Student navigation')}>
-      <a className="dashboard-brand" href="/" aria-label={t('Yassmine Academy home')}><Image src="/images/yassmine-academy-logo.png" alt="Yassmine Academy" width={700} height={135} priority /></a>
+      <a className="dashboard-brand" href="/" aria-label={t('Yassmine Academy home')}><Image src="/images/logo-yassmine-academy.png" alt="Yassmine Academy" width={700} height={135} priority /></a>
       <div className="dashboard-account"><span className="dashboard-avatar" aria-hidden="true">{profile.avatarPath ? <img src={`${apiBaseUrl}${profile.avatarPath}`} alt="" /> : firstName.charAt(0).toUpperCase()}</span><div><strong>{displayName}</strong><small>{profile.email}</small></div></div>
       <nav className="dashboard-menu">
         {navigation.map(([label, href, count]) => (

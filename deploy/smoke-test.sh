@@ -37,7 +37,7 @@ check() {
   for _ in $(seq 30); do page / > /dev/null 2>&1 && break; sleep 1; done
   home="$(page /)"; [[ "$home" == *"Yassmine Academy"* ]] || fail "$1: home page"
   page /terms > /dev/null || fail "$1: terms"
-  page /images/yassmine-academy-logo.png > /dev/null || fail "$1: images"
+  page /images/logo-yassmine-academy.png > /dev/null || fail "$1: images"
   login="$(page /login)"
   script="$(grep -o '/_next/static/[^"]*\.js' <<< "$login" | sed -n 1p)"
   [[ -n "$script" ]] && page "$script" > /dev/null || fail "$1: scripts"
