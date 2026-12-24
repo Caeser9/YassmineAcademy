@@ -1509,6 +1509,15 @@ async function run() {
     expectStatus(await next.call('POST', '/auth/verify-email', { token }), 200, 'address confirmed');
     const login = await next.call('POST', '/auth/login', { email: 'new-teacher@e2e.test', password: fresh });
     expectStatus(login, 200, 'new address'); assert.equal(login.body.mfaEnrollmentRequired, true, 'two-step verification starts again');
+    const setup = await next.call('POST', '/auth/totp/setup');
+    expectStatus(setup, 200, 'setup');
+    assert.match(setup.body.otpauthUri, /^[\x21-\x7e]+$/, 'no space: some phones refuse the QR code');
+    const uri = new URL(setup.body.otpauthUri);
+    assert.equal(uri.searchParams.get('issuer'), 'Yassmine Academy'); assert.equal(uri.searchParams.get('secret'), setup.body.secret);
+    assert.equal((await next.call('POST', '/auth/totp/setup')).body.secret, setup.body.secret, 'opening the page again keeps the key');
+    expectStatus(await next.call('POST', '/auth/totp/enable', { code: totpNow(newTotpSecret()) }), 400, 'code of another entry');
+    expectStatus(await next.call('POST', '/auth/totp/enable', { code: totpNow(setup.body.secret) }), 200, 'enabled');
+    expectStatus(await next.call('GET', '/teacher/dashboard'), 200, 'teacher space open');
     assert.equal((await db.query("SELECT 1 FROM audit_log WHERE event = 'teacher_account_replaced'")).rowCount, 1);
   });
 

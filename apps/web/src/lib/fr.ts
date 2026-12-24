@@ -1668,7 +1668,7 @@ export const fr: Record<string, string> = {
   'This Google sign-in link is invalid or has expired. Try again.': 'Ce lien de connexion à Google n’est pas valide ou a expiré. Réessayez.',
   'This class is full.': 'Cette classe est complète.',
   'This code is invalid or has already been used. If the problem continues, sign in again.': 'Ce code n’est pas valide ou a déjà été utilisé. Si le problème continue, connectez-vous de nouveau.',
-  'This code is invalid. Check the time on your phone and try again.': 'Ce code n’est pas valide. Vérifiez l’heure de votre téléphone, puis réessayez.',
+  'This code is invalid. If your app shows several Yassmine Academy entries, delete them all, then scan the QR code again.': 'Ce code n’est pas valide. Si votre application affiche plusieurs lignes Yassmine Academy, supprimez-les toutes, puis scannez de nouveau le QR code.',
   'This group is not available any more. Choose another one.': 'Ce groupe n’est plus disponible. Choisissez-en un autre.',
   'This link has expired or was already used. Ask for a new one.': 'Ce lien a expiré ou a déjà été utilisé. Demandez-en un nouveau.',
   'This material is not available yet.': 'Ce document n’est pas encore disponible.',

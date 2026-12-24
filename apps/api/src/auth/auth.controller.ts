@@ -165,7 +165,7 @@ export class AuthController {
     if (!account) throw new UnauthorizedException(sessionExpired);
     const result = await this.auth.totpEnable(account, parsed.data.code, request);
     if (!result) {
-      throw new BadRequestException({ error: { code: 'INVALID_MFA_CODE', message: 'This code is invalid. Check the time on your phone and try again.' } } satisfies ApiError);
+      throw new BadRequestException({ error: { code: 'INVALID_MFA_CODE', message: 'This code is invalid. If your app shows several Yassmine Academy entries, delete them all, then scan the QR code again.' } } satisfies ApiError);
     }
     setAuthCookies(response, result.tokens);
     return { message: 'Two-step verification is now enabled.', recoveryCodes: result.recoveryCodes };

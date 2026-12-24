@@ -434,8 +434,12 @@ export class AuthService {
   async totpSetup(account: SessionAccount): Promise<TotpSetupResponse | 'already_enabled'> {
     const existing = await this.db.pool.query('SELECT 1 FROM user_totp WHERE user_id = $1 AND enabled_at IS NOT NULL', [account.id]);
     if (existing.rowCount) return 'already_enabled';
-    const secret = newTotpSecret();
-    await this.db.pool.query(
+    // Opening the page again within the hour shows the same key: the entry already in the app keeps working.
+    const pending = await this.db.pool.query<{ secret_ciphertext: string }>(
+      "SELECT secret_ciphertext FROM user_totp WHERE user_id = $1 AND enabled_at IS NULL AND updated_at > now() - interval '1 hour'", [account.id],
+    );
+    const secret = pending.rows[0] ? decryptSecret(pending.rows[0].secret_ciphertext) : newTotpSecret();
+    if (!pending.rows[0]) await this.db.pool.query(
       `INSERT INTO user_totp (user_id, secret_ciphertext) VALUES ($1, $2)
        ON CONFLICT (user_id) DO UPDATE SET secret_ciphertext = EXCLUDED.secret_ciphertext, last_used_step = NULL, updated_at = now()
        WHERE user_totp.enabled_at IS NULL`,

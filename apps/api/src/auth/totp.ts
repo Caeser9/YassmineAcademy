@@ -77,7 +77,7 @@ export function matchTotp(base32Secret: string, code: string, now = Date.now()):
 export function otpauthUri(secret: string, accountEmail: string) {
   const issuer = 'Yassmine Academy';
   const label = encodeURIComponent(`${issuer}:${accountEmail}`);
-  return `otpauth://totp/${label}?secret=${secret}&issuer=${issuer}&algorithm=SHA1&digits=${DIGITS}&period=${STEP_SECONDS}`;
+  return `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=${DIGITS}&period=${STEP_SECONDS}`;
 }
 
 export function encryptSecret(secret: string) {
