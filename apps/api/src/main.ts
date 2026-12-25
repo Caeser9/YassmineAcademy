@@ -57,4 +57,5 @@ async function bootstrap() {
   await app.listen(port, '0.0.0.0');
   new Logger('Bootstrap').log(`Yassmine Academy API ready on port ${port}.`);
 }
+//test
 void bootstrap();
