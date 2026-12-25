@@ -34,7 +34,7 @@ export function HomeContent() {
       <div className="home-hero-copy">
         <p className="home-eyebrow">{t('Live online classes')}</p>
         <h1 id="home-title">{t('English courses and school support, from home.')}</h1>
-        <p className="home-lead">{t('Learn with a teacher in a small group or one-to-one, at fixed times every week.')}</p>
+        <p className="home-lead">{t('With Yassmine Academy, learn with a teacher in a small group or one-to-one, at fixed times every week.')}</p>
         <div className="home-actions">
           <a className="home-primary-action" href="/signup">{t('Create your account')}</a>
           <a className="home-secondary-action" href="#services">{t('See the services')}</a>
@@ -63,6 +63,10 @@ export function HomeContent() {
       <ol className="process-list process-list-four">{steps.map(([title, text], index) => <li className="process-step" key={title}>
         <span className="process-number" aria-hidden="true">{index + 1}</span><h3>{title}</h3><p>{text}</p>
       </li>)}</ol>
+    </section>
+
+    <section className="home-section" aria-labelledby="about-title">
+      <div className="home-section-heading"><h2 id="about-title">{t('Who we are.')}</h2><p>{t('Yassmine Academy offers online English courses and school support, from primary school to the baccalaureate.')}</p></div>
     </section>
 
     <section className="home-section" aria-labelledby="questions-title">
