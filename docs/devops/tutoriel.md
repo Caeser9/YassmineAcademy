@@ -420,6 +420,8 @@ cd /opt/yassmine && ./create-teacher.sh
 
 **Changer de compte enseignante** (nouvelle adresse e-mail) : `./create-teacher.sh --replace`. Les classes, les services, les prix et les paiements restent. L'ancienne adresse et l'ancien mot de passe ne marchent plus ; il faut confirmer la nouvelle adresse, puis activer de nouveau la double vérification.
 
+**Ajouter un deuxième compte sur le même espace** : `./create-teacher.sh --add`. Cette personne voit et gère tout, comme le compte principal, avec sa propre adresse, son mot de passe et sa double vérification. Les deux comptes reçoivent les notifications dans le site ; les e-mails vont au compte principal. Pour fermer cet accès : `./create-teacher.sh --remove`.
+
 ---
 
 # Partie E. Sauvegarde et monitoring

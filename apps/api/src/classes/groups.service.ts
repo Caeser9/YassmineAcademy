@@ -144,7 +144,7 @@ export class GroupsService {
        FROM class_requests JOIN classes ON classes.id = class_requests.class_id JOIN teacher_profiles ON teacher_profiles.id = classes.teacher_id
        JOIN users ON users.id = class_requests.student_id LEFT JOIN services ON services.id = classes.service_id
        LEFT JOIN level_assessments ON level_assessments.user_id = users.id
-       WHERE teacher_profiles.user_id = $1 AND class_requests.status = 'pending'
+       WHERE teacher_profiles.id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $1) AND class_requests.status = 'pending'
        ORDER BY class_requests.created_at, class_requests.id`, [teacherUserId],
     );
     return result.rows.map((row) => ({
@@ -158,7 +158,7 @@ export class GroupsService {
     const result = await this.db.pool.query<{ class_id: string; student_id: string; status: string }>(
       `SELECT class_requests.class_id, class_requests.student_id, class_requests.status
        FROM class_requests JOIN classes ON classes.id = class_requests.class_id JOIN teacher_profiles ON teacher_profiles.id = classes.teacher_id
-       WHERE class_requests.id = $1 AND teacher_profiles.user_id = $2`, [requestId, teacherUserId],
+       WHERE class_requests.id = $1 AND teacher_profiles.id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $2)`, [requestId, teacherUserId],
     );
     const request = result.rows[0];
     if (!request) throw new NotFoundException({ error: { code: 'REQUEST_NOT_FOUND', message: 'Request not found.' } });

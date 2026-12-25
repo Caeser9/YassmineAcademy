@@ -59,6 +59,14 @@ export class ClassMessagesService {
     };
   }
 
+  /** A notification for everyone who manages the space of this teacher. The emails go to the main account only. */
+  private async tellTeachers(teacherUserId: string, notification: Omit<Parameters<NotificationsService['create']>[0], 'userId'>) {
+    const accounts = await this.db.pool.query<{ user_id: string }>(
+      'SELECT user_id FROM teacher_access WHERE teacher_id = (SELECT mine.teacher_id FROM teacher_access mine WHERE mine.user_id = $1)', [teacherUserId],
+    );
+    for (const account of accounts.rows) await this.notifications.create({ ...notification, userId: account.user_id });
+  }
+
   /** A notification and an email for each student. */
   private async tellStudents(studentIds: string[], title: string, lines: string[], linkUrl?: string, lessonId?: string) {
     if (!studentIds.length) return;
@@ -94,7 +102,7 @@ export class ClassMessagesService {
          WHERE users.id = $1 AND teacher_profiles.is_default AND teacher_profiles.user_id IS NOT NULL`, [studentId],
       );
       const row = result.rows[0];
-      if (row) await this.notifications.create({ userId: row.teacher_id, type: 'general', title: `Justificatif de paiement ajouté : ${row.name}`.slice(0, 160), message: payment, linkUrl: `${webUrl()}/teacher/dashboard/payments` });
+      if (row) await this.tellTeachers(row.teacher_id, { type: 'general', title: `Justificatif de paiement ajouté : ${row.name}`.slice(0, 160), message: payment, linkUrl: `${webUrl()}/teacher/dashboard/payments` });
     });
   }
 
@@ -108,7 +116,7 @@ export class ClassMessagesService {
       const row = result.rows[0];
       if (!row) return;
       const title = `Paiement à confirmer : ${row.student_name}`.slice(0, 160);
-      await this.notifications.create({ userId: row.id, type: 'general', title, message: lines.join('\n').slice(0, 1000), linkUrl: `${webUrl()}/teacher/dashboard/payments` });
+      await this.tellTeachers(row.id, { type: 'general', title, message: lines.join('\n').slice(0, 1000), linkUrl: `${webUrl()}/teacher/dashboard/payments` });
       await this.email.sendUpdate(row.email, title, row.teacher_name, lines);
     });
   }
@@ -210,8 +218,7 @@ export class ClassMessagesService {
       const row = result.rows[0];
       if (!row?.teacher_id) return;
       const state = row.on_time === null ? 'Devoir fait' : row.on_time ? 'Devoir fait à temps' : 'Devoir fait en retard';
-      await this.notifications.create({
-        userId: row.teacher_id, lessonId: row.lesson_id, type: 'lesson_update', title: `${state} : ${row.student_name}`.slice(0, 160),
+      await this.tellTeachers(row.teacher_id, { lessonId: row.lesson_id, type: 'lesson_update', title: `${state} : ${row.student_name}`.slice(0, 160),
         message: [`« ${row.title} »`, ...(row.class_name ? [row.class_name] : [])].join('\n'), linkUrl: `${webUrl()}/teacher/dashboard/lessons/${row.lesson_id}`,
       });
     });
@@ -254,7 +261,7 @@ export class ClassMessagesService {
         ...(change.absent ? [change.counted ? 'Annoncée trop tard : la séance est comptée.' : "Annoncée à temps : la séance n'est pas comptée."] : ["L'élève viendra finalement."]),
         ...(change.reason ? [`Motif : ${change.reason}`] : []),
       ];
-      await this.notifications.create({ userId: row.teacher_id, lessonId, type: 'lesson_update', title, message: lines.join('\n').slice(0, 1000), linkUrl: `${webUrl()}/teacher/dashboard/lessons/${lessonId}` });
+      await this.tellTeachers(row.teacher_id, { lessonId, type: 'lesson_update', title, message: lines.join('\n').slice(0, 1000), linkUrl: `${webUrl()}/teacher/dashboard/lessons/${lessonId}` });
       if (change.email) await this.email.sendUpdate(row.email, title, row.teacher_name, lines);
     });
   }
@@ -310,7 +317,7 @@ export class ClassMessagesService {
       const message = [`Demande : ${wants}`, `Niveau d'anglais estimé : ${row.level ? levels[row.level] : 'test pas encore passé'}`, ...(row.goal ? [`Objectif : ${row.goal}`] : [])].join('\n').slice(0, 1000);
       // A student who changes their mind back and forth does not fill the list.
       const repeated = await this.db.pool.query("SELECT 1 FROM notifications WHERE user_id = $1 AND link_url = $2 AND message = $3 AND created_at > now() - interval '1 day' LIMIT 1", [row.teacher_id, this.studentLink(studentId), message]);
-      if (!repeated.rowCount) await this.notifications.create({ userId: row.teacher_id, type: 'general', title, message, linkUrl: this.studentLink(studentId) });
+      if (!repeated.rowCount) await this.tellTeachers(row.teacher_id, { type: 'general', title, message, linkUrl: this.studentLink(studentId) });
     });
   }
 
@@ -333,7 +340,7 @@ export class ClassMessagesService {
         ...(message ? [`Message : ${message}`] : []),
         "Acceptez ou refusez la demande depuis l'accueil ou la page Classes.",
       ];
-      await this.notifications.create({ userId: row.teacher_id, type: 'general', title, message: lines.join('\n').slice(0, 1000), linkUrl: this.studentLink(studentId) });
+      await this.tellTeachers(row.teacher_id, { type: 'general', title, message: lines.join('\n').slice(0, 1000), linkUrl: this.studentLink(studentId) });
       await this.email.sendUpdate(row.email, title, row.teacher_name, lines);
     });
   }

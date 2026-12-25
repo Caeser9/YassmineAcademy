@@ -54,7 +54,7 @@ export class LessonService {
   private async isTeacherOwner(lessonId: string, userId: string) {
     const result = await this.db.pool.query<{ id: string }>(
       `SELECT lessons.id FROM lessons JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
-       WHERE lessons.id = $1 AND teacher_profiles.user_id = $2`, [lessonId, userId],
+       WHERE lessons.id = $1 AND teacher_profiles.id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $2)`, [lessonId, userId],
     );
     return Boolean(result.rowCount);
   }
@@ -250,7 +250,7 @@ export class LessonService {
     const lessonId = lesson.id;
 
     const teacherProfileResult = await this.db.pool.query<{ display_name: string }>(
-      'SELECT display_name FROM teacher_profiles WHERE user_id = $1 LIMIT 1',
+      'SELECT display_name FROM teacher_profiles WHERE id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $1) LIMIT 1',
       [account.id],
     );
     const teacherName = teacherProfileResult.rows[0]?.display_name || 'Yassmine Academy';

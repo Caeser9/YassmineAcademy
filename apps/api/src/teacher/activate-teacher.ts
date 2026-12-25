@@ -1,9 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import * as argon2 from 'argon2';
-import { Pool, type PoolClient } from 'pg';
+import { Client, Pool, type ClientBase } from 'pg';
 import { EmailService } from '../auth/email.service';
 import { isLeakedPassword } from '../auth/password-leaks';
 
+/** create (default), replace the main account, add or remove a second one. */
+const action = process.env.TEACHER_ACTION || 'create';
+if (!['create', 'replace', 'add', 'remove'].includes(action)) throw new Error('TEACHER_ACTION is invalid.');
 const verificationHours = Number(process.env.EMAIL_VERIFICATION_TTL_HOURS ?? 24);
 
 function required(name: string) {
@@ -18,9 +21,14 @@ function initialPassword() {
   return value;
 }
 
-function configuration() {
+function teacherEmail() {
   const email = required('TEACHER_EMAIL').toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new Error('TEACHER_EMAIL is invalid.');
+  return email;
+}
+
+function configuration() {
+  const email = teacherEmail();
   const firstName = required('TEACHER_FIRST_NAME');
   const lastName = required('TEACHER_LAST_NAME');
   if (firstName.length < 2 || firstName.length > 80 || lastName.length < 2 || lastName.length > 80) throw new Error('Teacher first and last names must be between 2 and 80 characters.');
@@ -43,18 +51,64 @@ async function assertNotCompromised(password: string) {
  * Gives the teacher's account to a new address: same account, so the classes, services, payments and
  * history stay. The former address and password stop working, and two-step verification starts again.
  */
-async function replaceTeacher(client: PoolClient, userId: string, input: ReturnType<typeof configuration>, passwordHash: string) {
+async function replaceTeacher(client: ClientBase, userId: string, input: ReturnType<typeof configuration>, passwordHash: string) {
   const taken = await client.query('SELECT 1 FROM users WHERE lower(email) = lower($1) AND id <> $2', [input.email, userId]);
   if (taken.rowCount) throw new Error('This email already belongs to another account. Nothing was changed.');
+  await resetTeacherAccount(client, userId, input, passwordHash);
+  await client.query("INSERT INTO audit_log (user_id, event) VALUES ($1, 'teacher_account_replaced')", [userId]);
+}
+
+/** Gives a teacher account this identity and password. Its address has to be confirmed, and every older access stops. */
+async function resetTeacherAccount(client: ClientBase, userId: string, input: ReturnType<typeof configuration>, passwordHash: string) {
   await client.query(
     `UPDATE users SET email = $2, email_verified_at = NULL, first_name = $3, last_name = $4, display_name = $5, time_zone = $6 WHERE id = $1`,
     [userId, input.email, input.firstName, input.lastName, `${input.firstName} ${input.lastName}`, input.timeZone],
   );
   await client.query('INSERT INTO credentials (user_id, password_hash) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET password_hash = EXCLUDED.password_hash', [userId, passwordHash]);
+  await closeAccess(client, userId);
+}
+
+async function closeAccess(client: ClientBase, userId: string) {
   for (const table of ['refresh_tokens', 'user_totp', 'totp_recovery_codes', 'password_reset_tokens', 'email_verification_tokens']) {
     await client.query(`DELETE FROM ${table} WHERE user_id = $1`, [userId]);
   }
-  await client.query("INSERT INTO audit_log (user_id, event) VALUES ($1, 'teacher_account_replaced')", [userId]);
+}
+
+/** A second account for the same space, with the same rights. Returns its id. */
+async function addTeacher(client: ClientBase, teacherId: string, input: ReturnType<typeof configuration>, passwordHash: string) {
+  const existing = (await client.query<{ id: string; reusable: boolean }>(
+    // An account whose access was removed, or never confirmed, may come back.
+    `SELECT id, role = 'teacher' AND NOT EXISTS (SELECT 1 FROM teacher_profiles WHERE user_id = users.id)
+            AND (email_verified_at IS NULL OR NOT EXISTS (SELECT 1 FROM teacher_members WHERE user_id = users.id)) AS reusable
+     FROM users WHERE lower(email) = lower($1) FOR UPDATE`, [input.email],
+  )).rows[0];
+  if (existing && !existing.reusable) throw new Error('This email already belongs to an account. Nothing was changed.');
+  const userId = existing?.id ?? (await client.query<{ id: string }>("INSERT INTO users (email, role, time_zone, locale) VALUES ($1, 'teacher', $2, 'fr') RETURNING id", [input.email, input.timeZone])).rows[0]!.id;
+  await resetTeacherAccount(client, userId, input, passwordHash);
+  await client.query('INSERT INTO teacher_members (user_id, teacher_id) VALUES ($1, $2) ON CONFLICT (user_id) DO NOTHING', [userId, teacherId]);
+  await client.query("INSERT INTO audit_log (user_id, event) VALUES ($1, 'teacher_access_added')", [userId]);
+  return userId;
+}
+
+/** Closes the access of a second account. The account itself stays: payments and credits keep the name of who recorded them. */
+async function removeTeacher() {
+  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.');
+  const email = teacherEmail();
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query('BEGIN');
+    const member = await client.query<{ user_id: string }>('DELETE FROM teacher_members USING users WHERE users.id = teacher_members.user_id AND lower(users.email) = lower($1) RETURNING teacher_members.user_id', [email]);
+    const userId = member.rows[0]?.user_id;
+    if (!userId) throw new Error('No second teacher account has this email. The main account cannot be removed. Nothing was changed.');
+    await client.query('DELETE FROM credentials WHERE user_id = $1', [userId]);
+    await closeAccess(client, userId);
+    await client.query("INSERT INTO audit_log (user_id, event) VALUES ($1, 'teacher_access_removed')", [userId]);
+    await client.query('COMMIT');
+  } finally {
+    await client.end();
+  }
+  process.stdout.write('Teacher access removed. A page already open stops working within 15 minutes.\n');
 }
 
 async function activateTeacher() {
@@ -70,14 +124,20 @@ async function activateTeacher() {
   const verification = token();
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   const client = await pool.connect();
-  const replace = process.env.TEACHER_REPLACE === 'yes';
+  const replace = action === 'replace';
   let verificationWasResent = false;
   try {
     await client.query('BEGIN');
     const profile = await client.query<{ id: string; user_id: string | null }>('SELECT id, user_id FROM teacher_profiles WHERE is_default = TRUE FOR UPDATE');
     const defaultProfile = profile.rows[0];
     if (!defaultProfile) throw new Error('Default teacher profile is missing. Run database migrations first.');
-    if (replace) {
+    if (action === 'add') {
+      if (!defaultProfile.user_id) throw new Error('Create the main teacher account first.');
+      const password = initialPassword();
+      await assertNotCompromised(password);
+      const userId = await addTeacher(client, defaultProfile.id, input, await argon2.hash(password, { type: argon2.argon2id, memoryCost, timeCost, parallelism }));
+      await client.query("INSERT INTO email_verification_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, now() + ($3::int * interval '1 hour'))", [userId, verification.hash, verificationHours]);
+    } else if (replace) {
       if (!defaultProfile.user_id) throw new Error('There is no teacher account to replace. Create it first.');
       const password = initialPassword();
       await assertNotCompromised(password);
@@ -125,10 +185,10 @@ async function activateTeacher() {
   }
 
   await email.sendVerificationEmail(input.email, verification.value, verificationHours);
-  process.stdout.write(replace ? 'Teacher account replaced. A verification email has been sent to the new address.\n' : verificationWasResent ? 'Teacher verification email resent.\n' : 'Teacher account created. A verification email has been sent.\n');
+  process.stdout.write(action === 'add' ? 'Second teacher account created. A verification email has been sent.\n' : replace ? 'Teacher account replaced. A verification email has been sent to the new address.\n' : verificationWasResent ? 'Teacher verification email resent.\n' : 'Teacher account created. A verification email has been sent.\n');
 }
 
-void activateTeacher().catch((error: unknown) => {
+void (action === 'remove' ? removeTeacher() : activateTeacher()).catch((error: unknown) => {
   process.stderr.write(`${error instanceof Error ? error.message : 'Teacher activation failed.'}\n`);
   process.exitCode = 1;
 });

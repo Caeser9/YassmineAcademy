@@ -9,7 +9,7 @@ export class TeacherScheduleService {
   constructor(@Inject(Database) private readonly db: Database) {}
 
   private async profile(teacherUserId: string): Promise<Profile> {
-    const result = await this.db.pool.query<Profile>('SELECT id, time_zone, trial_duration_minutes FROM teacher_profiles WHERE user_id = $1', [teacherUserId]);
+    const result = await this.db.pool.query<Profile>('SELECT id, time_zone, trial_duration_minutes FROM teacher_profiles WHERE id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $1)', [teacherUserId]);
     const profile = result.rows[0];
     if (!profile) throw new NotFoundException({ error: { code: 'TEACHER_PROFILE_MISSING', message: 'The teacher profile has not been activated.' } });
     return profile;
@@ -31,7 +31,7 @@ export class TeacherScheduleService {
 
   async replace(teacherUserId: string, input: TeacherAvailabilityInput): Promise<TeacherAvailabilityResponse> {
     await this.db.transaction(async (client) => {
-      const profile = await client.query<Profile>('SELECT id, time_zone, trial_duration_minutes FROM teacher_profiles WHERE user_id = $1 FOR UPDATE', [teacherUserId]);
+      const profile = await client.query<Profile>('SELECT id, time_zone, trial_duration_minutes FROM teacher_profiles WHERE id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $1) FOR UPDATE', [teacherUserId]);
       const teacher = profile.rows[0];
       if (!teacher) throw new NotFoundException({ error: { code: 'TEACHER_PROFILE_MISSING', message: 'The teacher profile has not been activated.' } });
       await client.query('UPDATE teacher_profiles SET time_zone = $1, updated_at = now() WHERE id = $2', [input.timeZone, teacher.id]);
@@ -48,7 +48,7 @@ export class TeacherScheduleService {
     const endsAt = new Date(input.endsAt);
     if (startsAt <= new Date()) throw new ConflictException({ error: { code: 'UNAVAILABILITY_IN_PAST', message: 'Choose a future period.' } });
     await this.db.transaction(async (client) => {
-      const profile = await client.query<Profile>('SELECT id, time_zone, trial_duration_minutes FROM teacher_profiles WHERE user_id = $1 FOR UPDATE', [teacherUserId]);
+      const profile = await client.query<Profile>('SELECT id, time_zone, trial_duration_minutes FROM teacher_profiles WHERE id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $1) FOR UPDATE', [teacherUserId]);
       const teacher = profile.rows[0];
       if (!teacher) throw new NotFoundException({ error: { code: 'TEACHER_PROFILE_MISSING', message: 'The teacher profile has not been activated.' } });
       const booked = await client.query<{ id: string }>(

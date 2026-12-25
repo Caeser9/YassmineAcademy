@@ -180,7 +180,7 @@ export class GoogleMeetService implements OnModuleInit, OnModuleDestroy {
   // ---------- connecting the teacher's Google account ----------
 
   private async teacherProfileId(teacherUserId: string) {
-    const result = await this.db.pool.query<{ id: string }>('SELECT id FROM teacher_profiles WHERE user_id = $1', [teacherUserId]);
+    const result = await this.db.pool.query<{ id: string }>('SELECT id FROM teacher_profiles WHERE id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $1)', [teacherUserId]);
     return result.rows[0]?.id ?? null;
   }
 

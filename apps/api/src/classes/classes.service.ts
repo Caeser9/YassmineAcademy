@@ -46,7 +46,7 @@ export class ClassesService {
   // ---------- reading ----------
 
   private async teacherProfile(teacherUserId: string) {
-    const result = await this.db.pool.query<{ id: string; time_zone: string }>('SELECT id, time_zone FROM teacher_profiles WHERE user_id = $1', [teacherUserId]);
+    const result = await this.db.pool.query<{ id: string; time_zone: string }>('SELECT id, time_zone FROM teacher_profiles WHERE id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $1)', [teacherUserId]);
     const profile = result.rows[0];
     if (!profile) throw new NotFoundException({ error: { code: 'TEACHER_PROFILE_MISSING', message: 'The teacher profile has not been activated.' } });
     return profile;
@@ -530,20 +530,19 @@ export class ClassesService {
 
   /** Streams a course file to the class teacher, or to a current member once its unit is unlocked. */
   async downloadFile(account: Account, fileId: string) {
-    const result = await this.db.pool.query<{ storage_key: string; original_name: string; mime_type: string; class_id: string; unit_id: string; teacher_user_id: string | null }>(
+    const result = await this.db.pool.query<{ storage_key: string; original_name: string; mime_type: string; class_id: string; unit_id: string; is_teacher: boolean }>(
       `SELECT course_unit_files.storage_key, course_unit_files.original_name, course_unit_files.mime_type, course_units.class_id,
-              course_units.id AS unit_id, teacher_profiles.user_id AS teacher_user_id
+              course_units.id AS unit_id, EXISTS (SELECT 1 FROM teacher_access WHERE teacher_access.teacher_id = classes.teacher_id AND teacher_access.user_id = $2) AS is_teacher
        FROM course_unit_files
        JOIN course_units ON course_units.id = course_unit_files.unit_id
        JOIN classes ON classes.id = course_units.class_id
-       JOIN teacher_profiles ON teacher_profiles.id = classes.teacher_id
        WHERE course_unit_files.id = $1`,
-      [fileId],
+      [fileId, account.id],
     );
     const file = result.rows[0];
     const denied = new ForbiddenException({ error: { code: 'FILE_ACCESS_DENIED', message: 'This material is not available yet.' } });
     if (!file) throw new NotFoundException({ error: { code: 'FILE_NOT_FOUND', message: 'File not found.' } });
-    if (!(account.role === 'teacher' && file.teacher_user_id === account.id)) {
+    if (!(account.role === 'teacher' && file.is_teacher)) {
       if (account.role !== 'student') throw denied;
       const member = await this.db.pool.query('SELECT 1 FROM class_members WHERE class_id = $1 AND student_id = $2 AND left_at IS NULL', [file.class_id, account.id]);
       if (!member.rowCount) throw denied;

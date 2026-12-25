@@ -191,6 +191,12 @@ Le site est en **français** à la première visite ; le bouton **FR / EN** de c
 - `/terms` et `/privacy` sont en français. Les informations de l'académie (responsable, adresse, contact, hébergeur, INPDP, remboursement, conservation) se remplissent dans **`apps/web/src/lib/site.ts`** ; ce qui manque y est marqué « à compléter ». `legalDraft` affiche « Version de travail » jusqu'à la relecture par un professionnel. Si la plateforme garde ou envoie une nouvelle information, mettre à jour `/privacy`.
 - Loi organique tunisienne n° 2004-63 : déclaration préalable à l'INPDP (art. 7), accord du tuteur **et** autorisation du juge de la famille pour un enfant (art. 28), autorisation pour un transfert à l'étranger (art. 51 et 52). À vérifier avec un professionnel avant l'ouverture. L'accord du parent est demandé à l'inscription d'un mineur (`users.parent_consent_at`, migration `031`).
 
+## Plusieurs comptes pour l'espace enseignante
+
+- `teacher_profiles.user_id` est le compte principal : son nom est montré aux familles et il reçoit les e-mails. Les autres comptes sont dans `teacher_members` (migration `035`), avec les mêmes droits.
+- Dans le code, chercher l'espace d'un compte avec la vue `teacher_access` (compte principal compris), jamais avec `teacher_profiles.user_id`.
+- `TEACHER_ACTION=create|replace|add|remove` choisit ce que fait `activate-teacher.ts` ; sur le serveur, `deploy/create-teacher.sh` (`--add`, `--remove`, `--replace`). Retirer un accès garde la ligne du compte : les paiements et les crédits gardent leur auteur.
+
 ## Google et partage du lien
 
 - `app/sitemap.ts` et `app/robots.ts` : l'accueil et l'inscription sont proposés à Google. Les pages privées portent `X-Robots-Tag: noindex` (`next.config.ts`). Une nouvelle page privée hors de ces dossiers est à y ajouter.

@@ -1483,20 +1483,76 @@ async function run() {
     );
   });
 
+  /** The same command as deploy/create-teacher.sh. */
+  const teacherCommand = (action: string, email: string, secret = '') => new Promise<{ code: number | null; output: string }>((done) => {
+    const child = spawn(process.execPath, ['--import', 'tsx', 'src/teacher/activate-teacher.ts'], {
+      cwd: apiRoot, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...childEnv, TEACHER_ACTION: action, TEACHER_EMAIL: email, TEACHER_FIRST_NAME: 'New', TEACHER_LAST_NAME: 'Teacher', TEACHER_INITIAL_PASSWORD: secret },
+    });
+    let output = ''; child.stdout.on('data', (part) => { output += part; }); child.stderr.on('data', (part) => { output += part; });
+    child.on('close', (code) => done({ code, output }));
+  });
+
+  await step('a second teacher account shares the same space, until its access is removed', async () => {
+    const fresh = randomBytes(18).toString('base64url');
+    const email = 'second-teacher@e2e.test';
+    for (const taken of ['student-a@e2e.test', 'teacher@e2e.test']) assert.match((await teacherCommand('add', taken, fresh)).output, /already belongs/);
+    const open = async () => {
+      const added = await teacherCommand('add', email, fresh); assert.equal(added.code, 0, added.output);
+      const actor = new Actor('second teacher');
+      assert.notEqual((await actor.call('POST', '/auth/login', { email, password: fresh })).status, 200, 'address not confirmed yet');
+      expectStatus(await actor.call('POST', '/auth/verify-email', { token: latestEmailTo(email)!.text.match(/verify-email#token=([\w-]+)/)![1] }), 200, 'address confirmed');
+      expectStatus(await actor.call('POST', '/auth/login', { email, password: fresh }), 200, 'signed in');
+      expectStatus(await actor.call('GET', '/teacher/dashboard'), 403, 'two-step verification first');
+      const secret = (await actor.call('POST', '/auth/totp/setup')).body.secret;
+      expectStatus(await actor.call('POST', '/auth/totp/enable', { code: totpNow(secret) }), 200, 'enabled');
+      return actor;
+    };
+    const second = await open();
+    // Exactly what the main account sees.
+    const lesson = (await db.query<{ id: string; class_id: string }>('SELECT id, class_id FROM lessons WHERE class_id IS NOT NULL LIMIT 1')).rows[0]!;
+    for (const path of ['/teacher/classes', '/teacher/students', '/teacher/students/search', '/teacher/lessons', '/teacher/lessons/search', '/teacher/availability', '/teacher/services',
+      '/teacher/payments', '/teacher/payment-methods', '/teacher/credits', '/teacher/google', `/teacher/classes/${lesson.class_id}`, `/teacher/classes/${lesson.class_id}/candidates`,
+      `/teacher/students/${ids.studentA}`, `/teacher/students/${ids.studentA}/credits`, `/teacher/lessons/${lesson.id}/attendance`, `/lessons/${lesson.id}`]) {
+      const [main, shared] = [await teacher.call('GET', path), await second.call('GET', path)];
+      expectStatus(shared, 200, path); assert.deepEqual(shared.body, main.body, path);
+    }
+    const [mainHome, secondHome] = [(await teacher.call('GET', '/teacher/dashboard')).body, (await second.call('GET', '/teacher/dashboard')).body];
+    assert.equal(secondHome.teacherName, 'New Teacher', 'greeted by their own name'); assert.equal(mainHome.teacherName, 'E2E Teacher');
+    assert.deepEqual({ ...secondHome, teacherName: '', unreadNotifications: 0 }, { ...mainHome, teacherName: '', unreadNotifications: 0 });
+    // The same rights: change a class, and answer for the academy.
+    const name = (await teacher.call('GET', `/teacher/classes/${lesson.class_id}`)).body.class.name;
+    expectStatus(await second.call('PUT', `/teacher/classes/${lesson.class_id}/name`, { name: 'Shared name' }), 200, 'rename');
+    assert.equal((await teacher.call('GET', `/teacher/classes/${lesson.class_id}`)).body.class.name, 'Shared name');
+    expectStatus(await teacher.call('PUT', `/teacher/classes/${lesson.class_id}/name`, { name }), 200, 'rename back');
+    const file = await db.query<{ id: string }>('SELECT id FROM course_unit_files LIMIT 1');
+    if (file.rows[0]) expectStatus(await second.download(`/course/files/${file.rows[0].id}`), 200, 'course file');
+    // Both are told in the platform; only the main account gets the email.
+    const unread = async (actor: Actor) => (await actor.call('GET', '/teacher/dashboard')).body.unreadNotifications as number;
+    const [mainBefore, secondBefore, mails, secondMails] = [await unread(teacher), await unread(second), emailCountTo('teacher@e2e.test'), emailCountTo(email)];
+    const requestId = randomUUID();
+    expectStatus(await studentB.call('POST', '/learning/payments', { serviceId: service.speaking, format: 'group', sessions: 1, method: 'd17', reference: 'SHARED', paidOn: civilDate(0), requestId }), 201, 'payment declared');
+    assert.equal(await unread(teacher), mainBefore + 1, 'main account told'); assert.equal(await unread(second), secondBefore + 1, 'second account told');
+    assert.equal(emailCountTo('teacher@e2e.test'), mails + 1); assert.equal(emailCountTo(email), secondMails, 'no email to the second account');
+    const payment = (await db.query<{ id: string }>("SELECT id FROM payments WHERE reference = 'SHARED'")).rows[0]!.id;
+    expectStatus(await second.call('POST', `/teacher/payments/${payment}/confirm`, { sessions: 1, amountMillimes: 40000 }), 200, 'the second account confirms a payment');
+    // Removing it.
+    assert.match((await teacherCommand('remove', 'teacher@e2e.test')).output, /main account cannot be removed/);
+    const removed = await teacherCommand('remove', email); assert.equal(removed.code, 0, removed.output);
+    assert.notEqual((await new Actor('removed').call('POST', '/auth/login', { email, password: fresh })).status, 200, 'cannot sign in');
+    expectStatus(await second.call('POST', '/auth/refresh'), 401, 'session closed');
+    assert.notEqual((await second.call('GET', '/teacher/classes')).status, 200, 'classes closed at once');
+    expectStatus(await teacher.call('GET', '/teacher/dashboard'), 200, 'main account untouched');
+    expectStatus(await (await open()).call('GET', '/teacher/classes'), 200, 'the access can be given again');
+  });
+
   // Last: the teacher of the other steps no longer exists after it.
   await step('the teacher account is given to a new address, with its classes', async () => {
     const fresh = randomBytes(18).toString('base64url');
-    const replace = (email: string, flag = 'yes') => new Promise<{ code: number | null; output: string }>((done) => {
-      const child = spawn(process.execPath, ['--import', 'tsx', 'src/teacher/activate-teacher.ts'], {
-        cwd: apiRoot, stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...childEnv, TEACHER_REPLACE: flag, TEACHER_EMAIL: email, TEACHER_FIRST_NAME: 'New', TEACHER_LAST_NAME: 'Teacher', TEACHER_INITIAL_PASSWORD: fresh },
-      });
-      let output = ''; child.stdout.on('data', (part) => { output += part; }); child.stderr.on('data', (part) => { output += part; });
-      child.on('close', (code) => done({ code, output }));
-    });
+    const replace = (email: string, action = 'replace') => teacherCommand(action, email, fresh);
     const classes = async () => (await db.query("SELECT count(*)::int AS total FROM classes JOIN teacher_profiles ON teacher_profiles.id = teacher_id WHERE user_id = $1", [ids.teacher])).rows[0]!.total;
     const before = await classes(); assert.ok(before > 0);
-    assert.match((await replace('new-teacher@e2e.test', 'no')).output, /already linked/);
+    assert.match((await replace('new-teacher@e2e.test', 'create')).output, /already linked/);
     assert.match((await replace('student-a@e2e.test')).output, /belongs to another account/);
     expectStatus(await new Actor('unchanged').call('POST', '/auth/login', { email: 'teacher@e2e.test', password }), 200, 'nothing changed after a refusal');
     const done = await replace('new-teacher@e2e.test');

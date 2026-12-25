@@ -220,7 +220,9 @@ export class DashboardService {
 
   private async teacherProfileId(teacherUserId: string) {
     const result = await this.db.pool.query<{ id: string; display_name: string; time_zone: string }>(
-      'SELECT id, display_name, time_zone FROM teacher_profiles WHERE user_id = $1',
+      // Someone who shares the space is greeted by their own name.
+      `SELECT id, COALESCE((SELECT users.display_name FROM teacher_members JOIN users ON users.id = teacher_members.user_id WHERE teacher_members.user_id = $1), display_name) AS display_name, time_zone
+       FROM teacher_profiles WHERE id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $1)`,
       [teacherUserId],
     );
     return result.rows[0] ?? null;
@@ -269,18 +271,18 @@ export class DashboardService {
          FROM class_members
          JOIN classes ON classes.id = class_members.class_id
          JOIN teacher_profiles ON teacher_profiles.id = classes.teacher_id
-         WHERE class_members.student_id = users.id AND class_members.left_at IS NULL AND teacher_profiles.user_id = $1
+         WHERE class_members.student_id = users.id AND class_members.left_at IS NULL AND teacher_profiles.id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $1)
        ) active_classes ON TRUE
        WHERE users.role = 'student'
          AND (users.track IS NOT NULL OR EXISTS (
            SELECT 1 FROM lessons
            JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
-           WHERE lessons.student_id = users.id AND teacher_profiles.user_id = $1
+           WHERE lessons.student_id = users.id AND teacher_profiles.id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $1)
          ) OR EXISTS (
            SELECT 1 FROM class_members
            JOIN classes ON classes.id = class_members.class_id
            JOIN teacher_profiles ON teacher_profiles.id = classes.teacher_id
-           WHERE class_members.student_id = users.id AND teacher_profiles.user_id = $1
+           WHERE class_members.student_id = users.id AND teacher_profiles.id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $1)
          ))
          AND ${filter.sql}`;
   }
@@ -303,7 +305,7 @@ export class DashboardService {
               level_assessments.additional_needs, level_assessments.completed_at,
               (SELECT lessons.starts_at FROM lessons WHERE ${lessonAudienceIncludes('users.id')}
                  AND lessons.status = 'scheduled' AND lessons.starts_at > now()
-                 AND lessons.teacher_id = (SELECT id FROM teacher_profiles WHERE user_id = $1)
+                 AND lessons.teacher_id = (SELECT id FROM teacher_profiles WHERE id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $1))
                  ORDER BY lessons.starts_at LIMIT 1) AS next_lesson_at
        ${this.teacherStudentsFrom(filter)}
        ORDER BY level_assessments.completed_at DESC NULLS LAST, users.created_at DESC, users.id

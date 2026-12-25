@@ -295,7 +295,7 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
 
   private async assertTeacher(teacherUserId: string, lessonId: string) {
     const owned = await this.db.pool.query(
-      'SELECT 1 FROM lessons JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id WHERE lessons.id = $1 AND teacher_profiles.user_id = $2', [lessonId, teacherUserId],
+      'SELECT 1 FROM lessons JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id WHERE lessons.id = $1 AND teacher_profiles.id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $2)', [lessonId, teacherUserId],
     );
     if (!owned.rowCount) throw lessonNotFound();
   }

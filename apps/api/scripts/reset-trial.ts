@@ -1,5 +1,5 @@
 /**
- * Start over with an empty academy, keeping the teacher's account, the services and the prices.
+ * Start over with an empty academy, keeping the teacher accounts, the services and the prices.
  *
  *   pnpm trial:reset              shows what would be kept and removed, changes nothing
  *   pnpm trial:reset --confirm    does it (stop `pnpm dev` first)
@@ -24,6 +24,7 @@ const kept: { table: string; where?: string }[] = [
   { table: 'user_totp', where: teacherOnly },
   { table: 'totp_recovery_codes', where: teacherOnly },
   { table: 'teacher_profiles' },
+  { table: 'teacher_members' },
   { table: 'teacher_availability_rules' },
   { table: 'teacher_unavailabilities' },
   { table: 'google_connections' },
@@ -89,7 +90,7 @@ async function main() {
     return rows;
   });
   console.table(before);
-  if (before.users?.kept !== 1) throw new Error(`Expected exactly one teacher account, found ${before.users?.kept ?? 0}. Nothing was changed.`);
+  if (!before.users?.kept) throw new Error('No teacher account was found. Nothing was changed.');
   if (!confirmed) {
     console.log('Preview only, nothing was changed. Run it again with --confirm to start over.');
     return;
@@ -104,7 +105,7 @@ async function main() {
     const migration = spawnSync(process.execPath, ['--import', 'tsx', 'src/db/migrate.ts'], { cwd: resolve(__dirname, '..'), env: { ...process.env, DATABASE_URL: urlOf(fresh) }, stdio: 'inherit' });
     if (migration.status !== 0) throw new Error('The new database could not be prepared.');
 
-    const teacherAvatar = await withClient(currentUrl, (source) => withClient(urlOf(fresh), async (target) => {
+    const teacherAvatars = await withClient(currentUrl, (source) => withClient(urlOf(fresh), async (target) => {
       await source.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       await target.query('BEGIN');
       // Remove the examples written by the migrations; the real rows replace them.
@@ -120,7 +121,7 @@ async function main() {
       }
       await target.query("SELECT setval(pg_get_serial_sequence('session_prices', 'id'), (SELECT COALESCE(max(id), 1) FROM session_prices))");
       await target.query('COMMIT');
-      return (await source.query<{ avatar_path: string | null }>("SELECT avatar_path FROM users WHERE role = 'teacher'")).rows[0]!.avatar_path;
+      return (await source.query<{ avatar_path: string | null }>("SELECT avatar_path FROM users WHERE role = 'teacher' AND avatar_path IS NOT NULL")).rows.map((row) => basename(row.avatar_path!));
     }));
 
     await waitUntilFree(urlOf('postgres'), current);
@@ -140,7 +141,7 @@ async function main() {
       // Kept out of /uploads, which is public.
       const destination = join(dirname(courseFilesDirectory()), `before-${stamp}`, basename(directory));
       for (const name of readdirSync(directory)) {
-        if (teacherAvatar && name === basename(teacherAvatar)) continue;
+        if (teacherAvatars.includes(name)) continue;
         mkdirSync(destination, { recursive: true });
         renameSync(join(directory, name), join(destination, name));
         moved += 1;

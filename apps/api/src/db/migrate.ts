@@ -37,6 +37,7 @@ const migrations = [
   { version: '032_lesson_reminders', file: '032_lesson_reminders.sql' },
   { version: '033_homework_reminders', file: '033_homework_reminders.sql' },
   { version: '034_student_tour', file: '034_student_tour.sql' },
+  { version: '035_shared_teacher_access', file: '035_shared_teacher_access.sql' },
 ];
 
 async function migrate() {
