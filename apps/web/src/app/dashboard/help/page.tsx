@@ -8,7 +8,7 @@ const topics = lazyText([
   { title: 'Groups and sessions', questions: [
     { question: 'How do I join a group?', answer: 'Choose a group that suits your level and your times, then click “Ask to join”. The answer of your teacher arrives in your notifications.', href: '/dashboard/groups', link: 'Find a group' },
     { question: 'No group suits me. What can I do?', answer: 'Give your free times at the bottom of the groups page. Your teacher sees them when creating a new group.', href: '/dashboard/groups', link: 'Give my free times' },
-    { question: 'How do I join a session?', answer: 'Open your lessons and click “Join lesson”. The button opens 5 minutes before the start. The session takes place on Google Meet, in a new tab.', href: '/dashboard/lessons', link: 'My lessons' },
+    { question: 'How do I join a session?', answer: 'Open your lessons and click “Join lesson”. The button opens five minutes before the start. The session takes place in our online classroom, in a new tab.', href: '/dashboard/lessons', link: 'My lessons' },
     { question: 'The button to join does not work.', answer: 'Check that the session starts in less than 5 minutes and that you have a session left. If your teacher has not started yet, wait on the page: the button turns green by itself.', href: '/dashboard/lessons', link: 'My lessons' },
     { question: 'I cannot come to a session.', answer: 'Announce your absence on the session, before the time shown there: the session is not counted. After that time it is counted, but telling your teacher still helps.', href: '/dashboard/lessons', link: 'My lessons' },
   ] },

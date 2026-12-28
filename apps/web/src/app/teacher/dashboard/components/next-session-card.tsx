@@ -3,7 +3,7 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { useCallback, useEffect, useState } from 'react';
-import type { GoogleConnectionStatus, LessonDetailResponse, TeacherLessonOverview } from '@yassmine/shared';
+import type { LessonDetailResponse, TeacherLessonOverview } from '@yassmine/shared';
 import { StartLessonPanel } from './start-lesson-panel';
 import { dateLocale, t } from '@/lib/i18n';
 
@@ -15,12 +15,10 @@ function sameDay(a: Date, b: Date, timeZone: string) {
 /** Overview card for the very next session, with the same "Start lesson" button as the lesson page. */
 export function NextSessionCard({ next, apiBaseUrl, timeZone }: { next: TeacherLessonOverview; apiBaseUrl: string; timeZone: string }) {
   const [lesson, setLesson] = useState<LessonDetailResponse | null>(null);
-  const [google, setGoogle] = useState<GoogleConnectionStatus | null>(null);
   const [message, setMessage] = useState('');
 
   useEffect(() => {
     void apiFetch(`${apiBaseUrl}/v1/lessons/${next.id}`).then(async (response) => response.ok ? setLesson(await response.json() as LessonDetailResponse) : undefined).catch(() => undefined);
-    void apiFetch(`${apiBaseUrl}/v1/teacher/google`).then(async (response) => response.ok ? setGoogle(await response.json() as GoogleConnectionStatus) : undefined).catch(() => undefined);
   }, [apiBaseUrl, next.id]);
   const patchLesson = useCallback((patch: Partial<LessonDetailResponse>) => setLesson((current) => current ? { ...current, ...patch } : current), []);
 
@@ -40,7 +38,7 @@ export function NextSessionCard({ next, apiBaseUrl, timeZone }: { next: TeacherL
     </div>
     <div className="teacher-next-actions">
       {lesson
-        ? <StartLessonPanel lesson={lesson} google={google} apiBaseUrl={apiBaseUrl} timeZone={timeZone} onChange={patchLesson} onMessage={setMessage} />
+        ? <StartLessonPanel lesson={lesson} apiBaseUrl={apiBaseUrl} timeZone={timeZone} onChange={patchLesson} onMessage={setMessage} />
         : <p className="teacher-muted">{t('Loading…')}</p>}
     </div>
   </section>;

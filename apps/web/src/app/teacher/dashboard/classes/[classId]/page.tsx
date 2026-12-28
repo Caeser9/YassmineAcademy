@@ -3,7 +3,7 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { use, useEffect, useState, type FormEvent } from 'react';
-import type { ClassCandidatesResponse, ClassSession, CourseUnitView, GoogleConnectionStatus, ServiceCatalogueResponse, TeacherClassDetailResponse } from '@yassmine/shared';
+import type { ClassCandidatesResponse, ClassSession, CourseUnitView, ServiceCatalogueResponse, TeacherClassDetailResponse } from '@yassmine/shared';
 import { formatTeacherDate, useTeacherDashboard } from '../../components/teacher-dashboard-provider';
 import { availabilityText } from '../../../../components/availability';
 import { formatLabels, levelLabels, stageLabels } from '../../../../components/track-fields';
@@ -99,8 +99,6 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   const [schedule, setSchedule] = useState<ScheduleValue | null>(null);
   const [meetingDraft, setMeetingDraft] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
-  const [google, setGoogle] = useState<GoogleConnectionStatus | null>(null);
-  useEffect(() => { void apiFetch(`${apiBaseUrl}/v1/teacher/google`).then(async (r) => r.ok ? setGoogle(await r.json() as GoogleConnectionStatus) : undefined).catch(() => undefined); }, [apiBaseUrl]);
   const [services, setServices] = useState<ServiceCatalogueResponse['services']>([]);
   const [serviceDraft, setServiceDraft] = useState('');
   const [enrolment, setEnrolment] = useState<{ level: string; openToRequests: boolean } | null>(null);
@@ -263,7 +261,7 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
     </div>
 
     {info.track === 'training' && !info.service && !info.archived ? <p className="class-notice class-notice-warning">{t('This class has no service yet, so you cannot add students.')} <button className="link-button" type="button" onClick={() => selectTab('settings')}>{t('Choose its service')}</button></p> : null}
-    {!info.archived && !info.meetingUrl && google && !google.connected ? <p className="class-notice class-notice-warning">{t('No meeting link: students cannot join yet.')} <a href="/teacher/dashboard/classes">{t('Connect your Google account')}</a> {t('to create a Google Meet automatically for each session, or')} <button className="link-button" type="button" onClick={() => selectTab('settings')}>{t('add a fixed link')}</button>.</p> : null}
+    {!info.archived && !info.meetingUrl ? <p className="class-notice class-notice-warning">{t('A private Jitsi room is generated automatically five minutes before each session.')} {' '}{t('You can also set one fixed meeting link in the settings.')}</p> : null}
 
     <nav className="class-tabs" aria-label={t('Class sections')}>
       {tabs.map(([value, label]) => <button key={value} type="button" className={tab === value ? 'class-tab-active' : ''} aria-current={tab === value ? 'page' : undefined} onClick={() => selectTab(value)}>
@@ -371,20 +369,17 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
         </form>
       </> : null}
       <h3>{t('Meeting link')}</h3>
-      <p className="teacher-muted">{google?.connected
-        ? <>{t('Leave this empty: each session gets its own Google Meet, {v1} (account {v3}). Add a fixed link only if you prefer to reuse the same room.', { v1: google.creationMode === 'manual' ? t('created when you click “Start lesson”') : t('created automatically 5 minutes before it starts'), v3: google.email ?? t('connected') })}</>
-        : <>{t('Connect your Google account on the Classes page to create a Google Meet automatically for each session. Or paste one reusable link here (Google Meet:')} <strong>{t('New meeting → Create a meeting for later')}</strong>).</>}
-        {' '}{t('Students get the link 5 minutes before each session.')}</p>
+      <p className="teacher-muted">{t('Leave this empty to create a private Jitsi room for each session. Or paste a fixed meeting link if you want to reuse the same room.')}{' '}{t('Students get the link five minutes before each session.')}</p>
       {meetingDraft === null
         ? <div className="meeting-link">
-            {info.meetingUrl ? <p><a href={info.meetingUrl} target="_blank" rel="noopener noreferrer">{info.meetingUrl}</a></p> : <p className="teacher-muted">{google?.connected ? (google.creationMode === 'manual' ? t('A Google Meet is created when you start each session.') : t('Automatic Google Meet for each session.')) : t('No meeting link yet.')}</p>}
+            {info.meetingUrl ? <p><a href={info.meetingUrl} target="_blank" rel="noopener noreferrer">{info.meetingUrl}</a></p> : <p className="teacher-muted">{t('A private Jitsi room is created automatically for each session.')}</p>}
             {!info.archived ? <div className="course-unit-buttons">
               <button className="text-button" type="button" onClick={() => setMeetingDraft(info.meetingUrl ?? '')}>{info.meetingUrl ? t('Change link') : t('Use a fixed link')}</button>
-              {info.meetingUrl && google?.connected ? <button className="link-button" type="button" disabled={busy} onClick={() => void request(`${base}/classes/${classId}/meeting`, json('PUT', { meetingUrl: null }), t('Fixed link removed: each session now gets its own Google Meet.'))}>{t('Use automatic links instead')}</button> : null}
+              {info.meetingUrl ? <button className="link-button" type="button" disabled={busy} onClick={() => void request(`${base}/classes/${classId}/meeting`, json('PUT', { meetingUrl: null }), t('Fixed link removed: each session now gets its own Jitsi room.'))}>{t('Use automatic links instead')}</button> : null}
             </div> : null}
           </div>
         : <form className="meeting-link-form" onSubmit={(event) => void saveMeeting(event)}>
-            <input type="url" placeholder="https://meet.google.com/abc-defg-hij" value={meetingDraft} onChange={(event) => setMeetingDraft(event.target.value)} />
+            <input type="url" placeholder="https://meet.yassmineacademy.com/room-name" value={meetingDraft} onChange={(event) => setMeetingDraft(event.target.value)} />
             <button className="register-button compact" type="submit" disabled={busy}>{t('Save')}</button>
             <button className="text-button" type="button" onClick={() => setMeetingDraft(null)}>{t('Cancel')}</button>
           </form>}

@@ -23,7 +23,7 @@ const questions = lazyText([
   ['Can I register my child?', 'Yes. Create the account with your own email address and your child’s date of birth. You follow everything from that account.'],
   ['Can I take several courses?', 'Yes. You can choose several English services and join one class for each.'],
   ['How much does it cost?', 'The price depends on the service, the format or the school level. You see it as soon as you create your free account, before you commit to anything.'],
-  ['What do I need?', 'A phone, tablet or computer with a microphone, a camera and an internet connection. Classes take place on Google Meet.'],
+  ['What do I need?', 'A phone, tablet or computer with a microphone, a camera and an internet connection. Classes take place in our online classroom.'],
 ]);
 
 export function HomeContent() {

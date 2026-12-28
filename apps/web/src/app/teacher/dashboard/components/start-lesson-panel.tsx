@@ -3,7 +3,7 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { useCallback, useState } from 'react';
-import type { ApiError, GoogleConnectionStatus, LessonDetailResponse, StartMeetResponse } from '@yassmine/shared';
+import type { ApiError, LessonDetailResponse, StartMeetResponse } from '@yassmine/shared';
 import { JoinLessonButton } from '../../../components/join-lesson-button';
 import { dateLocale, t } from '@/lib/i18n';
 
@@ -14,9 +14,8 @@ type StartableLesson = Pick<LessonDetailResponse, 'id' | 'startsAt' | 'endsAt' |
  * lesson page. Starting opens the meeting and tells the students once; "Resend notification" tells
  * them again on purpose.
  */
-export function StartLessonPanel({ lesson, google, apiBaseUrl, timeZone, compact, onChange, onMessage }: {
+export function StartLessonPanel({ lesson, apiBaseUrl, timeZone, compact, onChange, onMessage }: {
   lesson: StartableLesson;
-  google: GoogleConnectionStatus | null;
   apiBaseUrl: string;
   timeZone: string;
   compact?: boolean;
@@ -26,7 +25,7 @@ export function StartLessonPanel({ lesson, google, apiBaseUrl, timeZone, compact
   const [busy, setBusy] = useState(false);
   const lessonId = lesson.id;
 
-  // While the Google Meet is being created automatically, only the link is refreshed.
+  // Refresh the session link when its join window opens; the API prepares its Jitsi room then.
   const refreshLink = useCallback(() => {
     void apiFetch(`${apiBaseUrl}/v1/lessons/${lessonId}`)
       .then(async (response) => response.ok ? await response.json() as LessonDetailResponse : null)
@@ -71,16 +70,10 @@ export function StartLessonPanel({ lesson, google, apiBaseUrl, timeZone, compact
     }
   }
 
-  // Known to be impossible: no link, and no Google account to create one.
-  const blocked = !lesson.videoUrl && google !== null && !google.connected;
   const running = lesson.status === 'scheduled' && new Date(lesson.endsAt) > new Date();
   return <>
     <JoinLessonButton startsAt={lesson.startsAt} endsAt={lesson.endsAt} status={lesson.status} url={lesson.videoUrl} timeZone={timeZone} compact={compact}
-      onWindowOpen={google?.connected && google.creationMode === 'automatic' ? refreshLink : undefined}
-      onStart={() => void start()} starting={busy} startBlocked={blocked}
-      missingLinkHint={blocked ? <>{t('This lesson has no meeting link yet.')} {lesson.classId
-        ? <a href={`/teacher/dashboard/classes/${lesson.classId}#settings`}>{t('Add a fixed link to the class')}</a>
-        : <a href={`/teacher/dashboard/lessons/${lesson.id}`}>{t('Add a link to the lesson')}</a>}{google?.configured ? <>{t(', or')} <a href="/teacher/dashboard/classes">{t('connect your Google account')}</a></> : null}{t(', then come back here.')}</> : undefined} />
+      onWindowOpen={refreshLink} onStart={() => void start()} starting={busy} />
     {lesson.studentsNotifiedAt && running
       ? <p className="meet-notified" role="status">
           <span aria-hidden="true">✓</span> {t('Students notified at')} {new Intl.DateTimeFormat(dateLocale(), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(new Date(lesson.studentsNotifiedAt))}{t('. Clicking Start lesson again only reopens the meeting.')}

@@ -158,16 +158,16 @@ export class EmailService {
     }
   }
 
-  async sendGoogleMeetNotification(
+  async sendMeetingNotification(
     to: string,
     studentName: string,
-    meetUrl: string,
+    meetingUrl: string,
     startsAt: Date,
     timeZone: string,
     teacherName: string,
   ) {
     if (!this.config) {
-      this.logger.warn(`Email not configured. Skipping Google Meet invite to ${to}`);
+      this.logger.warn(`Email not configured. Skipping meeting invite to ${to}`);
       return false;
     }
     const formattedDate = new Intl.DateTimeFormat('fr-FR', {
@@ -175,21 +175,21 @@ export class EmailService {
     }).format(startsAt);
 
     try {
-      await this.sendEmail(to, `Votre cours d'anglais sur Google Meet avec ${teacherName} - Yassmine Academy`, {
+      await this.sendEmail(to, `Votre cours d'anglais en ligne avec ${teacherName} - Yassmine Academy`, {
         language: 'fr',
-        title: "Votre cours d'anglais démarre sur Google Meet",
+        title: "Votre cours d'anglais démarre",
         greeting: `Bonjour ${studentName},`,
         lines: [
           `Votre professeur ${teacherName} a démarré la réunion en ligne.`,
           `Séance : ${formattedDate} (${timeZone})`,
         ],
-        button: { label: 'Rejoindre la réunion', url: meetUrl },
+        button: { label: 'Rejoindre la réunion', url: meetingUrl },
         showLink: true,
         notes: [`Retrouvez vos cours et vos devoirs dans votre espace : ${this.config.publicUrl}/dashboard`],
       });
       return true;
     } catch (error) {
-      this.logger.error(`Failed to send Google Meet email to ${to}: ${error instanceof Error ? error.message : 'Unknown'}`);
+      this.logger.error(`Failed to send meeting email to ${to}: ${error instanceof Error ? error.message : 'Unknown'}`);
       return false;
     }
   }

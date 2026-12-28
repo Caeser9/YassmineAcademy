@@ -52,32 +52,15 @@ const childEnv = {
   AUTH_COOKIE_PATH: '/v1/auth',
 };
 
-// ---------- fake Google (OAuth + Calendar) ----------
-const fakeGoogle = { inserts: 0, revokes: 0, port: 0, server: undefined as Server | undefined };
-const fakeMeetUrl = 'https://meet.google.com/fak-eabc-xyz';
-async function startFakeGoogle() {
-  fakeGoogle.server = createServer((request, response) => {
+// ---------- fake external service (password leak range lookup) ----------
+const fakeExternal = { port: 0, server: undefined as Server | undefined };
+async function startFakeExternal() {
+  fakeExternal.server = createServer((request, response) => {
     let body = '';
     request.on('data', (chunk) => { body += chunk; });
     request.on('end', () => {
       const send = (status: number, payload: unknown) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(payload)); };
       const url = new URL(request.url ?? '/', 'http://fake');
-      if (url.pathname === '/token') {
-        const form = new URLSearchParams(body);
-        if (form.get('grant_type') === 'authorization_code' && form.get('code') === 'good') {
-          const idToken = ['e30', Buffer.from(JSON.stringify({ email: 'teacher.google@gmail.com' })).toString('base64url'), 'sig'].join('.');
-          return send(200, { access_token: 'at-1', refresh_token: 'rt-1', expires_in: 3600, scope: 'openid email https://www.googleapis.com/auth/calendar.events', id_token: idToken });
-        }
-        if (form.get('grant_type') === 'refresh_token' && form.get('refresh_token') === 'rt-1') return send(200, { access_token: 'at-1', expires_in: 3600 });
-        return send(400, { error: 'invalid_grant' });
-      }
-      if (url.pathname === '/calendar/v3/calendars/primary/events' && request.method === 'POST') {
-        if (request.headers.authorization !== 'Bearer at-1' || url.searchParams.get('conferenceDataVersion') !== '1') return send(401, { error: 'unauthorized' });
-        const event = JSON.parse(body) as { conferenceData?: { createRequest?: { conferenceSolutionKey?: { type?: string } } } };
-        if (event.conferenceData?.createRequest?.conferenceSolutionKey?.type !== 'hangoutsMeet') return send(400, { error: 'no meet requested' });
-        fakeGoogle.inserts += 1;
-        return send(200, { id: `evt-${fakeGoogle.inserts}`, hangoutLink: fakeMeetUrl, conferenceData: { createRequest: { status: { statusCode: 'success' } } } });
-      }
       // Stands for the password leak service: only one password is "leaked".
       if (url.pathname.startsWith('/range/')) {
         if (leakServiceFailures > 0) { leakServiceFailures -= 1; return send(503, {}); }
@@ -85,17 +68,14 @@ async function startFakeGoogle() {
         response.writeHead(200, { 'Content-Type': 'text/plain' });
         return response.end(`${'0'.repeat(35)}:1\r\n${url.pathname.endsWith(sha1.slice(0, 5)) ? sha1.slice(5) : 'F'.repeat(35)}:9`);
       }
-      if (url.pathname === '/revoke') { fakeGoogle.revokes += 1; return send(200, {}); }
       return send(404, { error: 'not found' });
     });
   });
-  await new Promise<void>((done) => fakeGoogle.server!.listen(0, '127.0.0.1', done));
-  fakeGoogle.port = (fakeGoogle.server.address() as { port: number }).port;
-  const fake = `http://127.0.0.1:${fakeGoogle.port}`;
+  await new Promise<void>((done) => fakeExternal.server!.listen(0, '127.0.0.1', done));
+  fakeExternal.port = (fakeExternal.server.address() as { port: number }).port;
+  const fake = `http://127.0.0.1:${fakeExternal.port}`;
   Object.assign(childEnv, {
-    GOOGLE_CLIENT_ID: 'e2e-client', GOOGLE_CLIENT_SECRET: 'e2e-secret', GOOGLE_REDIRECT_URI: `http://127.0.0.1:${port}/v1/teacher/google/callback`,
-    GOOGLE_AUTH_URL: `${fake}/auth`, GOOGLE_TOKEN_URL: `${fake}/token`, GOOGLE_REVOKE_URL: `${fake}/revoke`,
-    PASSWORD_RANGE_URL: `${fake}/range`, GOOGLE_CALENDAR_API: `${fake}/calendar/v3`, GOOGLE_MEET_TICK_MS: '1000',
+    PASSWORD_RANGE_URL: `${fake}/range`, JITSI_BASE_URL: 'https://meet.example.test', JITSI_MEETING_TICK_MS: '1000',
   });
 }
 
@@ -555,13 +535,13 @@ async function run() {
     const tooEarly = await teacher.call('POST', `/lessons/${nextSession}/start-meet`);
     expectStatus(tooEarly, 409, 'start days before');
     expectStatus(await teacher.call('PUT', `/teacher/classes/${individual.class.id}/meeting`, { meetingUrl: 'http://insecure.example' }), 400, 'http link refused');
-    const saved = await teacher.call('PUT', `/teacher/classes/${individual.class.id}/meeting`, { meetingUrl: 'https://meet.google.com/abc-defg-hij' });
+    const saved = await teacher.call('PUT', `/teacher/classes/${individual.class.id}/meeting`, { meetingUrl: 'https://meet.example.test/fixed-individual-room' });
     expectStatus(saved, 200, 'save meeting link');
-    assert.equal(saved.body.class.meetingUrl, 'https://meet.google.com/abc-defg-hij');
+    assert.equal(saved.body.class.meetingUrl, 'https://meet.example.test/fixed-individual-room');
     const early = await studentA.call('GET', `/lessons/${nextSession}`);
     assert.equal(early.body.videoUrl, null, 'no link days before');
     assert.ok(early.body.joinOpensAt, 'join time announced');
-    assert.equal((await teacher.call('GET', `/lessons/${nextSession}`)).body.videoUrl, 'https://meet.google.com/abc-defg-hij', 'teacher sees the link');
+    assert.equal((await teacher.call('GET', `/lessons/${nextSession}`)).body.videoUrl, 'https://meet.example.test/fixed-individual-room', 'teacher sees the link');
     const course = await studentA.call('GET', '/course');
     assert.equal(course.body.class.meetingUrl, null, 'course page never leaks the link');
     // Six minutes before the start: still closed. Four minutes before: open.
@@ -569,12 +549,12 @@ async function run() {
     assert.equal((await studentA.call('GET', `/lessons/${nextSession}`)).body.videoUrl, null, 'closed at T-6');
     expectStatus(await teacher.call('POST', `/lessons/${nextSession}/start-meet`), 409, 'teacher start at T-6');
     await db.query("UPDATE lessons SET starts_at = now() + interval '4 minutes', ends_at = now() + interval '64 minutes' WHERE id = $1", [nextSession]);
-    assert.equal((await studentA.call('GET', `/lessons/${nextSession}`)).body.videoUrl, 'https://meet.google.com/abc-defg-hij', 'open at T-4');
+    assert.equal((await studentA.call('GET', `/lessons/${nextSession}`)).body.videoUrl, 'https://meet.example.test/fixed-individual-room', 'open at T-4');
     const dashboard = await studentA.call('GET', '/dashboard/student');
-    assert.equal(dashboard.body.upcomingLessons.find((lesson: { id: string }) => lesson.id === nextSession)?.videoUrl, 'https://meet.google.com/abc-defg-hij');
+    assert.equal(dashboard.body.upcomingLessons.find((lesson: { id: string }) => lesson.id === nextSession)?.videoUrl, 'https://meet.example.test/fixed-individual-room');
   });
 
-  await step('Google Meet notifies the class members, once per session', async () => {
+  await step('meeting links notify the class members, once per session', async () => {
     const meetNotifications = async () => (await studentA.call('GET', '/notifications')).body.notifications.filter((item: { lessonId: string }) => item.lessonId === nextSession).length;
     expectStatus(await teacher.call('POST', `/lessons/${nextSession}/resend-notification`), 409, 'nothing to resend before the start');
     const first = await teacher.call('POST', `/lessons/${nextSession}/start-meet`);
@@ -613,86 +593,50 @@ async function run() {
     const session = (await child.call('GET', '/dashboard/student')).body.upcomingLessons[0];
     assert.equal(session?.className, 'Primary group');
     expectStatus(await teacher.call('POST', `/lessons/${session.id}/start-meet`), 409, 'no meeting link yet');
-    expectStatus(await teacher.call('PUT', `/teacher/classes/${supportClass.class.id}/meeting`, { meetingUrl: 'https://meet.google.com/xyz-abcd-efg' }), 200, 'support class link');
+    expectStatus(await teacher.call('PUT', `/teacher/classes/${supportClass.class.id}/meeting`, { meetingUrl: 'https://meet.example.test/fixed-support-room' }), 200, 'support class link');
     await db.query("UPDATE lessons SET starts_at = now() + interval '3 minutes', ends_at = now() + interval '93 minutes' WHERE id = $1", [session.id]);
     expectStatus(await teacher.call('POST', `/lessons/${session.id}/start-meet`), 200, 'meet');
-    assert.equal((await child.call('GET', `/lessons/${session.id}`)).body.videoUrl, 'https://meet.google.com/xyz-abcd-efg', 'the student can join');
+    assert.equal((await child.call('GET', `/lessons/${session.id}`)).body.videoUrl, 'https://meet.example.test/fixed-support-room', 'the student can join');
     assert.ok(latestEmailTo('child@e2e.test'), 'invitation received');
   });
 
-  await step('Google Meet links are created automatically 5 minutes before', async () => {
-    const before = await teacher.call('GET', '/teacher/google');
-    assert.equal(before.body.configured, true); assert.equal(before.body.connected, false);
-    const connect = await teacher.redirect('/teacher/google/connect');
-    expectStatus({ status: connect.status, body: connect.location }, 302, 'connect redirect');
-    const consent = new URL(connect.location);
-    assert.equal(consent.searchParams.get('client_id'), 'e2e-client');
-    assert.match(consent.searchParams.get('scope') ?? '', /calendar\.events/);
-    assert.equal(consent.searchParams.get('access_type'), 'offline');
-    const state = consent.searchParams.get('state')!;
-    const forged = await studentA.redirect(`/teacher/google/callback?code=good&state=${encodeURIComponent(state)}`);
-    assert.match(forged.location, /google=failed/, 'student cannot complete the teacher connection');
-    assert.equal((await teacher.call('GET', '/teacher/google')).body.connected, false);
-    const badState = await teacher.redirect('/teacher/google/callback?code=good&state=forged');
-    assert.match(badState.location, /google=failed/);
-    const done = await teacher.redirect(`/teacher/google/callback?code=good&state=${encodeURIComponent(state)}`);
-    assert.match(done.location, /\/teacher\/dashboard\/classes\?google=connected$/);
-    const after = await teacher.call('GET', '/teacher/google');
-    assert.equal(after.body.connected, true); assert.equal(after.body.email, 'teacher.google@gmail.com');
-
-    // A class without a fixed link: its sessions get a Meet automatically.
+  await step('private Jitsi rooms are prepared automatically and differ by session', async () => {
     await db.query("UPDATE lessons SET starts_at = now() + interval '300 days', ends_at = now() + interval '300 days 90 minutes' WHERE class_id = $1 AND starts_at < now() + interval '1 day'", [supportClass.class.id]);
-    const created = await teacher.call('POST', '/teacher/classes', { name: 'Auto Meet', track: 'training', format: 'group', serviceId: service.speaking, startsOn: civilDate(0), endsOn: civilDate(20), slots: [{ weekday: day, startTime: '20:00' }] });
+    const created = await teacher.call('POST', '/teacher/classes', { name: 'Auto Jitsi', track: 'training', format: 'group', serviceId: service.speaking, startsOn: civilDate(0), endsOn: civilDate(20), slots: [{ weekday: day, startTime: '20:00' }] });
     expectStatus(created, 201, 'class without link');
     expectStatus(await teacher.call('POST', `/teacher/classes/${created.body.class.id}/members`, { studentId: ids.studentB }), 201, 'add B');
     await db.query("UPDATE class_members SET joined_at = now() - interval '1 day' WHERE student_id = $1 AND left_at IS NULL", [ids.studentB]);
     const [soon, later] = created.body.sessions as { id: string }[];
     assert.equal((await studentB.call('GET', `/lessons/${soon!.id}`)).body.videoUrl, null, 'nothing before the window');
-    assert.equal(fakeGoogle.inserts, 0, 'no meeting created early');
+    assert.equal((await db.query('SELECT video_url FROM lessons WHERE id = $1', [soon!.id])).rows[0]?.video_url, null, 'no room created early');
     await db.query("UPDATE lessons SET starts_at = now() + interval '3 minutes', ends_at = now() + interval '63 minutes' WHERE id = $1", [soon!.id]);
-    // The background job (every second in this test) creates the Meet.
+    // The background job (every second in this test) reserves the Jitsi room.
     let link: string | null = null;
     for (let attempt = 0; attempt < 20 && !link; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 500));
       link = (await db.query<{ video_url: string | null }>('SELECT video_url FROM lessons WHERE id = $1', [soon!.id])).rows[0]?.video_url ?? null;
     }
-    assert.equal(link, fakeMeetUrl, 'Meet created by the background job');
+    assert.match(link ?? '', /^https:\/\/meet\.example\.test\/ya-[a-f0-9]{36}$/, 'Jitsi room created by the background job');
     const studentView = await studentB.call('GET', `/lessons/${soon!.id}`);
-    assert.equal(studentView.body.videoUrl, fakeMeetUrl, 'student can join');
+    assert.equal(studentView.body.videoUrl, link, 'student can join');
     await Promise.all([studentB.call('GET', `/lessons/${soon!.id}`), teacher.call('GET', `/lessons/${soon!.id}`), studentB.call('GET', '/dashboard/student')]);
-    assert.equal(fakeGoogle.inserts, 1, 'exactly one meeting per session');
     assert.equal((await studentB.call('GET', `/lessons/${later!.id}`)).body.videoUrl, null, 'later sessions stay closed');
     expectStatus(await teacher.call('POST', `/lessons/${soon!.id}/start-meet`), 200, 'teacher starts');
-    assert.equal(after.body.creationMode, 'automatic', 'automatic by default');
-
-    // Manual mode: nothing is created before the teacher clicks "Start lesson".
-    expectStatus(await studentB.call('PUT', '/teacher/google/mode', { creationMode: 'manual' }), 401, 'student cannot change the mode');
-    expectStatus(await teacher.call('PUT', '/teacher/google/mode', { creationMode: 'sometimes' }), 400, 'unknown mode');
-    const manual = await teacher.call('PUT', '/teacher/google/mode', { creationMode: 'manual' });
-    expectStatus(manual, 200, 'manual mode'); assert.equal(manual.body.creationMode, 'manual');
     // Free the slot first (one teacher, one session at a time).
     await db.query("UPDATE lessons SET starts_at = now() + interval '320 days', ends_at = now() + interval '320 days 1 hour' WHERE id = $1", [soon!.id]);
     await db.query("UPDATE lessons SET starts_at = now() + interval '3 minutes', ends_at = now() + interval '63 minutes' WHERE id = $1", [later!.id]);
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
-    const overview = await teacher.call('GET', '/teacher/dashboard');
-    assert.equal(overview.body.nextLesson?.id, later!.id, 'overview shows the very next session');
-    await db.query("UPDATE lessons SET starts_at = now() - interval '2 minutes' WHERE id = $1", [later!.id]);
-    assert.equal((await teacher.call('GET', '/teacher/dashboard')).body.nextLesson?.id, later!.id, 'still shown once in progress');
-    const waiting = await studentB.call('GET', `/lessons/${later!.id}`);
-    assert.equal(waiting.body.videoUrl, null, 'no link before the teacher starts');
-    assert.equal(waiting.body.waitsForTeacher, true, 'student waits for the teacher');
-    const dashboardWaiting = (await studentB.call('GET', '/dashboard/student')).body.upcomingLessons.find((lesson: { id: string }) => lesson.id === later!.id);
-    assert.equal(dashboardWaiting?.waitsForTeacher, true, 'dashboard also says waiting');
-    assert.equal(fakeGoogle.inserts, 1, 'background job does nothing in manual mode');
+    let laterLink: string | null = null;
+    for (let attempt = 0; attempt < 20 && !laterLink; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      laterLink = (await db.query<{ video_url: string | null }>('SELECT video_url FROM lessons WHERE id = $1', [later!.id])).rows[0]?.video_url ?? null;
+    }
+    assert.match(laterLink ?? '', /^https:\/\/meet\.example\.test\/ya-[a-f0-9]{36}$/, 'second Jitsi room created');
+    assert.notEqual(laterLink, link, 'each session has a different room');
     const started = await teacher.call('POST', `/lessons/${later!.id}/start-meet`);
-    expectStatus(started, 200, 'teacher starts in manual mode');
-    assert.equal(fakeGoogle.inserts, 2, 'Meet created on Start lesson');
+    expectStatus(started, 200, 'teacher starts the second session');
     const joined = await studentB.call('GET', `/lessons/${later!.id}`);
-    assert.equal(joined.body.videoUrl, fakeMeetUrl, 'student can join after the start'); assert.equal(joined.body.waitsForTeacher, false);
+    assert.equal(joined.body.videoUrl, laterLink, 'student can join after the start');
     await db.query("UPDATE lessons SET starts_at = now() + interval '330 days', ends_at = now() + interval '330 days 1 hour' WHERE id = $1", [later!.id]);
-    const disconnected = await teacher.call('DELETE', '/teacher/google');
-    expectStatus(disconnected, 200, 'disconnect'); assert.equal(disconnected.body.connected, false);
-    assert.equal(fakeGoogle.revokes, 1, 'access revoked at Google');
     await db.query("UPDATE lessons SET starts_at = now() + interval '320 days', ends_at = now() + interval '320 days 1 hour' WHERE id = $1", [soon!.id]);
     expectStatus(await teacher.call('DELETE', `/teacher/classes/${created.body.class.id}/members/${ids.studentB}`), 200, 'B leaves the class');
   });
@@ -1139,7 +1083,7 @@ async function run() {
   await step('no credit: the student cannot join, unless the teacher allows it', async () => {
     const wants = { track: 'training', preferredFormat: 'group', serviceIds: [service.speaking] };
     for (const actor of [studentB, newcomer]) expectStatus(await actor.call('PUT', '/learning/choice', wants), 200, 'both want Speaking Club');
-    const link = 'https://meet.google.com/aaa-bbbb-ccc';
+    const link = 'https://meet.example.test/reminder-room';
     const created = await teacher.call('POST', '/teacher/classes', {
       name: 'Paid class', track: 'training', format: 'group', serviceId: service.speaking, startsOn: civilDate(3), endsOn: civilDate(40), meetingUrl: link,
       slots: [{ weekday: (day + 5) % 7, startTime: '05:00' }], studentIds: [ids.studentB, ids.newcomer]
@@ -1214,7 +1158,7 @@ async function run() {
   });
 
   await step('reminders: 24 h and 1 h before, once, not to absent students', async () => {
-    const link = 'https://meet.google.com/rem-inde-rrr';
+    const link = 'https://meet.example.test/paid-class-room';
     const created = await teacher.call('POST', '/teacher/classes', {
       name: 'Reminded class', track: 'training', format: 'group', serviceId: service.speaking, startsOn: civilDate(3), endsOn: civilDate(40), meetingUrl: link,
       slots: [{ weekday: (day + 5) % 7, startTime: '05:00' }], studentIds: [ids.studentB, ids.newcomer]
@@ -1512,7 +1456,7 @@ async function run() {
     // Exactly what the main account sees.
     const lesson = (await db.query<{ id: string; class_id: string }>('SELECT id, class_id FROM lessons WHERE class_id IS NOT NULL LIMIT 1')).rows[0]!;
     for (const path of ['/teacher/classes', '/teacher/students', '/teacher/students/search', '/teacher/lessons', '/teacher/lessons/search', '/teacher/availability', '/teacher/services',
-      '/teacher/payments', '/teacher/payment-methods', '/teacher/credits', '/teacher/google', `/teacher/classes/${lesson.class_id}`, `/teacher/classes/${lesson.class_id}/candidates`,
+      '/teacher/payments', '/teacher/payment-methods', '/teacher/credits', `/teacher/classes/${lesson.class_id}`, `/teacher/classes/${lesson.class_id}/candidates`,
       `/teacher/students/${ids.studentA}`, `/teacher/students/${ids.studentA}/credits`, `/teacher/lessons/${lesson.id}/attendance`, `/lessons/${lesson.id}`]) {
       const [main, shared] = [await teacher.call('GET', path), await second.call('GET', path)];
       expectStatus(shared, 200, path); assert.deepEqual(shared.body, main.body, path);
@@ -1584,12 +1528,12 @@ async function main() {
   let api: ChildProcess | undefined;
   try {
     await resetDatabase();
-    await startFakeGoogle();
+    await startFakeExternal();
     api = await startApi();
     await run();
   } finally {
     api?.kill();
-    fakeGoogle.server?.close();
+    fakeExternal.server?.close();
     await withAdmin((client) => client.query(`DROP DATABASE IF EXISTS ${testDbName} WITH (FORCE)`)).catch(() => undefined);
     rmSync(outbox, { recursive: true, force: true });
     rmSync(`${outbox}-course-files`, { recursive: true, force: true });

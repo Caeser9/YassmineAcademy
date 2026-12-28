@@ -89,10 +89,9 @@ export class DashboardService {
       `SELECT lessons.id, lessons.starts_at, lessons.ends_at, lessons.status::text AS status, lessons.kind::text AS kind,
               ${LESSON_LEVEL} AS level, ${LESSON_GOAL} AS goal, COALESCE(lessons.video_url, lesson_class.meeting_url) AS video_url, lesson_class.name AS class_name,
               teacher_profiles.time_zone, teacher_profiles.cancellation_notice_hours, attendance.announced_at, attendance.charged, ${lacksCredit(`$${filter.params.length + 1}::uuid`)} AS without_credit,
-              (COALESCE(lessons.video_url, lesson_class.meeting_url) IS NULL AND google_connections.creation_mode = 'manual') AS waits_for_teacher
+              FALSE AS waits_for_teacher
        FROM lessons
        JOIN teacher_profiles ON teacher_profiles.id = lessons.teacher_id
-       LEFT JOIN google_connections ON google_connections.teacher_id = lessons.teacher_id
        ${LESSON_CONTEXT_JOINS}
        LEFT JOIN lesson_attendance attendance ON attendance.lesson_id = lessons.id AND attendance.student_id = $${filter.params.length + 1}::uuid
        WHERE ${filter.sql}

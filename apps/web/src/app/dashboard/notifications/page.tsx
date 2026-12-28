@@ -67,7 +67,7 @@ export default function NotificationsPage() {
       <section className="dashboard-hero" aria-labelledby="notifications-title">
         <p className="home-eyebrow">{t('Alerts')}</p>
         <h1 id="notifications-title">{t('Your notifications.')}</h1>
-        <p>{t('Google Meet invitations, lesson reminders and updates from your teacher.')}</p>
+        <p>{t('Meeting invitations, lesson reminders and updates from your teacher.')}</p>
       </section>
 
       <section className="dashboard-section">
@@ -87,14 +87,14 @@ export default function NotificationsPage() {
 
         <ListToolbar list={list} placeholder={t('Title or message')}>
           <FilterSelect label={t('Show')} value={list.filters.state} options={[['all', t('All')], ['unread', t('Unread')], ['read', t('Read')]]} onChange={(value) => list.setFilter('state', value)} />
-          <FilterSelect label={t('Type')} value={list.filters.type} options={[['all', t('All')], ['google_meet', t('Google Meet')], ['lesson_update', t('Lessons')], ['general', t('General')]]} onChange={(value) => list.setFilter('type', value)} />
+          <FilterSelect label={t('Type')} value={list.filters.type} options={[['all', t('All')], ['google_meet', t('Live meeting')], ['lesson_update', t('Lessons')], ['general', t('General')]]} onChange={(value) => list.setFilter('type', value)} />
         </ListToolbar>
         {error ? <p className="class-notice class-notice-error" role="alert">{error}</p> : null}
         <ListSummary list={list} noun="notification" />
         {loading ? (
           <p className="teacher-muted">{t('Loading your notifications…')}</p>
         ) : notifications.length === 0 ? (
-          <ListEmpty list={list} title={t('No notifications yet')} text={t('When your teacher starts a Google Meet or gives you work, it will appear here.')} />
+          <ListEmpty list={list} title={t('No notifications yet')} text={t('When your teacher starts a meeting or gives you work, it will appear here.')} />
         ) : (
           <div className="notifications-list">
             {notifications.map((item) => {
@@ -112,7 +112,7 @@ export default function NotificationsPage() {
                         {isMeet ? '📹' : '🔔'}
                       </span>
                       <span className="notification-type-label">
-                        {isMeet ? t('Google Meet') : t('Notification')}
+                        {isMeet ? t('Live meeting') : t('Notification')}
                       </span>
                       {isUnread && <span className="notification-unread-dot" title={t('Unread')}></span>}
                     </div>
@@ -137,7 +137,7 @@ export default function NotificationsPage() {
                           if (isUnread) void markAsRead(item.id);
                         }}
                       >
-                        {isMeet ? t('Join the Google Meet ↗') : t('Open the link ↗')}
+                        {isMeet ? t('Join the meeting ↗') : t('Open the link ↗')}
                       </a>
                     )}
                     {isUnread && (

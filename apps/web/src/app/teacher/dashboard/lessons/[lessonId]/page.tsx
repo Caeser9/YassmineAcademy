@@ -3,7 +3,7 @@
 import { apiFetch } from '@/lib/api-fetch';
 
 import { use, useCallback, useEffect, useState } from 'react';
-import type { ApiError, GoogleConnectionStatus, LessonDetailResponse } from '@yassmine/shared';
+import type { ApiError, LessonDetailResponse } from '@yassmine/shared';
 import { formatTeacherDate, useTeacherDashboard } from '../../components/teacher-dashboard-provider';
 import { ClassAttendance } from '../../components/class-attendance';
 import { StartLessonPanel } from '../../components/start-lesson-panel';
@@ -21,8 +21,6 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
   const [message, setMessage] = useState(t('Loading lesson…'));
   const [saving, setSaving] = useState(false);
   const [linkDraft, setLinkDraft] = useState<string | null>(null);
-  const [google, setGoogle] = useState<GoogleConnectionStatus | null>(null);
-  useEffect(() => { void apiFetch(`${apiBaseUrl}/v1/teacher/google`).then(async (r) => r.ok ? setGoogle(await r.json() as GoogleConnectionStatus) : undefined).catch(() => undefined); }, [apiBaseUrl]);
   const [outcome, setOutcome] = useState<'pending' | 'completed' | 'no_show'>('pending');
   const [sharedNotes, setSharedNotes] = useState('');
   const [privateNotes, setPrivateNotes] = useState('');
@@ -66,20 +64,17 @@ export default function TeacherLessonDetailPage({ params }: { params: Promise<{ 
       <article className="teacher-meet-panel">
         <p className="dashboard-card-label">{t('Online classroom')}</p>
         <h2>{t('Start the lesson')}</h2>
-        <StartLessonPanel lesson={lesson} google={google} apiBaseUrl={apiBaseUrl} timeZone={viewerTimeZone} onChange={patchLesson} onMessage={setMessage} />
+        <StartLessonPanel lesson={lesson} apiBaseUrl={apiBaseUrl} timeZone={viewerTimeZone} onChange={patchLesson} onMessage={setMessage} />
         <div className="meeting-link">
           <p className="dashboard-card-label">{t('Meeting link')}</p>
           {lesson.videoUrl ? <p><a href={lesson.videoUrl} target="_blank" rel="noopener noreferrer">{lesson.videoUrl}</a></p>
-            : google?.connected ? <p className="teacher-muted">{google.creationMode === 'manual'
-              ? <>{t('The Google Meet will be created when you click')} <strong>{t('Start lesson')}</strong> {t('(from 5 minutes before the start). Students wait until then.')}</>
-              : <>{t('A Google Meet will be created automatically 5 minutes before the start (account {v1}).', { v1: google.email ?? t('connected') })}</>}</p>
-            : <p className="teacher-muted">{t('No meeting link yet.')} <a href="/teacher/dashboard/classes">{t('Connect your Google account')}</a> {t('to create links automatically.')}</p>}
+            : <p className="teacher-muted">{t('A private Jitsi room is prepared automatically five minutes before the session.')}</p>}
           {lesson.classId
             ? <p className="teacher-muted">{t('This session uses the link of its class.')} <a href={`/teacher/dashboard/classes/${lesson.classId}#settings`}>{t('Change it in the class settings')}</a>.</p>
             : linkDraft === null
               ? <button className="link-button" type="button" onClick={() => setLinkDraft(lesson.videoUrl ?? '')}>{lesson.videoUrl ? t('Change link') : t('Add a link')}</button>
               : <form className="meeting-link-form" onSubmit={(event) => void saveLink(event)}>
-                  <input type="url" required placeholder="https://meet.google.com/…" value={linkDraft} onChange={(event) => setLinkDraft(event.target.value)} />
+                  <input type="url" required placeholder="https://meet.yassmineacademy.com/…" value={linkDraft} onChange={(event) => setLinkDraft(event.target.value)} />
                   <button className="register-button compact" type="submit" disabled={saving}>{t('Save')}</button>
                   <button className="text-button" type="button" onClick={() => setLinkDraft(null)}>{t('Cancel')}</button>
                 </form>}

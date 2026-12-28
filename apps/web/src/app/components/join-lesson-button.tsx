@@ -91,7 +91,7 @@ export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, 
       <button className={`join-lesson-button${startBlocked ? '' : ' join-lesson-live'}`} type="button" disabled={starting || startBlocked} onClick={onStart}>
         {startBlocked ? null : <span className="join-lesson-pulse" aria-hidden="true" />}{starting ? t('Opening…') : t('Start lesson')}
       </button>
-      <span className="join-lesson-state">{url ? t('Opens the meeting and notifies your students.') : missingLinkHint ?? t('Creates the Google Meet, opens it and notifies your students.')}</span>
+      <span className="join-lesson-state">{url ? t('Opens the meeting and notifies your students.') : missingLinkHint ?? t('Creates a private Jitsi room, opens it and notifies your students.')}</span>
     </div>;
   }
 
@@ -101,6 +101,6 @@ export function JoinLessonButton({ startsAt, endsAt, status = 'scheduled', url, 
       : <button className="join-lesson-button" type="button" disabled><span className="join-lesson-spinner" aria-hidden="true" />{waitsForTeacher ? t('Waiting for your teacher…') : t('Preparing the meeting…')}</button>}
     <span className="join-lesson-state" role="status">{url ? t('Open until {clock}.', { clock: clock(window.closesAt, timeZone) }) : missingLinkHint ?? (waitsForTeacher
       ? t('Your teacher has not started the lesson yet. The button turns green as soon as she starts it.')
-      : t('The Google Meet link is being created. The button turns green as soon as it is ready.'))}</span>
+      : t('The Jitsi room link is being prepared. The button turns green as soon as it is ready.'))}</span>
   </div>;
 }

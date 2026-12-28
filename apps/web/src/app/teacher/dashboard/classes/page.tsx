@@ -12,7 +12,7 @@ import { previewSchedule, ScheduleEditor, type ScheduleValue } from './schedule-
 import { ClassRequests } from '../components/class-requests';
 import { WaitingStudents } from '../components/waiting-students';
 import { Meter } from '../../../components/meter';
-import { GoogleConnectionCard } from './google-connection';
+import { MeetingPlatformCard } from './meeting-platform-card';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../../components/list-controls';
 import { LoadingState } from '../../../components/page-loader';
 import { t } from '@/lib/i18n';
@@ -151,7 +151,7 @@ export default function TeacherClassesPage() {
 
     <ClassRequests apiBaseUrl={apiBaseUrl} timeZone={viewerTimeZone} showEmpty onAccepted={() => { loadClasses(); setAccepted((count) => count + 1); }} />
     <WaitingStudents apiBaseUrl={apiBaseUrl} reloadKey={accepted} />
-    <GoogleConnectionCard apiBaseUrl={apiBaseUrl} />
+    <MeetingPlatformCard />
 
     {formOpen ? <section ref={formSection} className="dashboard-section class-panel" aria-labelledby="new-class-title">
       <div className="class-panel-heading">
@@ -194,8 +194,8 @@ export default function TeacherClassesPage() {
           <legend>{t('Students')}</legend>
           <CandidatePicker url={`${apiBaseUrl}/v1/teacher/class-candidates`} query={candidateQuery} max={Math.max(1, Math.min(capacity || 1, max))} selected={studentIds} onChange={setStudentIds} />
         </fieldset>
-        <label>{t('Fixed meeting link')} <small>{t('Optional. Leave empty to get a new Google Meet automatically for each session (Google account connected above). Students get the link 5 minutes before each session.')}</small>
-          <input type="url" value={meetingUrl} onChange={(event) => setMeetingUrl(event.target.value)} placeholder="https://meet.google.com/abc-defg-hij" />
+        <label>{t('Fixed meeting link')} <small>{t('Optional. Leave empty to generate a private Jitsi room for every session. Students get the link five minutes before each session.')}</small>
+          <input type="url" value={meetingUrl} onChange={(event) => setMeetingUrl(event.target.value)} placeholder="https://meet.yassmineacademy.com/room-name" />
         </label>
         <fieldset className="class-choice">
           <legend>{t('Dates and weekly times')}</legend>

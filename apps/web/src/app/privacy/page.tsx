@@ -28,13 +28,13 @@ export default function PrivacyPage() {
     <h2>3. Qui peut les voir ?</h2>
     <ul>
       <li><strong>L'enseignante</strong> voit les informations de ses élèves. Elle seule voit ses notes privées.</li>
-      <li><strong>Les autres élèves</strong> ne voient ni le nom ni le profil d'un élève sur la plateforme. Pendant un cours en groupe, les participants se voient dans Google Meet.</li>
+      <li><strong>Les autres élèves</strong> ne voient ni le nom ni le profil d'un élève sur la plateforme. Pendant un cours en groupe, les participants se voient dans la salle de réunion vidéo.</li>
       <li><strong>Nous ne vendons aucune information</strong> et il n'y a pas de publicité.</li>
     </ul>
 
     <h2>4. Services utilisés</h2>
     <ul>
-      <li><strong>Google</strong>, pour les réunions (Google Meet) et l'envoi des e-mails (Gmail). Des données peuvent donc être traitées hors de Tunisie.</li>
+      <li><strong>Jitsi Meet</strong>, hébergé sur le serveur de Yassmine Academy, pour les réunions vidéo. Google (Gmail) envoie les e-mails et peut traiter ces données hors de Tunisie.</li>
       <li><strong>Have I Been Pwned</strong>, pour refuser un mot de passe déjà volé ailleurs : seul un petit morceau de son empreinte est envoyé, jamais le mot de passe ni l'e-mail.</li>
       <li><strong>Hébergement</strong> : <Fill value={site.host} what="hébergeur et pays" />.</li>
     </ul>

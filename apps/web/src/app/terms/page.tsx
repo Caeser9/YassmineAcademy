@@ -21,7 +21,7 @@ export default function TermsPage() {
 
     <h2>4. Les cours</h2>
     <ul>
-      <li>Les cours ont lieu en direct sur Google Meet, aux jours et heures de la classe.</li>
+      <li>Les cours ont lieu en direct dans la salle de réunion vidéo de Yassmine Academy, aux jours et heures de la classe.</li>
       <li>Les cours d'anglais se font en petit groupe ou en individuel. Le soutien scolaire se fait en groupe.</li>
       <li>Une demande pour rejoindre un groupe est acceptée ou refusée par l'enseignante, selon le niveau et les places.</li>
       <li>L'enseignante peut modifier un horaire ou annuler une séance. Une séance annulée par l'enseignante n'est pas comptée.</li>
@@ -52,7 +52,7 @@ export default function TermsPage() {
     <p>Les supports de cours sont réservés à l'usage personnel de l'élève. Ils ne peuvent être ni vendus ni publiés sans accord.</p>
 
     <h2>9. Fonctionnement du site</h2>
-    <p>Nous faisons de notre mieux pour que la plateforme fonctionne bien, mais une panne, un problème de connexion ou de Google Meet reste possible. Si une séance ne peut pas avoir lieu de notre fait, elle n'est pas comptée.</p>
+    <p>Nous faisons de notre mieux pour que la plateforme fonctionne bien, mais une panne ou un problème de connexion reste possible. Si une séance ne peut pas avoir lieu de notre fait, elle n'est pas comptée.</p>
 
     <h2>10. Données personnelles</h2>
     <p>La page <a href="/privacy">Protection des données</a> explique quelles informations sont gardées et quels sont vos droits.</p>

@@ -42,7 +42,7 @@ export default function StudentLessonDetailPage({ params }: { params: Promise<{ 
       <article className="teacher-meet-panel">
         <p className="dashboard-card-label">{t('Online classroom')}</p>
         <h2>{t('Join the lesson')}</h2>
-        <p>{t('The button opens {v1} in a new tab. It becomes active 5 minutes before the start.', { v1: lesson.videoUrl?.includes('meet.google.com') ? t('Google Meet') : t('the video meeting') })}</p>
+        <p>{t('The button opens the video meeting in a new tab. It becomes active five minutes before the start.')}</p>
         <JoinLessonButton startsAt={lesson.startsAt} endsAt={lesson.endsAt} status={lesson.status} url={lesson.videoUrl} timeZone={viewerTimeZone} onWindowOpen={load} waitsForTeacher={lesson.waitsForTeacher} paymentRequired={lesson.paymentRequired} />
       </article>
 

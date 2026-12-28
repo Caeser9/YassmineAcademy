@@ -5,7 +5,7 @@ import { EmailService } from '../auth/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ClassMessagesService } from '../classes/class-messages.service';
 import { CreditsService } from '../credits/credits.service';
-import { GoogleMeetService } from '../google/google-meet.service';
+import { JitsiMeetingService } from '../meeting/jitsi-meeting.service';
 import { LESSON_CONTACT_EMAIL, LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, HOMEWORK_COLUMNS, homeworkView, lessonAudienceIncludes, type HomeworkRow } from './lesson.queries';
 import { studentName } from '../classes/student-sql';
 
@@ -27,7 +27,7 @@ export class LessonService {
     @Inject(Database) private readonly db: Database,
     @Inject(EmailService) private readonly email: EmailService,
     @Inject(NotificationsService) private readonly notifications: NotificationsService,
-    @Inject(GoogleMeetService) private readonly google: GoogleMeetService,
+    @Inject(JitsiMeetingService) private readonly jitsi: JitsiMeetingService,
     @Inject(CreditsService) private readonly credits: CreditsService,
     @Inject(ClassMessagesService) private readonly messages: ClassMessagesService,
   ) {}
@@ -133,9 +133,8 @@ export class LessonService {
 
   async detail(lessonId: string, account: Account): Promise<LessonDetailResponse> {
     let lesson = await this.lessonRow(lessonId);
-    // From 5 minutes before the start, make sure the Google Meet exists (created on demand if the background job has not run yet;
-    // in manual mode this does nothing: the teacher creates it by starting the lesson).
-    if (!lesson.video_url && lesson.status === 'scheduled' && lessonJoinWindow(lesson.starts_at, lesson.ends_at).open && await this.google.ensureLessonLink(lessonId)) {
+    // From 5 minutes before the start, make sure the Jitsi room exists (created on demand if the background job has not run yet).
+    if (!lesson.video_url && lesson.status === 'scheduled' && lessonJoinWindow(lesson.starts_at, lesson.ends_at).open && await this.jitsi.ensureLessonLink(lessonId)) {
       lesson = await this.lessonRow(lessonId);
     }
     await this.assertAccess(lesson, account);
@@ -147,7 +146,7 @@ export class LessonService {
     const join = lessonJoinWindow(lesson.starts_at, lesson.ends_at);
         const paymentRequired = account.role === 'student' && lesson.status === 'scheduled' && !join.ended && (await this.credits.withoutCredit(lessonId, [account.id])).length > 0;
     const videoUrl = isTeacher || (join.open && lesson.status === 'scheduled' && !paymentRequired) ? lesson.video_url : null;
-    const waitsForTeacher = !lesson.video_url && lesson.status === 'scheduled' && await this.google.creationMode(lesson.teacher_id) === 'manual';
+    const waitsForTeacher = false;
     return {
       id: lesson.id, startsAt: lesson.starts_at.toISOString(), endsAt: lesson.ends_at.toISOString(), status: lesson.status, kind: lesson.kind,
       level: lesson.level, goal: lesson.goal, teacherTimeZone: lesson.time_zone, videoUrl, joinOpensAt: join.opensAt.toISOString(), waitsForTeacher, classId: lesson.class_id,
@@ -233,15 +232,15 @@ export class LessonService {
     await this.assertTeacherOwner(lessonId, account);
     const lesson = await this.lessonRow(lessonId);
     if (lesson.status !== 'scheduled') {
-      throw new ConflictException({ error: { code: 'LESSON_NOT_SCHEDULED', message: 'Google Meet can only be started for a scheduled lesson.' } });
+      throw new ConflictException({ error: { code: 'LESSON_NOT_SCHEDULED', message: 'A meeting can only be started for a scheduled lesson.' } });
     }
 
     if (!lessonJoinWindow(lesson.starts_at, lesson.ends_at).open) {
       throw new ConflictException({ error: { code: 'LESSON_NOT_OPEN', message: `You can start the lesson from ${LESSON_JOIN_LEAD_MINUTES} minutes before it begins.` } });
     }
-    const meetUrl = lesson.video_url ?? (options.createLink ? await this.google.ensureLessonLink(lessonId, 'teacher') : null);
+    const meetUrl = lesson.video_url ?? (options.createLink ? await this.jitsi.ensureLessonLink(lessonId) : null);
     if (!meetUrl) {
-      throw new ConflictException({ error: { code: 'MEETING_LINK_MISSING', message: 'No meeting link: connect your Google account (Classes page) to create Google Meet links automatically, or add a fixed link in the class settings.' } });
+      throw new ConflictException({ error: { code: 'MEETING_LINK_MISSING', message: 'No meeting link is available. Check the Jitsi server configuration or add a fixed link in the class settings.' } });
     }
     return { lesson, meetUrl };
   }
@@ -286,16 +285,16 @@ export class LessonService {
         userId: contact.id,
         lessonId,
         type: 'google_meet',
-        title: 'Cours en direct sur Google Meet',
-        message: `Votre professeur ${teacherName} a lancé la réunion Google Meet pour votre leçon. Cliquez pour rejoindre !`,
+        title: 'Cours en direct',
+        message: `Votre professeur ${teacherName} a lancé la réunion pour votre leçon. Cliquez pour rejoindre !`,
         linkUrl: meetUrl,
       });
       notificationId ??= created;
       const recipient = !lesson.class_id && lesson.contact_email ? lesson.contact_email : contact.email;
-      emailSent = await this.email.sendGoogleMeetNotification(recipient, contact.name, meetUrl, lesson.starts_at, lesson.time_zone, teacherName) || emailSent;
+      emailSent = await this.email.sendMeetingNotification(recipient, contact.name, meetUrl, lesson.starts_at, lesson.time_zone, teacherName) || emailSent;
     }
     if (!contacts.rowCount && lesson.contact_email) {
-      emailSent = await this.email.sendGoogleMeetNotification(lesson.contact_email, lesson.contact_email.split('@')[0] || 'Student', meetUrl, lesson.starts_at, lesson.time_zone, teacherName);
+      emailSent = await this.email.sendMeetingNotification(lesson.contact_email, lesson.contact_email.split('@')[0] || 'Student', meetUrl, lesson.starts_at, lesson.time_zone, teacherName);
     }
 
     return {
@@ -307,8 +306,8 @@ export class LessonService {
       notifiedAt: notifiedAt.toISOString(),
       withoutCredit: withoutCredit.length,
       message: emailSent
-        ? 'Réunion Google Meet lancée avec succès ! L\'élève a reçu un email et une notification.'
-        : 'Réunion Google Meet lancée avec succès ! La notification a été enregistrée sur le tableau de bord.',
+        ? 'Réunion lancée avec succès ! L\'élève a reçu un email et une notification.'
+        : 'Réunion lancée avec succès ! La notification a été enregistrée sur le tableau de bord.',
     };
   }
 

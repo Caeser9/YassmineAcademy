@@ -73,7 +73,7 @@ Le script crée une base jetable `yassmine_e2e` sur le serveur de `DATABASE_URL`
 - **Changer l'horaire** remplace les séances futures et garde les séances passées. **Archiver** une classe annule ses séances futures et en retire les élèves.
 - **Programme de cours** : l'enseignante dépose dès le départ les cours (titre, texte, fichiers). Les élèves voient tous les titres sur `/dashboard/course` ; le cours n°N s'ouvre quand la N-ième séance non annulée de la classe est terminée. Le calcul se fait à la lecture, sans tâche planifiée.
 - **Fichiers privés** : PDF, images, Word, PowerPoint, Excel, MP3/M4A ou texte, 20 Mo maximum. Le type est vérifié par l'extension *et* le contenu du fichier. Ils sont stockés hors du dossier public (`COURSE_FILES_DIR`, par défaut `apps/api/private-files/course-files`, ignoré par git) et servis par `/v1/course/files/:id` uniquement à l'enseignante et aux membres, une fois le cours ouvert.
-- Les séances de classe ne sont annulables que par l'enseignante. Devoirs et vocabulaire d'une séance sont copiés pour chaque élève présent. L'invitation Google Meet part vers chaque élève.
+- Les séances de classe ne sont annulables que par l'enseignante. Devoirs et vocabulaire d'une séance sont copiés pour chaque élève présent. L'invitation à la réunion Jitsi part vers chaque élève.
 
 ## Services et prix
 
@@ -96,7 +96,7 @@ Le détail est décrite dans [`docs/plans/0003-services-et-paiements.md`](docs/p
 - **Un crédit = une séance** d'un service dans un format, ou de soutien à un niveau scolaire. Un crédit d'un service ne paie pas un autre service. Le solde devient négatif seulement si l'enseignante autorise une séance sans crédit : elle reste à régler.
 - **Retrait automatique** : une tâche (chaque minute, `CREDITS_TICK_MS`) retire un crédit à chaque élève de la classe quand une séance se termine, même si l'enseignante n'a pas noté la présence. Les séances d'avant la migration `025` ne comptent pas. Une classe sans service attend d'en avoir un.
 - **Absence** : l'élève l'annonce depuis ses séances. Annoncée au moins 12 h avant (`cancellation_notice_hours`), la séance n'est pas comptée ; plus tard, elle l'est. L'enseignante est prévenue.
-- **Sans crédit, pas d'accès** : à 0 crédit, l'élève ne reçoit plus le lien de la séance (ni page, ni liste, ni notification, ni e-mail), il voit un lien pour payer. L'enseignante peut l'autoriser pour **une** séance depuis la page de la séance (`join_allowed`) : elle est alors comptée et reste à régler. Une séance qu'il n'a pas pu rejoindre n'est pas comptée (`locked_out`, décidé une fois à la fin). Avec un lien fixe, un élève qui l'a gardé peut encore l'ouvrir : l'enseignante le refuse dans Google Meet.
+- **Sans crédit, pas d'accès** : à 0 crédit, l'élève ne reçoit plus le lien de la séance (ni page, ni liste, ni notification, ni e-mail), il voit un lien pour payer. L'enseignante peut l'autoriser pour **une** séance depuis la page de la séance (`join_allowed`) : elle est alors comptée et reste à régler. Une séance qu'il n'a pas pu rejoindre n'est pas comptée (`locked_out`, décidé une fois à la fin). Avec un lien fixe, un élève qui l'a gardé peut encore l'ouvrir ; l'enseignante le refuse dans la salle de réunion.
 - **Corrections** : sur la page de la séance, l'enseignante note la présence et peut compter ou non la séance pour chaque élève. Annuler une séance rend les crédits ; corriger le service d'une classe déplace les crédits déjà utilisés.
 - **Ajout** : l'enseignante ajoute les séances payées depuis la fiche de l'élève (`/teacher/dashboard/credits` donne la vue d'ensemble). L'élève est prévenu de l'ajout, puis quand il lui reste 1 ou 0 séance et à la première séance due.
 - **Registre** : `credit_entries` ne se modifie jamais ; une erreur se corrige par une nouvelle ligne.
@@ -147,10 +147,9 @@ Chaque liste de la plateforme a une recherche, des filtres et une pagination, av
 
 ## Accès aux séances (bouton « Join lesson ») et notifications
 
-- **Google Meet automatique** (recommandé) : l'enseignante connecte une fois son compte Google (page *Classes* → « Connect Google account »). Ensuite, 5 minutes avant chaque séance, l'API crée un événement privé dans son Google Agenda avec une réunion Google Meet (API Google Calendar, `conferenceData`), enregistre le lien sur la séance, et le bouton des élèves devient cliquable. Une tâche interne passe toutes les 30 s (`GOOGLE_MEET_TICK_MS`) ; le lien est aussi créé à la demande si quelqu'un ouvre la séance à ce moment-là. La séance est verrouillée pendant la création : une seule réunion par séance. Le jeton Google est chiffré (AES-256-GCM) et révoqué à la déconnexion.
-- **Mode de création** (carte Google de la page *Classes*, `PUT /v1/teacher/google/mode`, migration `017`) : `automatic` (par défaut, 5 minutes avant) ou `manual` : rien n'est créé tant que l'enseignante n'a pas cliqué sur « Start lesson » ; la tâche interne et l'ouverture de la séance ne créent rien, et les élèves voient « Waiting for your teacher… » (`waitsForTeacher` dans la séance et le tableau de bord) puis le bouton devient vert dès le démarrage.
+- **Jitsi automatique** : `JITSI_BASE_URL` indique l'instance auto-hébergée. Cinq minutes avant chaque séance, l'API réserve une salle au nom aléatoire et enregistre son URL sur la séance. Une tâche interne passe toutes les 30 s (`JITSI_MEETING_TICK_MS`) ; le lien est aussi préparé à la demande quand la page s'ouvre à l'heure prévue. Le verrou de la séance garantit qu'une seule salle est créée. L'enseignante s'authentifie sur Jitsi avec son compte hôte ; les élèves rejoignent en invités.
 - **Nom d'une classe** : l'enseignante le change dans l'onglet *Settings* (`PUT /v1/teacher/classes/:id/name`, 2 à 120 caractères). Les séances, les membres et le plan de cours ne changent pas ; les élèves voient le nouveau nom.
-- **Lien fixe** (alternative) : une réunion réutilisable collée dans l'onglet *Settings* d'une classe remplace la création automatique pour cette classe ; une séance individuelle peut aussi avoir son propre lien. Seuls les liens `https://` sont acceptés. L'application ne fabrique plus de faux codes Meet (migration `015`).
+- **Lien fixe** (alternative) : une réunion réutilisable collée dans l'onglet *Settings* d'une classe remplace la création automatique pour cette classe ; une séance individuelle peut aussi avoir son propre lien. Seuls les liens `https://` sont acceptés.
 - **Bouton « Join lesson »** (élève) et **« Start lesson »** (enseignante) : actif de **5 minutes avant le début** jusqu'à la fin de la séance ; avant, il est grisé avec l'heure d'ouverture et un compte à rebours. Il apparaît sur la page de la séance, sur l'aperçu élève le jour de la séance.
 - **Appliqué par l'API** : le lien n'est envoyé aux élèves qu'à partir de 5 minutes avant le début (`lessonJoinWindow` dans le contrat partagé) ; avant, `videoUrl` vaut `null` et `joinOpensAt` indique l'heure d'ouverture. La page se recharge seule au moment où la fenêtre s'ouvre. `start-meet` est refusé avant cette fenêtre ou sans lien.
 - **Une seule notification par séance** (migration `018`, `lessons.students_notified_at`) : le premier « Start lesson » prévient les élèves (notification + e-mail) ; les clics suivants, même simultanés, rouvrent seulement la réunion (`notified: false`). L'enseignante peut renvoyer volontairement avec « Resend notification » (`POST /v1/lessons/:id/resend-notification`), au plus une fois toutes les 2 minutes. Si l'envoi échoue, le prochain clic réessaie.
@@ -159,15 +158,9 @@ Chaque liste de la plateforme a une recherche, des filtres et une pagination, av
 - **« Start lesson »** ouvre la réunion pour l'enseignante et prévient chaque élève : notification sur son tableau de bord et e-mail.
 - La page `/dashboard/notifications` conserve l'historique des alertes, avec statut de lecture.
 
-### Configurer Google (une fois)
+### Configurer Jitsi
 
-1. Sur [console.cloud.google.com](https://console.cloud.google.com), créer un projet, puis activer **Google Calendar API**.
-2. *Google Auth Platform* (écran de consentement) : type **External**, nom de l'application, e-mail de contact ; ajouter le scope `https://www.googleapis.com/auth/calendar.events`.
-3. Passer l'application en **In production** (sans demander de vérification : l'enseignante verra un avertissement « application non validée » à accepter une fois). En mode *Testing*, Google fait expirer l'accès au bout de 7 jours.
-4. *Clients* → **Create client** → *Web application* ; URI de redirection autorisé : `http://localhost:3000/api/v1/teacher/google/callback` en local (et l'adresse HTTPS du site en production).
-5. Copier l'identifiant et le secret dans `.env.local` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`), redémarrer l'API, puis connecter le compte depuis la page *Classes*.
-
-À vérifier avec le vrai compte : la création de Meet via l'API Calendar avec un compte Gmail personnel, et le fait qu'un élève non invité doit « demander à participer » (l'enseignante l'admet) — c'est le fonctionnement normal de Google Meet pour les comptes personnels.
+Le serveur Jitsi doit être joignable en HTTPS sur un sous-domaine dédié et le port média UDP `10000` doit être autorisé. Dans l'environnement de l'API, définir `JITSI_BASE_URL=https://meet.yassmineacademy.com`. L'enseignante se connecte une fois à cette adresse avec son compte Jitsi hôte ; les élèves entrent avec le lien de la séance sans compte Jitsi.
 
 ## Langues du site
 
