@@ -26,6 +26,7 @@ import { CreditsController } from './credits/credits.controller';
 import { PaymentsService } from './payments/payments.service';
 import { PaymentsController } from './payments/payments.controller';
 import { JitsiMeetingService } from './meeting/jitsi-meeting.service';
+import { JitsiTokenService } from './meeting/jitsi-token.service';
 import { ServicesService } from './services/services.service';
 import { LearningService } from './services/learning.service';
 import { LearningController, PublicOfferController } from './services/learning.controller';
@@ -38,6 +39,6 @@ const ttl = Number(process.env.SIGNUP_RATE_WINDOW_MS ?? 60_000);
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl, limit }])],
   controllers: [AuthController, DashboardController, OnboardingController, TeacherController, LessonController, NotificationsController, TeacherClassesController, CourseController, TeacherServicesController, LearningController, PublicOfferController, GroupsController, CreditsController, PaymentsController],
-  providers: [AuthService, AuditService, EmailService, DashboardService, OnboardingService, TeacherScheduleService, LessonService, RemindersService, NotificationsService, ClassesService, ClassMessagesService, GroupsService, CreditsService, PaymentsService, ServicesService, LearningService, JitsiMeetingService, Database, { provide: APP_GUARD, useClass: ThrottlerGuard }],
+  providers: [AuthService, AuditService, EmailService, DashboardService, OnboardingService, TeacherScheduleService, LessonService, RemindersService, NotificationsService, ClassesService, ClassMessagesService, GroupsService, CreditsService, PaymentsService, ServicesService, LearningService, JitsiMeetingService, JitsiTokenService, Database, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}

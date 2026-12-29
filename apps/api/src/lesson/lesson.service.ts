@@ -6,6 +6,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { ClassMessagesService } from '../classes/class-messages.service';
 import { CreditsService } from '../credits/credits.service';
 import { JitsiMeetingService } from '../meeting/jitsi-meeting.service';
+import { JitsiTokenService } from '../meeting/jitsi-token.service';
 import { LESSON_CONTACT_EMAIL, LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, HOMEWORK_COLUMNS, homeworkView, lessonAudienceIncludes, type HomeworkRow } from './lesson.queries';
 import { studentName } from '../classes/student-sql';
 
@@ -28,6 +29,7 @@ export class LessonService {
     @Inject(EmailService) private readonly email: EmailService,
     @Inject(NotificationsService) private readonly notifications: NotificationsService,
     @Inject(JitsiMeetingService) private readonly jitsi: JitsiMeetingService,
+    @Inject(JitsiTokenService) private readonly jitsiTokens: JitsiTokenService,
     @Inject(CreditsService) private readonly credits: CreditsService,
     @Inject(ClassMessagesService) private readonly messages: ClassMessagesService,
   ) {}
@@ -145,7 +147,14 @@ export class LessonService {
     // Students get the meeting link only from 5 minutes before the start until the end.
     const join = lessonJoinWindow(lesson.starts_at, lesson.ends_at);
         const paymentRequired = account.role === 'student' && lesson.status === 'scheduled' && !join.ended && (await this.credits.withoutCredit(lessonId, [account.id])).length > 0;
-    const videoUrl = isTeacher || (join.open && lesson.status === 'scheduled' && !paymentRequired) ? lesson.video_url : null;
+    let videoUrl = isTeacher || (join.open && lesson.status === 'scheduled' && !paymentRequired) ? lesson.video_url : null;
+    if (videoUrl && account.role === 'student') {
+      const profile = await this.db.pool.query<{ name: string }>(
+        "SELECT COALESCE(display_name, NULLIF(trim(first_name || ' ' || last_name), ''), 'Student') AS name FROM users WHERE id = $1",
+        [account.id],
+      );
+      videoUrl = this.jitsiTokens.withDisplayName(videoUrl, profile.rows[0]?.name ?? 'Student');
+    }
     const waitsForTeacher = false;
     return {
       id: lesson.id, startsAt: lesson.starts_at.toISOString(), endsAt: lesson.ends_at.toISOString(), status: lesson.status, kind: lesson.kind,
@@ -190,7 +199,11 @@ export class LessonService {
    * Clicking again only returns the link; resendMeetNotification tells them again on purpose.
    */
   async startMeet(lessonId: string, account: Account): Promise<StartMeetResponse> {
-    const { lesson, meetUrl } = await this.openMeeting(lessonId, account);
+    const { lesson, meetUrl: roomUrl } = await this.openMeeting(lessonId, account);
+    const teacher = await this.db.pool.query<{ display_name: string }>(
+      'SELECT display_name FROM teacher_profiles WHERE id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $1) LIMIT 1', [account.id],
+    );
+    const meetUrl = this.jitsiTokens.moderatorUrl(roomUrl, teacher.rows[0]?.display_name || 'Yassmine Academy', lesson.ends_at);
     // Atomic claim: of two simultaneous clicks, only one sends the notifications.
     const claimed = await this.db.pool.query<{ students_notified_at: Date }>(
       'UPDATE lessons SET students_notified_at = now() WHERE id = $1 AND students_notified_at IS NULL RETURNING students_notified_at',
@@ -203,7 +216,8 @@ export class LessonService {
       };
     }
     try {
-      return await this.notifyStudents(lesson, meetUrl, account, claimed.rows[0]!.students_notified_at);
+      const notified = await this.notifyStudents(lesson, roomUrl, account, claimed.rows[0]!.students_notified_at);
+      return { ...notified, meetUrl };
     } catch (error) {
       // Nothing could be sent: the next click tries again.
       await this.db.pool.query('UPDATE lessons SET students_notified_at = NULL WHERE id = $1', [lessonId]);
@@ -213,7 +227,11 @@ export class LessonService {
 
   /** Tells the students again (the teacher asked for it). At most once every 2 minutes. */
   async resendMeetNotification(lessonId: string, account: Account): Promise<StartMeetResponse> {
-    const { lesson, meetUrl } = await this.openMeeting(lessonId, account, { createLink: false });
+    const { lesson, meetUrl: roomUrl } = await this.openMeeting(lessonId, account, { createLink: false });
+    const teacher = await this.db.pool.query<{ display_name: string }>(
+      'SELECT display_name FROM teacher_profiles WHERE id = (SELECT teacher_access.teacher_id FROM teacher_access WHERE teacher_access.user_id = $1) LIMIT 1', [account.id],
+    );
+    const meetUrl = this.jitsiTokens.moderatorUrl(roomUrl, teacher.rows[0]?.display_name || 'Yassmine Academy', lesson.ends_at);
     const claimed = await this.db.pool.query<{ students_notified_at: Date }>(
       `UPDATE lessons SET students_notified_at = now()
        WHERE id = $1 AND students_notified_at IS NOT NULL AND students_notified_at < now() - interval '2 minutes'
@@ -225,7 +243,8 @@ export class LessonService {
         ? 'Your students were notified less than 2 minutes ago. Wait a moment before sending again.'
         : 'Start the lesson first: your students are notified at that moment.' } });
     }
-    return this.notifyStudents(lesson, meetUrl, account, claimed.rows[0]!.students_notified_at);
+    const notified = await this.notifyStudents(lesson, roomUrl, account, claimed.rows[0]!.students_notified_at);
+    return { ...notified, meetUrl };
   }
 
   private async openMeeting(lessonId: string, account: Account, options: { createLink: boolean } = { createLink: true }) {
@@ -281,20 +300,22 @@ export class LessonService {
     let notificationId: string | undefined;
     let emailSent = false;
     for (const contact of contacts.rows) {
+      const namedMeetUrl = this.jitsiTokens.withDisplayName(meetUrl, contact.name);
       const created = await this.notifications.create({
         userId: contact.id,
         lessonId,
         type: 'google_meet',
         title: 'Cours en direct',
         message: `Votre professeur ${teacherName} a lancé la réunion pour votre leçon. Cliquez pour rejoindre !`,
-        linkUrl: meetUrl,
+        linkUrl: namedMeetUrl,
       });
       notificationId ??= created;
       const recipient = !lesson.class_id && lesson.contact_email ? lesson.contact_email : contact.email;
-      emailSent = await this.email.sendMeetingNotification(recipient, contact.name, meetUrl, lesson.starts_at, lesson.time_zone, teacherName) || emailSent;
+      emailSent = await this.email.sendMeetingNotification(recipient, contact.name, namedMeetUrl, lesson.starts_at, lesson.time_zone, teacherName) || emailSent;
     }
     if (!contacts.rowCount && lesson.contact_email) {
-      emailSent = await this.email.sendMeetingNotification(lesson.contact_email, lesson.contact_email.split('@')[0] || 'Student', meetUrl, lesson.starts_at, lesson.time_zone, teacherName);
+      const name = lesson.contact_email.split('@')[0] || 'Student';
+      emailSent = await this.email.sendMeetingNotification(lesson.contact_email, name, this.jitsiTokens.withDisplayName(meetUrl, name), lesson.starts_at, lesson.time_zone, teacherName);
     }
 
     return {
