@@ -4,6 +4,9 @@
  * To correct a translation, change only the right-hand side.
  */
 export const fr: Record<string, string> = {
+  'What would you like help with?': 'Dans quelles matières souhaitez-vous de l’aide ?',
+  'For example: improve your school grades or prepare for an exam.': 'Par exemple : améliorer vos notes ou préparer un examen.',
+  'Continue to my dashboard': 'Continuer vers mon tableau de bord',
 
   // components/absence-control.tsx
   'The absence could not be saved.': 'L’absence n’a pas pu être enregistrée.',

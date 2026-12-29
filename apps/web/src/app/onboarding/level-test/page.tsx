@@ -4,7 +4,7 @@ import { apiFetch } from '@/lib/api-fetch';
 
 import Image from 'next/image';
 import { FormEvent, useEffect, useState } from 'react';
-import { learningFocusAreas, levelAssessmentSchema, type ApiError, type LevelAssessmentResponse, type LevelTestQuestion, type LevelTestResponse } from '@yassmine/shared';
+import { learningFocusAreas, levelAssessmentSchema, type ApiError, type LevelAssessmentResponse, type LevelTestQuestion, type LevelTestResponse, type OnboardingStatusResponse } from '@yassmine/shared';
 import { focusLabels, levelLabels } from '../../components/track-fields';
 import { LoadingState } from '../../components/page-loader';
 import { OnboardingProgress } from '@/app/components/onboarding-progress';
@@ -23,8 +23,15 @@ export default function LevelTestPage() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    void apiFetch(`${apiBaseUrl}/v1/onboarding/level-test`, { credentials: 'include' })
-      .then(async (response) => { const payload: unknown = await response.json().catch(() => null); if (response.status === 401) { window.location.replace('/login'); return null; } if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? t('The level test is unavailable.')); return payload as LevelTestResponse; })
+    void apiFetch(`${apiBaseUrl}/v1/onboarding/status`, { credentials: 'include' })
+      .then(async (response) => {
+        if (response.status === 401) { window.location.replace('/login'); return null; }
+        if (!response.ok) throw new Error(t('The level test is unavailable.'));
+        const status = await response.json() as OnboardingStatusResponse;
+        if (status.nextPath !== '/onboarding/level-test') { window.location.replace(status.nextPath); return null; }
+        return apiFetch(`${apiBaseUrl}/v1/onboarding/level-test`, { credentials: 'include' });
+      })
+      .then(async (response) => { if (!response) return null; const payload: unknown = await response.json().catch(() => null); if (response.status === 401) { window.location.replace('/login'); return null; } if (!response.ok) throw new Error((payload as ApiError | null)?.error?.message ?? t('The level test is unavailable.')); return payload as LevelTestResponse; })
       .then((data) => { if (data) { setQuestions(data.questions); setMessage(''); } })
       .catch((error: unknown) => setMessage(error instanceof Error ? error.message : t('The level test is unavailable.')));
   }, []);

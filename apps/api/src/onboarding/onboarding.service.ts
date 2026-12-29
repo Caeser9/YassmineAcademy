@@ -32,19 +32,20 @@ export class OnboardingService {
 
   async status(account: StudentAccount): Promise<OnboardingStatusResponse> {
     if (account.role !== 'student') return { profileCompleted: true, assessmentCompleted: true, nextPath: '/teacher/dashboard' };
-    const result = await this.db.pool.query<{ profile_completed: boolean; needs_service: boolean; assessment_completed: boolean }>(
+    const result = await this.db.pool.query<{ profile_completed: boolean; needs_service: boolean; needs_assessment: boolean; assessment_completed: boolean }>(
       // Students created before tracks existed go back to the profile step to choose one.
       `SELECT users.onboarding_profile_completed_at IS NOT NULL AND users.track IS NOT NULL AS profile_completed,
               users.track = 'training' AND NOT EXISTS (SELECT 1 FROM student_services WHERE student_id = users.id) AS needs_service,
+              users.track = 'training' AS needs_assessment,
               EXISTS (SELECT 1 FROM level_assessments WHERE user_id = users.id) AS assessment_completed
        FROM users WHERE users.id = $1`,
       [account.id],
     );
-    const progress = result.rows[0] ?? { profile_completed: false, needs_service: false, assessment_completed: false };
+    const progress = result.rows[0] ?? { profile_completed: false, needs_service: false, needs_assessment: false, assessment_completed: false };
     return {
       profileCompleted: progress.profile_completed,
       assessmentCompleted: progress.assessment_completed,
-      nextPath: !progress.profile_completed ? '/onboarding/profile' : progress.needs_service ? '/onboarding/course' : !progress.assessment_completed ? '/onboarding/level-test' : '/dashboard',
+      nextPath: !progress.profile_completed ? '/onboarding/profile' : progress.needs_service ? '/onboarding/course' : progress.needs_assessment && !progress.assessment_completed ? '/onboarding/level-test' : '/dashboard',
     };
   }
 
