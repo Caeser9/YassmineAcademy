@@ -8,6 +8,7 @@ import { Database } from '../db/database';
 import { availabilitySql } from '../classes/student-sql';
 import { avatarDirectory, avatarPublicPrefix } from './avatar-storage';
 import { LESSON_CONTEXT_JOINS, LESSON_GOAL, LESSON_LEVEL, addLessonListConditions, lacksCredit, lessonAudienceIncludes } from '../lesson/lesson.queries';
+import { JitsiTokenService } from '../meeting/jitsi-token.service';
 
 type LessonListQueryParsed = ReturnType<typeof lessonListQuerySchema.parse>;
 type StudentListQueryParsed = ReturnType<typeof teacherStudentListQuerySchema.parse>;
@@ -47,7 +48,7 @@ function avatarFormat(buffer: Buffer): AvatarFormat | null {
 
 @Injectable()
 export class DashboardService {
-  constructor(@Inject(Database) private readonly db: Database) {}
+  constructor(@Inject(Database) private readonly db: Database, @Inject(JitsiTokenService) private readonly jitsiTokens: JitsiTokenService) {}
 
   async profile(account: StudentAccount): Promise<StudentDashboardProfile> {
     const result = await this.db.pool.query<ProfileRow>(
@@ -85,6 +86,10 @@ export class DashboardService {
 
   private async studentLessonRows(studentId: string, filter: SqlFilter, relation: 'upcoming' | 'past', window: string): Promise<StudentDashboardLesson[]> {
     const direction = relation === 'upcoming' ? 'ASC' : 'DESC';
+    const profile = await this.db.pool.query<{ name: string }>(
+      "SELECT COALESCE(display_name, NULLIF(trim(first_name || ' ' || last_name), ''), 'Student') AS name FROM users WHERE id = $1", [studentId],
+    );
+    const displayName = profile.rows[0]?.name ?? 'Student';
     const result = await this.db.pool.query<LessonRow>(
       `SELECT lessons.id, lessons.starts_at, lessons.ends_at, lessons.status::text AS status, lessons.kind::text AS kind,
               ${LESSON_LEVEL} AS level, ${LESSON_GOAL} AS goal, COALESCE(lessons.video_url, lesson_class.meeting_url) AS video_url, lesson_class.name AS class_name,
@@ -120,7 +125,8 @@ export class DashboardService {
         } : null,
         // The link is only sent from 5 minutes before the start until the end of the lesson.
         paymentRequired: upcoming && lesson.without_credit,
-        videoUrl: lesson.status === 'scheduled' && !lesson.without_credit && lessonJoinWindow(lesson.starts_at, lesson.ends_at).open ? lesson.video_url : null,
+        videoUrl: lesson.status === 'scheduled' && !lesson.without_credit && lessonJoinWindow(lesson.starts_at, lesson.ends_at).open && lesson.video_url
+          ? this.jitsiTokens.withDisplayName(lesson.video_url, displayName) : null,
         joinOpensAt: lessonJoinWindow(lesson.starts_at, lesson.ends_at).opensAt.toISOString(),
         waitsForTeacher: lesson.status === 'scheduled' && lesson.waits_for_teacher === true,
         ...(relation === 'upcoming' && upcoming ? {
