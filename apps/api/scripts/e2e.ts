@@ -23,6 +23,11 @@ const apiRoot = resolve(__dirname, '..');
 const port = 4199;
 const base = `http://127.0.0.1:${port}/v1`;
 const testDbName = 'yassmine_e2e';
+const withJitsiName = (roomUrl: string, name: string) => {
+  const url = new URL(roomUrl);
+  url.hash = new URLSearchParams({ 'userInfo.displayName': JSON.stringify(name) }).toString();
+  return url.toString();
+};
 
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required (it names the server; the e2e database is created next to it).');
 const adminUrl = new URL(process.env.DATABASE_URL);
@@ -549,9 +554,9 @@ async function run() {
     assert.equal((await studentA.call('GET', `/lessons/${nextSession}`)).body.videoUrl, null, 'closed at T-6');
     expectStatus(await teacher.call('POST', `/lessons/${nextSession}/start-meet`), 409, 'teacher start at T-6');
     await db.query("UPDATE lessons SET starts_at = now() + interval '4 minutes', ends_at = now() + interval '64 minutes' WHERE id = $1", [nextSession]);
-    assert.equal((await studentA.call('GET', `/lessons/${nextSession}`)).body.videoUrl, 'https://meet.example.test/fixed-individual-room', 'open at T-4');
+    assert.equal((await studentA.call('GET', `/lessons/${nextSession}`)).body.videoUrl, withJitsiName('https://meet.example.test/fixed-individual-room', 'studentA Tester'), 'open at T-4');
     const dashboard = await studentA.call('GET', '/dashboard/student');
-    assert.equal(dashboard.body.upcomingLessons.find((lesson: { id: string }) => lesson.id === nextSession)?.videoUrl, 'https://meet.example.test/fixed-individual-room');
+    assert.equal(dashboard.body.upcomingLessons.find((lesson: { id: string }) => lesson.id === nextSession)?.videoUrl, withJitsiName('https://meet.example.test/fixed-individual-room', 'studentA Tester'));
   });
 
   await step('meeting links notify the class members, once per session', async () => {
@@ -596,7 +601,7 @@ async function run() {
     expectStatus(await teacher.call('PUT', `/teacher/classes/${supportClass.class.id}/meeting`, { meetingUrl: 'https://meet.example.test/fixed-support-room' }), 200, 'support class link');
     await db.query("UPDATE lessons SET starts_at = now() + interval '3 minutes', ends_at = now() + interval '93 minutes' WHERE id = $1", [session.id]);
     expectStatus(await teacher.call('POST', `/lessons/${session.id}/start-meet`), 200, 'meet');
-    assert.equal((await child.call('GET', `/lessons/${session.id}`)).body.videoUrl, 'https://meet.example.test/fixed-support-room', 'the student can join');
+    assert.equal((await child.call('GET', `/lessons/${session.id}`)).body.videoUrl, withJitsiName('https://meet.example.test/fixed-support-room', 'child Tester'), 'the student can join');
     assert.ok(latestEmailTo('child@e2e.test'), 'invitation received');
   });
 
@@ -618,7 +623,7 @@ async function run() {
     }
     assert.match(link ?? '', /^https:\/\/meet\.example\.test\/ya-[a-f0-9]{36}$/, 'Jitsi room created by the background job');
     const studentView = await studentB.call('GET', `/lessons/${soon!.id}`);
-    assert.equal(studentView.body.videoUrl, link, 'student can join');
+    assert.equal(studentView.body.videoUrl, withJitsiName(link!, 'studentB Tester'), 'student can join');
     await Promise.all([studentB.call('GET', `/lessons/${soon!.id}`), teacher.call('GET', `/lessons/${soon!.id}`), studentB.call('GET', '/dashboard/student')]);
     assert.equal((await studentB.call('GET', `/lessons/${later!.id}`)).body.videoUrl, null, 'later sessions stay closed');
     expectStatus(await teacher.call('POST', `/lessons/${soon!.id}/start-meet`), 200, 'teacher starts');
@@ -635,7 +640,7 @@ async function run() {
     const started = await teacher.call('POST', `/lessons/${later!.id}/start-meet`);
     expectStatus(started, 200, 'teacher starts the second session');
     const joined = await studentB.call('GET', `/lessons/${later!.id}`);
-    assert.equal(joined.body.videoUrl, laterLink, 'student can join after the start');
+    assert.equal(joined.body.videoUrl, withJitsiName(laterLink!, 'studentB Tester'), 'student can join after the start');
     await db.query("UPDATE lessons SET starts_at = now() + interval '330 days', ends_at = now() + interval '330 days 1 hour' WHERE id = $1", [later!.id]);
     await db.query("UPDATE lessons SET starts_at = now() + interval '320 days', ends_at = now() + interval '320 days 1 hour' WHERE id = $1", [soon!.id]);
     expectStatus(await teacher.call('DELETE', `/teacher/classes/${created.body.class.id}/members/${ids.studentB}`), 200, 'B leaves the class');
@@ -1099,7 +1104,7 @@ async function run() {
     await db.query("UPDATE lessons SET starts_at = now() + interval '3 minutes', ends_at = now() + interval '63 minutes' WHERE id = $1", [s1!.id]);
 
     // The link is never sent to a student without credit: not in the page, the lists, the notification or the email.
-    const paid = (await studentB.call('GET', `/lessons/${s1!.id}`)).body; assert.equal(paid.videoUrl, link); assert.equal(paid.paymentRequired, false);
+    const paid = (await studentB.call('GET', `/lessons/${s1!.id}`)).body; assert.equal(paid.videoUrl, withJitsiName(link, 'studentB Tester')); assert.equal(paid.paymentRequired, false);
     const unpaid = (await newcomer.call('GET', `/lessons/${s1!.id}`)).body; assert.equal(unpaid.videoUrl, null); assert.equal(unpaid.paymentRequired, true);
     const row = (await newcomer.call('GET', '/dashboard/student')).body.upcomingLessons.find((lesson: { id: string }) => lesson.id === s1!.id);
     assert.equal(row.videoUrl, null); assert.equal(row.paymentRequired, true);
@@ -1116,11 +1121,11 @@ async function run() {
     const allow = (joinAllowed: boolean) => teacher.call('PUT', `/teacher/lessons/${s1!.id}/attendance/${ids.newcomer}`, { attended: null, charged: null, joinAllowed });
     expectStatus(await newcomer.call('PUT', `/teacher/lessons/${s1!.id}/attendance/${ids.newcomer}`, { attended: null, charged: null, joinAllowed: true }), 401, 'teacher only');
     expectStatus(await allow(true), 200, 'allowed');
-    assert.equal((await newcomer.call('GET', `/lessons/${s1!.id}`)).body.videoUrl, link, 'can join now');
+    assert.equal((await newcomer.call('GET', `/lessons/${s1!.id}`)).body.videoUrl, withJitsiName(link, 'New Comer'), 'can join now');
     assert.equal((await newcomer.call('GET', `/lessons/${s2!.id}`)).body.paymentRequired, true, 'this session only');
     expectStatus(await allow(false), 200, 'withdrawn'); assert.equal((await newcomer.call('GET', `/lessons/${s1!.id}`)).body.videoUrl, null);
     // Confirming a payment opens the door too.
-    await setBalance(ids.newcomer!, 1); assert.equal((await newcomer.call('GET', `/lessons/${s1!.id}`)).body.videoUrl, link);
+    await setBalance(ids.newcomer!, 1); assert.equal((await newcomer.call('GET', `/lessons/${s1!.id}`)).body.videoUrl, withJitsiName(link, 'New Comer'));
     await setBalance(ids.newcomer!, 0);
 
     // A student kept out is not charged, even if the teacher edits the session later on.
