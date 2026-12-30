@@ -7,7 +7,7 @@ import { formatDinars, PAYMENT_PROOF_MAX_BYTES, type ApiError, type PaymentMetho
 import { formatLabels, stageLabels } from './track-fields';
 import { dateLocale, lazyText, t } from '@/lib/i18n';
 
-export const methodLabels: Record<PaymentMethodKind, string> = lazyText({ cash: 'Cash', postal_order: 'Postal order (mandat)', bank_transfer: 'Bank transfer', d17: 'D17', flouci: 'Flouci' });
+export const methodLabels: Record<PaymentMethodKind, string> = lazyText({ cash: 'Cash', postal_order: 'Postal order (mandat)', bank_transfer: 'Bank transfer', d17: 'D17', flouci: 'Flouci', wafa_cash: 'Wafa Cash' });
 export const paymentStatusLabels: Record<PaymentStatus, string> = lazyText({ pending: 'Waiting for the teacher', confirmed: 'Confirmed', declined: 'Not confirmed', withdrawn: 'Withdrawn', cancelled: 'Payment cancelled' });
 const tones: Record<PaymentStatus, string> = { pending: 'credit-low', confirmed: 'credit-good', declined: 'credit-owed', withdrawn: 'credit-used', cancelled: 'credit-used' };
 

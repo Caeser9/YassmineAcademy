@@ -834,7 +834,7 @@ export type AttendanceResponse = { credits: 'counted' | 'no_service' | 'before_c
 
 // ---------- Payments made by hand ----------
 
-export const paymentMethodKinds = ['cash', 'postal_order', 'bank_transfer', 'd17', 'flouci'] as const;
+export const paymentMethodKinds = ['cash', 'postal_order', 'bank_transfer', 'd17', 'flouci', 'wafa_cash'] as const;
 export type PaymentMethodKind = (typeof paymentMethodKinds)[number];
 /** `details` is written by the teacher: where to send the money. */
 export type PaymentMethod = { kind: PaymentMethodKind; details: string; enabled: boolean };

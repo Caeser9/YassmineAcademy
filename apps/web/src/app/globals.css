@@ -3538,6 +3538,28 @@ textarea:focus-visible {
 .payment-total { margin: 0; font-size: var(--font-size-body); }
 .payment-list > li { flex-wrap: wrap; }
 .payment-answer { flex-basis: 100%; }
+.payment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.payment-decline-button {
+  min-height: var(--control-height);
+  padding: var(--space-2) var(--space-5);
+  border: 1px solid var(--color-red);
+  border-radius: var(--radius-button);
+  background: var(--color-red);
+  color: #fff;
+  font: inherit;
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+.payment-decline-button:disabled { opacity: .65; cursor: wait; }
+.payment-decline-button:focus-visible { outline: 2px solid var(--color-ink); outline-offset: 3px; }
+@media (max-width: 480px) {
+  .payment-actions > button { flex: 1 1 8rem; }
+}
 .credit-correction { margin-top: var(--space-5); }
 .credit-correction summary { color: var(--color-navy); font-weight: var(--weight-semibold); cursor: pointer; }
 .payment-proof { display: grid; gap: var(--space-2); justify-items: start; flex-basis: 100%; }

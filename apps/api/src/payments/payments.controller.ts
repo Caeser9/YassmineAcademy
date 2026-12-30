@@ -113,6 +113,13 @@ export class PaymentsController {
     return done;
   }
 
+  @Delete('teacher/payments/:paymentId')
+  async archive(@Req() request: Request, @Param('paymentId') paymentId: string) {
+    this.account(request, 'teacher');
+    await this.payments.archive(id(paymentId));
+    return done;
+  }
+
   @Post('teacher/payments/:paymentId/confirm')
   @HttpCode(200)
   async confirm(@Req() request: Request, @Param('paymentId') paymentId: string, @Body() body: unknown) {

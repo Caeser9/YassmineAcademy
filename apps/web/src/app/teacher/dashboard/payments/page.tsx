@@ -11,7 +11,7 @@ import { lazyText, t } from '@/lib/i18n';
 
 const placeholders: Record<PaymentMethod['kind'], string> = lazyText({
   cash: 'e.g. Give it to the teacher at the academy', postal_order: 'Full name, city and ID asked by the post office', bank_transfer: 'Account holder, bank and RIB',
-  d17: 'Phone number and name', flouci: 'Phone number and name',
+  d17: 'Phone number and name', flouci: 'Phone number and name', wafa_cash: 'Full name, city and details for Wafa Cash',
 });
 
 /** The ways families can pay: what is written here is shown to every student. */
@@ -54,6 +54,20 @@ function MethodSettings() {
 }
 
 /** Answer to a declaration, or cancellation of a confirmed payment. */
+function RemovePayment({ payment, onDone }: { payment: PaymentView; onDone: (text: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function remove() {
+    if (!window.confirm(t('Remove this payment from your list? Its history will be kept.'))) return;
+    setBusy(true);
+    try {
+      await sendPayment('DELETE', `/teacher/payments/${payment.id}`);
+      onDone(t('Payment removed from your list.'));
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('The answer could not be saved.')); setBusy(false); }
+  }
+  return <><button className="link-button danger" type="button" disabled={busy} onClick={() => void remove()}>{t('Remove payment')}</button>{error ? <p role="alert" className="field-error">{error}</p> : null}</>;
+}
+
 function PaymentActions({ payment, onDone }: { payment: PaymentView; onDone: (text: string) => void }) {
   const [mode, setMode] = useState<'confirm' | 'decline' | 'cancel' | null>(null);
   const [sessions, setSessions] = useState(String(payment.sessions));
@@ -75,7 +89,7 @@ function PaymentActions({ payment, onDone }: { payment: PaymentView; onDone: (te
   }
 
   if (!mode) return payment.status === 'pending'
-    ? <div className="service-actions"><button className="register-button compact" type="button" onClick={() => setMode('confirm')} aria-label={t('Confirm the payment of {name}', { name: payment.student.name })}>{t('Confirm')}</button><button className="link-button danger" type="button" onClick={() => setMode('decline')} aria-label={t('Decline the payment of {name}', { name: payment.student.name })}>{t('Decline')}</button></div>
+    ? <div className="payment-actions"><button className="register-button compact" type="button" onClick={() => setMode('confirm')} aria-label={t('Confirm the payment of {name}', { name: payment.student.name })}>{t('Confirm')}</button><button className="payment-decline-button" type="button" onClick={() => setMode('decline')} aria-label={t('Decline the payment of {name}', { name: payment.student.name })}>{t('Decline')}</button></div>
     : payment.status === 'confirmed' ? <button className="link-button danger" type="button" onClick={() => setMode('cancel')} aria-label={t('Cancel the payment of {name}', { name: payment.student.name })}>{t('Cancel this payment')}</button> : null;
   return <form className="class-form payment-answer" onSubmit={(event) => void send(event)}>
     {mode === 'confirm' ? <>
@@ -87,7 +101,7 @@ function PaymentActions({ payment, onDone }: { payment: PaymentView; onDone: (te
     </> : <label>{t('Reason')}<small>{t('The family sees it.')}</small><input required minLength={2} maxLength={300} value={reason} placeholder={mode === 'decline' ? t('e.g. The transfer has not arrived') : t('e.g. Money given back')} onChange={(event) => setReason(event.target.value)} /></label>}
     {error ? <p className="field-error" role="alert">{error}</p> : null}
     <div className="service-actions">
-      <button className="register-button compact" type="submit" disabled={busy}>{busy ? t('Saving…') : mode === 'confirm' ? t('Money received') : mode === 'decline' ? t('Decline') : t('Cancel the payment')}</button>
+      <button className={mode === 'confirm' ? 'register-button compact' : 'payment-decline-button'} type="submit" disabled={busy}>{busy ? t('Saving…') : mode === 'confirm' ? t('Money received') : mode === 'decline' ? t('Decline') : t('Cancel the payment')}</button>
       <button className="text-button" type="button" disabled={busy} onClick={() => { setMode(null); setError(''); }}>{t('Back')}</button>
     </div>
   </form>;
@@ -119,6 +133,7 @@ export default function TeacherPaymentsPage() {
       {data?.payments.length ? <ul className={`teacher-lesson-list payment-list${list.loading ? ' is-loading' : ''}`}>{data.payments.map((payment) => <li key={payment.id}>
         <PaymentSummary payment={payment} path={`/teacher/payments/${payment.id}`} showStudent />
         <PaymentActions key={payment.status} payment={payment} onDone={(text) => { setNotice(text); reload(); }} />
+        {payment.status !== 'confirmed' && payment.status !== 'pending' ? <RemovePayment payment={payment} onDone={(text) => { setNotice(text); reload(); }} /> : null}
       </li>)}</ul> : data && !list.loading ? <ListEmpty list={list} title={t('No payment yet')} text={t('Payments declared by families appear here.')} /> : null}
       <Pagination list={list} label={t('Payment pages')} />
     </section>

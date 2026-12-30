@@ -4,6 +4,10 @@
  * To correct a translation, change only the right-hand side.
  */
 export const fr: Record<string, string> = {
+  'Full name, city and details for Wafa Cash': 'Nom complet, ville et coordonnées pour Wafa Cash',
+  'Remove this payment from your list? Its history will be kept.': 'Retirer ce paiement de votre liste ? Son historique sera conservé.',
+  'Payment removed from your list.': 'Paiement retiré de votre liste.',
+  'Remove payment': 'Supprimer de la liste',
   'What would you like help with?': 'Dans quelles matières souhaitez-vous de l’aide ?',
   'For example: improve your school grades or prepare for an exam.': 'Par exemple : améliorer vos notes ou préparer un examen.',
   'Continue to my dashboard': 'Continuer vers mon tableau de bord',

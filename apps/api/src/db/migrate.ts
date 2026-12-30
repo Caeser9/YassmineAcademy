@@ -39,6 +39,8 @@ const migrations = [
   { version: '034_student_tour', file: '034_student_tour.sql' },
   { version: '035_shared_teacher_access', file: '035_shared_teacher_access.sql' },
   { version: '036_switch_to_jitsi', file: '036_switch_to_jitsi.sql' },
+  { version: '037_archive_payments', file: '037_archive_payments.sql' },
+  { version: '038_wafa_cash', file: '038_wafa_cash.sql' },
 ];
 
 async function migrate() {

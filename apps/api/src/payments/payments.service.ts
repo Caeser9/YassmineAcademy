@@ -23,7 +23,7 @@ type PaymentRow = {
 
 /** Too many unanswered declarations only hide the real ones from the teacher. */
 const MAX_PENDING = 5;
-const methodNames: Record<PaymentMethodKind, string> = { cash: 'Espèces', postal_order: 'Mandat postal', bank_transfer: 'Virement bancaire', d17: 'D17', flouci: 'Flouci' };
+const methodNames: Record<PaymentMethodKind, string> = { cash: 'Espèces', postal_order: 'Mandat postal', bank_transfer: 'Virement bancaire', d17: 'D17', flouci: 'Flouci', wafa_cash: 'Wafa Cash' };
 const notFound = () => new NotFoundException({ error: { code: 'PAYMENT_NOT_FOUND', message: 'Payment not found.' } });
 const alreadyAnswered = () => new ConflictException({ error: { code: 'PAYMENT_ALREADY_ANSWERED', message: 'This payment was already answered. Refresh the page.' } });
 
@@ -72,6 +72,7 @@ export class PaymentsService {
   /** Payments waiting for an answer first, then the latest. `studentId` limits the list to one student. */
   async list(query: ListQuery, studentId?: string): Promise<PaymentListResponse> {
     const filter = new SqlFilter();
+    if (!studentId) filter.where('payments.teacher_archived_at IS NULL');
     if (studentId) filter.where(`payments.student_id = ${filter.param(studentId)}`);
     if (query.status !== 'all') filter.where(`payments.status = ${filter.param(query.status)}`);
     if (query.method !== 'all') filter.where(`payments.method = ${filter.param(query.method)}`);
@@ -195,6 +196,17 @@ export class PaymentsService {
 
   async withdraw(studentId: string, paymentId: string): Promise<void> {
     const updated = await this.db.pool.query("UPDATE payments SET status = 'withdrawn', closed_at = now() WHERE id = $1 AND student_id = $2 AND status = 'pending'", [paymentId, studentId]);
+    if (!updated.rowCount) throw alreadyAnswered();
+  }
+
+  /** Remove an unconfirmed or cancelled payment from the teacher's list, retaining its history. */
+  async archive(paymentId: string): Promise<void> {
+    const updated = await this.db.pool.query(
+      `UPDATE payments SET teacher_archived_at = now(),
+       status = CASE WHEN status = 'pending' THEN 'withdrawn' ELSE status END,
+       closed_at = COALESCE(closed_at, now())
+       WHERE id = $1 AND status IN ('pending', 'declined', 'withdrawn', 'cancelled') AND teacher_archived_at IS NULL`, [paymentId],
+    );
     if (!updated.rowCount) throw alreadyAnswered();
   }
 
