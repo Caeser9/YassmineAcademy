@@ -10,6 +10,7 @@ import {
 import { AuthService } from '../auth/auth.service';
 import { ClassesService } from './classes.service';
 import { courseFileMaxBytes } from './course-files';
+import { courseUnitAvailabilitySchema } from '@yassmine/shared';
 import { parseListQuery } from '../common/list-query';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -120,6 +121,12 @@ export class TeacherClassesController {
   async reorder(@Req() request: Request, @Param('classId') classId: string, @Body() body: unknown): Promise<TeacherClassDetailResponse> {
     const { unitIds } = parse(courseUnitOrderSchema, body, 'Send the units in their new order.');
     return this.classes.reorderUnits(this.teacher(request), id(classId), unitIds);
+  }
+
+  @Put('units/:unitId/availability')
+  async unitAvailability(@Req() request: Request, @Param('unitId') unitId: string, @Body() body: unknown): Promise<TeacherClassDetailResponse> {
+    const { availability } = parse(courseUnitAvailabilitySchema, body, 'Choose a course availability.');
+    return this.classes.setUnitAvailability(this.teacher(request), id(unitId), availability);
   }
 
   @Put('units/:unitId')

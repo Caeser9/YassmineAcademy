@@ -153,7 +153,7 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
   /** Every service with credits, a class, or a wish of the student (of every student without an id). */
   private async balanceRows(studentId: string | null) {
     const result = await this.db.pool.query<Pocket & {
-      student_id: string; name: string; email: string; service_name: string | null; balance: number; used: boolean; in_class: boolean; price: number | null;
+      student_id: string; name: string; email: string; service_name: string | null; balance: number; completed: number; used: boolean; in_class: boolean; price: number | null;
     }>(
       `WITH memberships AS (
          SELECT class_members.student_id, classes.service_id, classes.school_stage, classes.format
@@ -167,7 +167,8 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
          UNION SELECT users.id, NULL::uuid, users.school_stage, 'group'::class_format FROM users WHERE users.track = 'support'
        )
        SELECT pockets.student_id, ${studentName} AS name, users.email, pockets.service_id, services.name AS service_name,
-              pockets.school_stage::text AS school_stage, pockets.format::text AS format, COALESCE(entries.total, 0)::int AS balance, entries.total IS NOT NULL AS used,
+              pockets.school_stage::text AS school_stage, pockets.format::text AS format, COALESCE(entries.total, 0)::int AS balance,
+              COALESCE(-entries.session_delta, 0)::int AS completed, entries.total IS NOT NULL AS used,
               EXISTS (SELECT 1 FROM memberships WHERE memberships.student_id = pockets.student_id AND memberships.format = pockets.format
                 AND memberships.service_id IS NOT DISTINCT FROM pockets.service_id AND memberships.school_stage IS NOT DISTINCT FROM pockets.school_stage) AS in_class,
               (SELECT amount_millimes FROM session_prices WHERE session_prices.service_id IS NOT DISTINCT FROM pockets.service_id
@@ -175,7 +176,7 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
                 ORDER BY session_prices.id DESC LIMIT 1) AS price
        FROM pockets JOIN users ON users.id = pockets.student_id LEFT JOIN services ON services.id = pockets.service_id
        LEFT JOIN LATERAL (
-         SELECT sum(delta) AS total FROM credit_entries WHERE credit_entries.student_id = pockets.student_id AND credit_entries.format = pockets.format
+         SELECT sum(delta) AS total, sum(delta) FILTER (WHERE kind = 'session') AS session_delta FROM credit_entries WHERE credit_entries.student_id = pockets.student_id AND credit_entries.format = pockets.format
            AND credit_entries.service_id IS NOT DISTINCT FROM pockets.service_id AND credit_entries.school_stage IS NOT DISTINCT FROM pockets.school_stage
        ) entries ON TRUE
        WHERE users.role = 'student' AND ($1::uuid IS NULL OR users.id = $1::uuid)
@@ -187,6 +188,7 @@ export class CreditsService implements OnModuleInit, OnModuleDestroy {
       balance: {
         service: row.service_id ? { id: row.service_id, name: row.service_name! } : null, format: row.format, schoolStage: row.school_stage,
         balance: row.balance, inClass: row.in_class, priceMillimes: row.price,
+        ...(row.school_stage ? { sessionsCompleted: row.completed, sessionsTotal: Math.max(0, row.balance + row.completed) } : {}),
       } satisfies CreditBalance,
     }));
   }

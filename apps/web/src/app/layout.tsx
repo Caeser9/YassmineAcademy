@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { LanguageProvider } from '@/lib/i18n';
 import { serverLang } from '@/lib/server-lang';
 import { site } from '@/lib/site';
+import { FeedbackNotifications } from './components/feedback-notifications';
 import './globals.css';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -18,5 +19,5 @@ export const viewport: Viewport = { width: 'device-width', initialScale: 1, view
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const lang = await serverLang();
-  return <html lang={lang}><body><LanguageProvider lang={lang}>{children}</LanguageProvider></body></html>;
+  return <html lang={lang}><body><LanguageProvider lang={lang}>{children}<FeedbackNotifications /></LanguageProvider></body></html>;
 }

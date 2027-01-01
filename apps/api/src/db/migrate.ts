@@ -41,6 +41,8 @@ const migrations = [
   { version: '036_switch_to_jitsi', file: '036_switch_to_jitsi.sql' },
   { version: '037_archive_payments', file: '037_archive_payments.sql' },
   { version: '038_wafa_cash', file: '038_wafa_cash.sql' },
+  { version: '039_course_unit_availability', file: '039_course_unit_availability.sql' },
+  { version: '040_continuous_support', file: '040_continuous_support.sql' },
 ];
 
 async function migrate() {

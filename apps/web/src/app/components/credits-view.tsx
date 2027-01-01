@@ -55,6 +55,7 @@ export function CreditsView({ path, timeZone, children }: {
       {failed ? <p className="class-notice class-notice-error" role="alert">{failed}</p> : !balances ? <p role="status">{t('Loading the credits…')}</p>
         : balances.length ? <ul className="credit-cards">{balances.map((item) => <li key={creditKey(item)}>
             <strong>{creditLabel(item)}</strong>
+            {item.sessionsTotal !== undefined ? <span className="credit-balance">{item.sessionsCompleted ?? 0}/{item.sessionsTotal} {t('sessions completed')}</span> : null}
             <span className={`credit-balance ${balanceTone(item.balance)}`}>{balanceText(item)}</span>
             {item.priceMillimes ? <small>{t('{formatDinars} per session', { formatDinars: formatDinars(item.priceMillimes) })}</small> : null}
           </li>)}</ul>

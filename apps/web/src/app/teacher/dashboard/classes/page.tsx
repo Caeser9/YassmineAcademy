@@ -8,7 +8,7 @@ import { formatTeacherDate, useTeacherDashboard } from '../components/teacher-da
 import { levelLabels, stageLabels } from '../../../components/track-fields';
 import { CandidatePicker } from './candidate-picker';
 import { classKind, errorText, slotLabel } from './class-labels';
-import { previewSchedule, ScheduleEditor, type ScheduleValue } from './schedule-editor';
+import { previewSchedule, ScheduleEditor, supportSchedule, type ScheduleValue } from './schedule-editor';
 import { ClassRequests } from '../components/class-requests';
 import { WaitingStudents } from '../components/waiting-students';
 import { Meter } from '../../../components/meter';
@@ -45,7 +45,7 @@ function ClassCard({ item, viewerTimeZone }: { item: ClassSummary; viewerTimeZon
     <h3><a href={`/teacher/dashboard/classes/${item.id}`}>{item.name}</a></h3>
     <ul className="class-slot-chips" aria-label={t('Weekly timetable')}>{item.slots.map((slot) => <li key={`${slot.weekday}-${slot.startTime}`}>{slotLabel(slot)}</li>)}</ul>
     <Meter value={item.memberCount} max={item.capacity} label={t('Students')} />
-    <Meter value={item.sessionsDone} max={item.sessionsTotal} label={t('Sessions done')} />
+    <Meter value={item.track === 'support' ? item.sessionsDone % 4 : item.sessionsDone} max={item.track === 'support' ? 4 : item.sessionsTotal} label={item.track === 'support' ? t('Sessions completed this month') : t('Sessions done')} />
     <div className="class-card-footer">
       <span>{item.nextSessionAt ? <>{t('Next session')}<strong>{formatTeacherDate(item.nextSessionAt, viewerTimeZone)}</strong></> : item.archived ? t('Class archived') : t('No upcoming session')}</span>
       <span>{t('{unitCount} course unit{v2}', { unitCount: item.unitCount, v2: item.unitCount === 1 ? '' : 's' })}</span>
@@ -124,7 +124,7 @@ export default function TeacherClassesPage() {
     try {
       const response = await apiFetch(`${apiBaseUrl}/v1/teacher/classes`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, track, format: effectiveFormat, schoolStage: track === 'support' ? stage : null, serviceId: service?.id ?? null, level: track === 'training' && level !== 'all' ? level : null, openToRequests: effectiveFormat === 'group' && openToRequests, studentIds, capacity: Math.min(capacity, max), meetingUrl: meetingUrl.trim() || null, ...schedule }),
+        body: JSON.stringify({ name, track, format: effectiveFormat, schoolStage: track === 'support' ? stage : null, serviceId: service?.id ?? null, level: track === 'training' && level !== 'all' ? level : null, openToRequests: effectiveFormat === 'group' && openToRequests, studentIds, capacity: Math.min(capacity, max), meetingUrl: meetingUrl.trim() || null, ...(track === 'support' ? supportSchedule(schedule) : schedule) }),
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) throw new Error(errorText(payload, t('The class could not be created.'), dashboard.timeZone));
@@ -202,7 +202,7 @@ export default function TeacherClassesPage() {
           <ScheduleEditor idPrefix="new-class" track={track} value={schedule} onChange={setSchedule} timeZone={dashboard.timeZone} />
         </fieldset>
         {formError ? <p className="signup-feedback form-error" role="alert">{formError}</p> : null}
-        <button className="register-button" type="submit" disabled={creating || !previewSchedule(schedule, dashboard.timeZone).count}>{creating ? t('Creating sessions…') : t('Create class and sessions')}</button>
+        <button className="register-button" type="submit" disabled={creating || !previewSchedule(schedule, dashboard.timeZone, track).count}>{creating ? t('Creating sessions…') : t('Create class and sessions')}</button>
       </form>
     </section> : null}
 

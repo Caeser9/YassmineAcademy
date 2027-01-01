@@ -67,7 +67,7 @@ export default function StudentCoursePage() {
 
     <div className="class-stats course-stats">
       <div className="class-stat"><Meter value={opened} max={course.units.length} label={t('Units open')} /></div>
-      <div className="class-stat"><Meter value={info.sessionsDone} max={info.sessionsTotal} label={t('Sessions done')} /></div>
+      <div className="class-stat"><Meter value={info.track === 'support' ? course.supportProgress?.completed ?? 0 : info.sessionsDone} max={info.track === 'support' ? course.supportProgress?.total ?? 0 : info.sessionsTotal} label={t('Sessions done')} /></div>
       <div className="class-stat class-stat-next"><span>{t('Next session')}</span><strong>{info.nextSessionAt ? formatDateTime(info.nextSessionAt, viewerTimeZone) : '—'}</strong>{nextUnit ? <small>{t('Opens unit {position} after it', { position: nextUnit.position })}</small> : null}</div>
     </div>
 

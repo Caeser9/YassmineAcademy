@@ -83,6 +83,7 @@ export function TrackFields({ idPrefix, value, onChange, errors }: {
       </div>
       {format ? <div className="form-field" role="group" aria-labelledby={`${idPrefix}-services`}>
         <span className="track-format-label" id={`${idPrefix}-services`}>{t('Which services do you want?')} <small>{t('You can choose more than one.')}</small></span>
+        <p className="field-hint">{t('Each service is a separate course with its own sessions and price. Select only the services you want to study and pay for separately. For one course, select only one service.')}</p>
         {loadError ? <p className="field-error" role="alert">{t('The services could not be loaded. Refresh the page and try again.')}</p>
           : !options ? <p role="status">{t('Loading services…')}</p>
           : offered.length ? <div className="track-options">{offered.map((service) => <label key={service.id} className={`track-option${chosen.includes(service.id) ? ' track-option-selected' : ''}`}>
@@ -95,6 +96,11 @@ export function TrackFields({ idPrefix, value, onChange, errors }: {
             </label>)}</div>
           : <p>{t('No service is offered in this format at the moment. Choose the other format.')}</p>}
         {errors?.serviceIds && <p className="field-error">{errors.serviceIds}</p>}
+        {chosen.length > 0 ? <div className="class-notice" aria-live="polite">
+          <strong>{t('Your selected services')}</strong>
+          <ul>{offered.filter((service) => chosen.includes(service.id)).map((service) => <li key={service.id}>{service.name} · {t('{formatDinars} per session', { formatDinars: formatDinars(service.prices[format]!) })}</li>)}</ul>
+          {chosen.length > 1 ? <p>{t('You selected {count} separate services. Each has its own sessions and payment.', { count: chosen.length })}</p> : null}
+        </div> : null}
       </div> : null}
     </> : null}
   </fieldset>;

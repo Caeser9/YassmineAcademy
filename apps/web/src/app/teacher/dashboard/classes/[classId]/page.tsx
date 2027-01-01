@@ -10,12 +10,12 @@ import { formatLabels, levelLabels, stageLabels } from '../../../../components/t
 import { classKind, errorText, slotLabel } from '../class-labels';
 import { candidateDetail } from '../candidate-picker';
 import { Meter } from '../../../../components/meter';
-import { previewSchedule, ScheduleEditor, type ScheduleValue } from '../schedule-editor';
+import { previewSchedule, ScheduleEditor, supportSchedule, type ScheduleValue } from '../schedule-editor';
 import { FilterSelect, ListEmpty, ListSummary, ListToolbar, Pagination, useClientList } from '../../../../components/list-controls';
 import { LoadingState } from '../../../../components/page-loader';
-import { lazyText, t } from '@/lib/i18n';
+import { dateLocale, lazyText, t } from '@/lib/i18n';
 
-type SessionFilters = { when: string; status: string };
+type SessionFilters = { month: string; status: string };
 type UnitFilters = { state: string };
 
 type Tab = 'course' | 'students' | 'sessions' | 'settings';
@@ -26,22 +26,38 @@ function fileSize(bytes: number) {
   return bytes >= 1024 * 1024 ? t('{size} MB', { size: (bytes / 1024 / 1024).toFixed(1) }) : t('{size} KB', { size: Math.max(1, Math.round(bytes / 1024)) });
 }
 
+function sessionMonth(date: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit' }).formatToParts(date);
+  return `${parts.find((part) => part.type === 'year')?.value}-${parts.find((part) => part.type === 'month')?.value}`;
+}
+
 function initials(name: string) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('') || '?';
 }
 
-function UnitEditor({ unit, total, busy, canMove = true, onSave, onDelete, onMove, onUpload, onDeleteFile, apiBaseUrl, viewerTimeZone }: {
+function AvailabilityIcon({ mode }: { mode: CourseUnitView['availability'] }) {
+  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {mode === 'automatic' ? <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>
+      : <><rect x="5" y="11" width="14" height="10" rx="2" /><path d={mode === 'open' ? 'M8 11V7a4 4 0 0 1 7.7-1.5' : 'M8 11V7a4 4 0 0 1 8 0v4'} /></>}
+  </svg>;
+}
+
+function UnitEditor({ unit, total, busy, canMove = true, onSave, onDelete, onMove, onUpload, onDeleteFile, onAvailability, apiBaseUrl, viewerTimeZone }: {
   unit: CourseUnitView; total: number; busy: boolean; canMove?: boolean; apiBaseUrl: string; viewerTimeZone: string;
   onSave: (title: string, body: string) => Promise<boolean>; onDelete: () => void; onMove: (direction: -1 | 1) => void;
   onUpload: (file: File) => void; onDeleteFile: (fileId: string) => void;
+  onAvailability: (availability: CourseUnitView['availability']) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState(unit.title);
   const [body, setBody] = useState(unit.body ?? '');
+  const fileSignature = (unit.files ?? []).map((file) => file.id).sort().join(',');
+  const [savedFileSignature, setSavedFileSignature] = useState(fileSignature);
   useEffect(() => { setTitle(unit.title); setBody(unit.body ?? ''); }, [unit.title, unit.body]);
   const empty = !unit.body && !unit.files?.length;
-  const dirty = title !== unit.title || body !== (unit.body ?? '');
+  const dirty = title !== unit.title || body !== (unit.body ?? '') || fileSignature !== savedFileSignature;
   const state = unit.unlocked ? t('Open to students')
+    : unit.availability === 'locked' ? t('Lock for students')
     : unit.unlocksAt ? t('Locked · opens after the session of {formatTeacherDate}', { formatTeacherDate: formatTeacherDate(unit.unlocksAt, viewerTimeZone) })
     : t('Locked · no session scheduled for it yet');
   return <li className={`course-unit${unit.unlocked ? '' : ' course-unit-is-locked'}${open ? ' course-unit-is-open' : ''}`}>
@@ -61,8 +77,18 @@ function UnitEditor({ unit, total, busy, canMove = true, onSave, onDelete, onMov
       </div>
     </div>
     {open ? <div className="course-unit-body">
+      <div className="course-files" role="group" aria-label={t('Course availability')}>
+        <p className="dashboard-card-label">{t('Course availability')}</p>
+        <div className="course-unit-buttons">
+          {(['automatic', 'open', 'locked'] as const).map((mode) => <button key={mode} type="button" className={unit.availability === mode ? 'register-button compact' : 'text-button'} aria-pressed={unit.availability === mode} disabled={busy} onClick={() => {
+            if (mode === unit.availability) return;
+            if (mode === 'locked' && unit.unlocked && !window.confirm(t('Lock this unit for students?'))) return;
+            onAvailability(mode);
+          }}><AvailabilityIcon mode={mode} /> {mode === 'automatic' ? t('Automatic') : mode === 'open' ? t('Unlock now') : t('Lock for students')}</button>)}
+        </div>
+      </div>
       <label>{t('Title')}<input required minLength={2} maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
-      <label>{t('Content')} <small>{t('Text, instructions and https:// links, shown to students when the unit opens.')}</small>
+      <label>{t('Content')} <small>{t('(optional)')} · {t('Text, instructions and https:// links, shown to students when the unit opens.')}</small>
         <textarea rows={8} maxLength={20000} value={body} onChange={(event) => setBody(event.target.value)} />
       </label>
       <div className="course-files">
@@ -78,7 +104,7 @@ function UnitEditor({ unit, total, busy, canMove = true, onSave, onDelete, onMov
         </label>
       </div>
       <div className="course-unit-buttons">
-        <button className="register-button compact" type="button" disabled={busy || title.trim().length < 2 || !dirty} onClick={() => void onSave(title, body)}>{t('Save changes')}</button>
+        <button className="register-button compact" type="button" disabled={busy || title.trim().length < 2 || !dirty} onClick={() => void onSave(title, body).then((saved) => { if (saved) setSavedFileSignature(fileSignature); })}>{t('Save changes')}</button>
         <button className="text-button" type="button" onClick={() => setOpen(false)}>{t('Close')}</button>
         <button className="link-button danger" type="button" disabled={busy} onClick={() => { if (window.confirm(t('Delete “{title}” and its files?', { title: unit.title }))) onDelete(); }}>{t('Delete unit')}</button>
       </div>
@@ -96,6 +122,8 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   const [busy, setBusy] = useState(false);
   const [unitTitle, setUnitTitle] = useState('');
   const [unitBody, setUnitBody] = useState('');
+  const [unitFiles, setUnitFiles] = useState<File[]>([]);
+  const [createdUnitId, setCreatedUnitId] = useState<string | null>(null);
   const [schedule, setSchedule] = useState<ScheduleValue | null>(null);
   const [meetingDraft, setMeetingDraft] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
@@ -137,20 +165,22 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   }, [base, classId]);
 
   // Lists of the tabs (searched and paged in the browser: a class has at most a few hundred sessions).
-  const sessionsNow = Date.now();
-  const sortedSessions = [
-    ...(detail?.sessions ?? []).filter((session) => new Date(session.endsAt).getTime() > sessionsNow),
-    ...(detail?.sessions ?? []).filter((session) => new Date(session.endsAt).getTime() <= sessionsNow).reverse(),
-  ];
+  const sortedSessions = [...(detail?.sessions ?? [])].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  const currentMonth = sessionMonth(new Date(), viewerTimeZone);
+  const months = [...new Set([currentMonth, ...sortedSessions.map((session) => sessionMonth(new Date(session.startsAt), viewerTimeZone))])].sort();
+  const monthOptions = months.map((month) => [month, new Intl.DateTimeFormat(dateLocale(), { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${month}-15T12:00:00Z`))] as const);
   const sessions = useClientList<ClassSession, SessionFilters>(sortedSessions, {
     text: (session) => `${formatTeacherDate(session.startsAt, viewerTimeZone)} ${statusLabels[session.status]}`,
     filters: {
-      when: (session, value) => (value === 'upcoming') === (new Date(session.endsAt).getTime() > sessionsNow),
+      month: (session, value) => value === 'all' || sessionMonth(new Date(session.startsAt), viewerTimeZone) === value,
       status: (session, value) => session.status === value,
     },
-    initialFilters: { when: 'upcoming', status: 'all' },
+    initialFilters: { month: currentMonth, status: 'all' },
     pageSize: 10,
   });
+  const monthSessions = sortedSessions.filter((session) => session.status !== 'cancelled' &&
+    (sessions.list.filters.month === 'all' || sessionMonth(new Date(session.startsAt), viewerTimeZone) === sessions.list.filters.month));
+  const finishedMonthSessions = monthSessions.filter((session) => new Date(session.endsAt).getTime() <= Date.now()).length;
   const unitList = useClientList<CourseUnitView, UnitFilters>(detail?.units ?? [], {
     text: (unit) => `${unit.position} ${unit.title} ${unit.body ?? ''} ${(unit.files ?? []).map((file) => file.name).join(' ')}`,
     filters: { state: (unit, value) => (value === 'open') === unit.unlocked },
@@ -171,7 +201,6 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   const unlocks = new Map<string, number>();
   detail.sessions.filter((session) => session.status !== 'cancelled').forEach((session, index) => { if (index < units.length) unlocks.set(session.id, index + 1); });
   const upcoming = detail.sessions.filter((session) => new Date(session.endsAt).getTime() > now);
-  const past = detail.sessions.filter((session) => new Date(session.endsAt).getTime() <= now).reverse();
   const full = info.memberCount >= info.capacity;
 
   const offered = services.filter((service) => !service.archived && service.id !== info.service?.id && service.prices[info.format] !== null);
@@ -200,7 +229,31 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
   }
   async function addUnit(event: FormEvent) {
     event.preventDefault();
-    if (await request(`${base}/classes/${classId}/units`, json('POST', { title: unitTitle, body: unitBody || null }), t('Unit {v0} added. Open it to attach files.', { v0: units.length + 1 }))) { setUnitTitle(''); setUnitBody(''); }
+    if (busy) return;
+    setBusy(true); setNotice(null);
+    try {
+      let unitId = createdUnitId;
+      if (!unitId) {
+        const response = await apiFetch(`${base}/classes/${classId}/units`, json('POST', { title: unitTitle, body: unitBody.trim() || null }));
+        const payload = await response.json() as TeacherClassDetailResponse;
+        if (!response.ok) throw new Error(errorText(payload, t('The change could not be saved.'), dashboard.timeZone));
+        const created = payload.units.reduce((last, unit) => unit.position > last.position ? unit : last);
+        unitId = created.id; setCreatedUnitId(unitId); setDetail(payload);
+      }
+      const remaining = [...unitFiles];
+      while (remaining.length) {
+        const file = remaining[0]!;
+        const form = new FormData(); form.append('file', file);
+        const response = await apiFetch(`${base}/units/${unitId}/files`, { method: 'POST', body: form });
+        const payload = await response.json() as TeacherClassDetailResponse;
+        if (!response.ok) throw new Error(errorText(payload, t('The change could not be saved.'), dashboard.timeZone));
+        setDetail(payload); remaining.shift(); setUnitFiles([...remaining]);
+      }
+      setUnitTitle(''); setUnitBody(''); setCreatedUnitId(null);
+      setNotice({ kind: 'success', text: t('Unit saved.') });
+    } catch (error) {
+      setNotice({ kind: 'error', text: error instanceof Error ? error.message : t('The change could not be saved.') });
+    } finally { setBusy(false); }
   }
   function move(unit: CourseUnitView, direction: -1 | 1) {
     const order = units.map((item) => item.id);
@@ -217,7 +270,7 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
     event.preventDefault();
     if (!schedule) return;
     if (!window.confirm(t('Future sessions will be replaced by the new timetable. Past sessions are kept. Continue?'))) return;
-    if (await request(`${base}/classes/${classId}/schedule`, json('PUT', schedule), t('Timetable updated and future sessions regenerated.'))) setSchedule(null);
+    if (await request(`${base}/classes/${classId}/schedule`, json('PUT', info.track === 'support' ? supportSchedule(schedule) : schedule), t('Timetable updated and future sessions regenerated.'))) setSchedule(null);
   }
   async function saveName(event: FormEvent) {
     event.preventDefault();
@@ -254,7 +307,7 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
 
     <div className="class-stats">
       <div className="class-stat"><Meter value={info.memberCount} max={info.capacity} label={t('Students')} /></div>
-      <div className="class-stat"><Meter value={info.sessionsDone} max={info.sessionsTotal} label={t('Sessions done')} /></div>
+      <div className="class-stat"><Meter value={info.track === 'support' ? info.sessionsDone % 4 : info.sessionsDone} max={info.track === 'support' ? 4 : info.sessionsTotal} label={info.track === 'support' ? t('Sessions completed this month') : t('Sessions done')} /></div>
       <div className="class-stat"><Meter value={opened} max={units.length} label={t('Units open')} /></div>
       <div className="class-stat class-stat-next"><span>{t('Next session')}</span><strong>{info.nextSessionAt ? formatTeacherDate(info.nextSessionAt, viewerTimeZone) : '—'}</strong>
         {upcoming[0] && upcoming[0].status === 'scheduled' ? <a href={`/teacher/dashboard/lessons/${upcoming[0].id}`}>{t('Open session')}</a> : null}</div>
@@ -283,15 +336,29 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
         onDelete={() => void request(`${base}/units/${unit.id}`, { method: 'DELETE' }, t('Unit deleted.'))}
         onMove={(direction) => move(unit, direction)}
         onUpload={(file) => upload(unit.id, file)}
+        onAvailability={(availability) => void request(`${base}/units/${unit.id}/availability`, json('PUT', { availability }), t('Course availability saved.'))}
         onDeleteFile={(fileId) => void request(`${base}/course-files/${fileId}`, { method: 'DELETE' }, t('File removed.'))} />)}</ol>
         : units.length ? null : <div className="class-empty"><h3>{t('No course unit yet')}</h3><p>{t('Add the units of your course in order. You can upload the material of every unit now; students only see it after the matching session.')}</p></div>}
       <Pagination list={unitList.list} label={t('Course unit pages')} />
       {unitList.list.active ? <p className="teacher-muted">{t('Clear the search and filters to reorder units.')}</p> : null}
-      {units.length > info.sessionsTotal ? <p className="class-notice class-notice-warning">{t('There are more units ({units}) than sessions ({sessionsTotal}). The last units will only open if you extend the timetable.', { units: units.length, sessionsTotal: info.sessionsTotal })}</p> : null}
+      {info.track !== 'support' && units.length > info.sessionsTotal ? <p className="class-notice class-notice-warning">{t('There are more units ({units}) than sessions ({sessionsTotal}). The last units will only open if you extend the timetable.', { units: units.length, sessionsTotal: info.sessionsTotal })}</p> : null}
       {!info.archived ? <form className="class-form class-add-unit" onSubmit={(event) => void addUnit(event)}>
         <h3>{t('Add unit {v1}', { v1: units.length + 1 })}</h3>
-        <label>{t('Title')}<input required minLength={2} maxLength={160} value={unitTitle} onChange={(event) => setUnitTitle(event.target.value)} placeholder={t('e.g. Present simple and daily routines')} /></label>
-        <label>{t('Content')} <small>{t('Optional — you can also attach files once the unit is created.')}</small><textarea rows={3} maxLength={20000} value={unitBody} onChange={(event) => setUnitBody(event.target.value)} /></label>
+        <label>{t('Title')}<input required minLength={2} maxLength={160} disabled={!!createdUnitId} value={unitTitle} onChange={(event) => setUnitTitle(event.target.value)} placeholder={t('e.g. Present simple and daily routines')} /></label>
+        <label>{t('Content')} <small>{t('(optional)')}</small><textarea rows={3} maxLength={20000} disabled={!!createdUnitId} value={unitBody} onChange={(event) => setUnitBody(event.target.value)} /></label>
+        <div className="course-files">
+          <p className="dashboard-card-label">{t('Files')}</p>
+          {unitFiles.length ? <ul className="course-file-list">{unitFiles.map((file, index) => <li key={`${file.name}-${index}`}><span>{file.name}</span><span>{fileSize(file.size)}</span><button type="button" className="link-button danger" disabled={busy} onClick={() => setUnitFiles((current) => current.filter((_, i) => i !== index))}>{t('Remove')}</button></li>)}</ul> : null}
+          <label className="course-file-drop">
+            <span><strong>{t('+ Add a file')}</strong><small>{t('PDF, image, Word, PowerPoint, Excel, MP3 or text · 20 MB max')}</small></span>
+            <input className="visually-hidden" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.ppt,.pptx,.xlsx,.mp3,.m4a,.txt" disabled={busy} onChange={(event) => {
+              const files = Array.from(event.target.files ?? []);
+              if (files.some((file) => file.size > 20 * 1024 * 1024)) setNotice({ kind: 'error', text: t('Files must be 20 MB or less.') });
+              else setUnitFiles((current) => [...current, ...files]);
+              event.target.value = '';
+            }} />
+          </label>
+        </div>
         <div><button className="register-button compact" type="submit" disabled={busy || unitTitle.trim().length < 2}>{t('Add unit')}</button></div>
       </form> : null}
     </section> : null}
@@ -320,13 +387,16 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
     </section> : null}
 
     {tab === 'sessions' ? <section className="dashboard-section class-tab-panel" aria-label={t('Sessions')}>
+      {info.track === 'support'
+        ? <Meter value={info.sessionsDone % 4} max={4} label={t('Sessions completed this month')} />
+        : <Meter value={finishedMonthSessions} max={monthSessions.length} label={t('Sessions done')} />}
       <ListToolbar list={sessions.list} placeholder={t('Date, e.g. 12 March')}>
-        <FilterSelect label={t('When')} value={sessions.list.filters.when} options={[['upcoming', t('Upcoming ({upcoming})', { upcoming: upcoming.length })], ['past', t('Past ({past})', { past: past.length })]]} onChange={(value) => sessions.list.setFilter('when', value)} />
+        <FilterSelect label={t('Month')} value={sessions.list.filters.month} options={[['all', t('All months')], ...monthOptions]} onChange={(value) => sessions.list.setFilter('month', value)} />
         <FilterSelect label={t('Status')} value={sessions.list.filters.status} options={[['all', t('All')], ['scheduled', t('Scheduled')], ['completed', t('Done')], ['no_show', t('Absent')], ['cancelled', t('Cancelled')]]} onChange={(value) => sessions.list.setFilter('status', value)} />
       </ListToolbar>
       <ListSummary list={sessions.list} noun="session" />
       {sessions.pageItems.length ? <ul className="session-list">{sessions.pageItems.map(sessionRow)}</ul>
-        : <ListEmpty list={sessions.list} title={sessions.list.filters.when === 'past' ? t('No past session yet') : t('No upcoming session')} text={sessions.list.filters.when === 'past' ? t('Finished sessions appear here.') : t('The timetable ends on {endsOn}.', { endsOn: info.endsOn })} />}
+        : <ListEmpty list={sessions.list} title={t('No sessions for this month')} text={t('Choose another month to see its sessions.')} />}
       <Pagination list={sessions.list} label={t('Session pages')} />
     </section> : null}
 
@@ -384,11 +454,11 @@ export default function TeacherClassPage({ params }: { params: Promise<{ classId
             <button className="text-button" type="button" onClick={() => setMeetingDraft(null)}>{t('Cancel')}</button>
           </form>}
       <h3>{t('Timetable')}</h3>
-      <p>{t('{v0} · from {startsOn} to {endsOn} ({timeZone})', { v0: info.slots.map(slotLabel).join(' · '), startsOn: info.startsOn, endsOn: info.endsOn, timeZone: info.timeZone })}</p>
+      <p>{info.track === 'support' ? t('{v0} · from {startsOn} ({timeZone})', { v0: info.slots.map(slotLabel).join(' · '), startsOn: info.startsOn, timeZone: info.timeZone }) : t('{v0} · from {startsOn} to {endsOn} ({timeZone})', { v0: info.slots.map(slotLabel).join(' · '), startsOn: info.startsOn, endsOn: info.endsOn, timeZone: info.timeZone })}</p>
       {!info.archived ? (schedule
         ? <form className="class-form" onSubmit={(event) => void saveSchedule(event)}>
             <ScheduleEditor idPrefix="edit-class" track={info.track} value={schedule} onChange={setSchedule} timeZone={info.timeZone} />
-            <div className="course-unit-buttons"><button className="register-button compact" type="submit" disabled={busy || !previewSchedule(schedule, info.timeZone).count}>{t('Save timetable')}</button><button className="text-button" type="button" onClick={() => setSchedule(null)}>{t('Cancel')}</button></div>
+            <div className="course-unit-buttons"><button className="register-button compact" type="submit" disabled={busy || !previewSchedule(schedule, info.timeZone, info.track).count}>{t('Save timetable')}</button><button className="text-button" type="button" onClick={() => setSchedule(null)}>{t('Cancel')}</button></div>
           </form>
         : <button className="text-button" type="button" onClick={() => setSchedule({ startsOn: info.startsOn, endsOn: info.endsOn, slots: info.slots })}>{t('Change timetable')}</button>) : null}
       {!info.archived ? <div className="class-danger-zone">

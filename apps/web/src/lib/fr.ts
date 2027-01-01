@@ -4,6 +4,22 @@
  * To correct a translation, change only the right-hand side.
  */
 export const fr: Record<string, string> = {
+  'Sessions completed this month': 'Séances terminées ce mois',
+  'Sessions done this month': 'Séances passées ce mois',
+  'All months': 'Tous les mois',
+  'No sessions for this month': 'Aucune séance pour ce mois',
+  'Choose another month to see its sessions.': 'Choisissez un autre mois pour voir ses séances.',
+  '{v0} · from {startsOn} ({timeZone})': '{v0} · à partir du {startsOn} ({timeZone})',
+  'sessions completed': 'séances effectuées',
+  'School support sessions are generated automatically from the weekly times until the class is archived.': 'Les séances de soutien sont générées automatiquement selon les horaires hebdomadaires jusqu’à l’archivage de la classe.',
+  'Course availability': 'Disponibilité du cours',
+  'Unlock now': 'Déverrouiller maintenant',
+  'Lock for students': 'Verrouiller pour les élèves',
+  'Lock this unit for students?': 'Verrouiller cette unité pour les élèves ?',
+  'Course availability saved.': 'Disponibilité du cours enregistrée.',
+  'Each service is a separate course with its own sessions and price. Select only the services you want to study and pay for separately. For one course, select only one service.': 'Chaque service est un cours distinct avec ses propres séances et son propre prix. Choisissez uniquement les services que vous souhaitez étudier et payer séparément. Pour un seul cours, sélectionnez un seul service.',
+  'Your selected services': 'Vos services sélectionnés',
+  'You selected {count} separate services. Each has its own sessions and payment.': 'Vous avez sélectionné {count} services distincts. Chacun a ses propres séances et son propre paiement.',
   'Full name, city and details for Wafa Cash': 'Nom complet, ville et coordonnées pour Wafa Cash',
   'Remove this payment from your list? Its history will be kept.': 'Retirer ce paiement de votre liste ? Son historique sera conservé.',
   'Payment removed from your list.': 'Paiement retiré de votre liste.',

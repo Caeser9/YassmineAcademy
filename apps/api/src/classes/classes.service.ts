@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -38,7 +38,48 @@ const memberError: Record<string, { code: string; message: string }> = {
 };
 
 @Injectable()
-export class ClassesService {
+export class ClassesService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(ClassesService.name);
+  private supportTimer?: NodeJS.Timeout;
+  private extendingSupport = false;
+
+  onModuleInit() {
+    this.supportTimer = setInterval(() => void this.extendSupportSchedules(), 60 * 60 * 1000);
+    this.supportTimer.unref();
+    void this.extendSupportSchedules();
+  }
+
+  onModuleDestroy() { if (this.supportTimer) clearInterval(this.supportTimer); }
+
+  /** Extend the generated horizon without touching existing sessions or their history. */
+  private async extendSupportSchedules() {
+    if (this.extendingSupport) return;
+    this.extendingSupport = true;
+    try {
+      const due = await this.db.pool.query<{ id: string }>("SELECT id FROM classes WHERE track = 'support' AND archived_at IS NULL AND ends_on < current_date + 30");
+      for (const { id } of due.rows) {
+        try {
+          await this.db.transaction(async (client) => {
+            await client.query('SELECT id FROM classes WHERE id = $1 FOR UPDATE', [id]);
+            const row = await this.classRow(id, client);
+            const dates = await client.query<{ first: string; last: string }>(
+              `SELECT GREATEST(ends_on + 1, current_date)::text AS first,
+               (GREATEST(ends_on, current_date) + 90)::text AS last FROM classes WHERE id = $1`, [id]);
+            // Recheck after taking the lock, since another API instance may have extended it.
+            const range = dates.rows[0]!;
+            const active = await client.query("SELECT 1 FROM classes WHERE id = $1 AND track = 'support' AND archived_at IS NULL AND ends_on < current_date + 30", [id]);
+            if (!active.rowCount) return;
+            const slots = await client.query<{ weekday: number; start_time: string; duration_minutes: number }>(
+              "SELECT weekday, to_char(start_time, 'HH24:MI') AS start_time, duration_minutes FROM class_schedule_slots WHERE class_id = $1", [id]);
+            await this.generateSessions(client, { ...row, starts_on: range.first, ends_on: range.last },
+              slots.rows.map((slot) => ({ weekday: slot.weekday, startTime: slot.start_time, durationMinutes: slot.duration_minutes })), true);
+            await client.query('UPDATE classes SET ends_on = $2 WHERE id = $1', [id, range.last]);
+          });
+        } catch (error) { this.logger.error(`Could not extend support class ${id}: ${error instanceof Error ? error.message : String(error)}`); }
+      }
+    } catch (error) { this.logger.error(`Could not load support schedules: ${error instanceof Error ? error.message : String(error)}`); }
+    finally { this.extendingSupport = false; }
+  }
   constructor(@Inject(Database) private readonly db: Database, @Inject(ServicesService) private readonly services: ServicesService,
     @Inject(ClassMessagesService) private readonly messages: ClassMessagesService,
     @Inject(CreditsService) private readonly credits: CreditsService) {}
@@ -86,14 +127,18 @@ export class ClassesService {
 
   private async summary(row: ClassRow): Promise<ClassSummary> {
     const [counts, slots] = await Promise.all([
-      this.db.pool.query<{ members: number; done: number; total: number; units: number; next_session: Date | null }>(
+      this.db.pool.query<{ members: number; done: number; total: number; month_done: number; month_total: number; units: number; next_session: Date | null }>(
         `SELECT
            (SELECT count(*)::int FROM class_members WHERE class_id = $1 AND left_at IS NULL) AS members,
            (SELECT count(*)::int FROM lessons WHERE class_id = $1 AND status <> 'cancelled' AND ends_at <= now()) AS done,
            (SELECT count(*)::int FROM lessons WHERE class_id = $1 AND status <> 'cancelled') AS total,
+           (SELECT count(*)::int FROM lessons WHERE class_id = $1 AND status <> 'cancelled' AND ends_at <= now()
+             AND date_trunc('month', starts_at AT TIME ZONE $2) = date_trunc('month', now() AT TIME ZONE $2)) AS month_done,
+           (SELECT count(*)::int FROM lessons WHERE class_id = $1 AND status <> 'cancelled'
+             AND date_trunc('month', starts_at AT TIME ZONE $2) = date_trunc('month', now() AT TIME ZONE $2)) AS month_total,
            (SELECT count(*)::int FROM course_units WHERE class_id = $1) AS units,
            (SELECT min(starts_at) FROM lessons WHERE class_id = $1 AND status = 'scheduled' AND starts_at > now()) AS next_session`,
-        [row.id],
+        [row.id, row.time_zone],
       ),
       this.slots(row.id),
     ]);
@@ -105,6 +150,7 @@ export class ClassesService {
       memberCount: count.members, startsOn: row.starts_on, endsOn: row.ends_on, archived: row.archived_at !== null,
       timeZone: row.time_zone, slots, meetingUrl: row.meeting_url, nextSessionAt: count.next_session?.toISOString() ?? null,
       sessionsDone: count.done, sessionsTotal: count.total, unitCount: count.units,
+      monthSessionsDone: count.month_done, monthSessionsTotal: count.month_total,
     };
   }
 
@@ -142,8 +188,8 @@ export class ClassesService {
    */
   private async units(classId: string, full: boolean): Promise<CourseUnitView[]> {
     const [units, files, sessions] = await Promise.all([
-      this.db.pool.query<{ id: string; position: number; title: string; body: string | null }>(
-        'SELECT id, position, title, body FROM course_units WHERE class_id = $1 ORDER BY position', [classId],
+      this.db.pool.query<{ id: string; position: number; title: string; body: string | null; availability: CourseUnitView['availability'] }>(
+        'SELECT id, position, title, body, availability FROM course_units WHERE class_id = $1 ORDER BY position', [classId],
       ),
       this.db.pool.query<{ id: string; unit_id: string; original_name: string; mime_type: string; size_bytes: number }>(
         `SELECT course_unit_files.id, unit_id, original_name, mime_type, size_bytes
@@ -157,12 +203,12 @@ export class ClassesService {
     const now = Date.now();
     const done = sessions.rows.filter((session) => session.ends_at.getTime() <= now).length;
     return units.rows.map((unit) => {
-      const unlocked = unit.position <= done;
+      const unlocked = unit.availability === 'open' || (unit.availability === 'automatic' && unit.position <= done);
       const unitFiles: CourseUnitFile[] = files.rows.filter((file) => file.unit_id === unit.id)
         .map((file) => ({ id: file.id, name: file.original_name, mimeType: file.mime_type, sizeBytes: file.size_bytes }));
       return {
-        id: unit.id, position: unit.position, title: unit.title, unlocked,
-        unlocksAt: sessions.rows[unit.position - 1]?.ends_at.toISOString() ?? null,
+        id: unit.id, position: unit.position, title: unit.title, unlocked, availability: unit.availability,
+        unlocksAt: unit.availability === 'automatic' ? sessions.rows[unit.position - 1]?.ends_at.toISOString() ?? null : null,
         ...(unlocked || full ? { body: unit.body, files: unitFiles } : {}),
       };
     });
@@ -206,7 +252,7 @@ export class ClassesService {
    * Creates one session per weekly slot between the start and end dates (future times only).
    * Any overlap with another lesson or a declared unavailability is reported, and nothing is kept.
    */
-  private async generateSessions(client: PoolClient, row: ClassRow, slots: ClassScheduleTime[]) {
+  private async generateSessions(client: PoolClient, row: ClassRow, slots: ClassScheduleTime[], allowEmpty = false) {
     const [startYear, startMonth, startDay] = row.starts_on.split('-').map(Number) as [number, number, number];
     const totalDays = Math.round((Date.parse(`${row.ends_on}T00:00:00Z`) - Date.parse(`${row.starts_on}T00:00:00Z`)) / 86_400_000);
     const conflicts: ClassScheduleConflict[] = [];
@@ -246,7 +292,7 @@ export class ClassesService {
         conflicts,
       } });
     }
-    if (!created) {
+    if (!created && !allowEmpty) {
       const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
       const chosen = [...new Set(slots.map((slot) => names[slot.weekday]))].join(' or ');
       throw new BadRequestException({ error: { code: 'NO_SESSIONS', message: past
@@ -291,6 +337,7 @@ export class ClassesService {
     await this.db.transaction(async (client) => {
       const row = await this.ownedClass(teacherUserId, classId, client);
       if (row.archived_at) throw new ConflictException({ error: { code: 'CLASS_ARCHIVED', message: 'This class is archived.' } });
+      if (row.track === 'training' && Date.parse(input.endsOn) - Date.parse(input.startsOn) > 400 * 86_400_000) throw new BadRequestException('A class can last at most 400 days.');
       await client.query('UPDATE classes SET starts_on = $2, ends_on = $3 WHERE id = $1', [classId, input.startsOn, input.endsOn]);
       // Sessions are created again: an absence already announced is kept when its time does not change.
       const absences = await client.query<{ rows: string }>(
@@ -467,6 +514,12 @@ export class ClassesService {
     return this.detail(teacherUserId, classId);
   }
 
+  async setUnitAvailability(teacherUserId: string, unitId: string, availability: CourseUnitView['availability']): Promise<TeacherClassDetailResponse> {
+    const classId = await this.ownedUnit(teacherUserId, unitId);
+    await this.db.pool.query('UPDATE course_units SET availability = $2, updated_at = now() WHERE id = $1', [unitId, availability]);
+    return this.detail(teacherUserId, classId);
+  }
+
   async deleteUnit(teacherUserId: string, unitId: string): Promise<TeacherClassDetailResponse> {
     const classId = await this.ownedUnit(teacherUserId, unitId);
     const keys = await this.db.transaction(async (client) => {
@@ -564,7 +617,9 @@ export class ClassesService {
     const classId = requestedId ?? classes[0]?.id;
     if (!classId) return { classes, class: null, units: [] };
     const [summary, units] = await Promise.all([this.summary(await this.classRow(classId)), this.units(classId, false)]);
+    const support = summary.track === 'support' ? (await this.credits.balances(studentId)).find((balance) => balance.schoolStage === summary.schoolStage && !balance.service) : undefined;
     // The meeting link reaches students only through a lesson, once its join window is open.
-    return { classes, class: { ...summary, meetingUrl: null }, units };
+    return { classes, class: { ...summary, meetingUrl: null }, units,
+      ...(summary.track === 'support' ? { supportProgress: { completed: support?.sessionsCompleted ?? 0, total: support?.sessionsTotal ?? 0 } } : {}) };
   }
 }

@@ -5,6 +5,11 @@ import { sessionLength, weekdays } from './class-labels';
 import { dateLocale, t } from '@/lib/i18n';
 
 export type ScheduleValue = { startsOn: string; endsOn: string; slots: ClassScheduleSlot[] };
+/** Support has no end date in the form. The API extends this initial generation horizon. */
+export function supportSchedule(value: ScheduleValue): ScheduleValue {
+  const start = Math.max(Date.parse(`${value.startsOn}T00:00:00Z`) || 0, Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`));
+  return { ...value, endsOn: new Date(start + 90 * 86_400_000).toISOString().slice(0, 10) };
+}
 const lengths = [30, 45, 60, 75, 90, 105, 120, 150, 180];
 export type SchedulePreview = { count: number; past: number; first: string | null; last: string | null; problem: string | null };
 
@@ -26,7 +31,12 @@ function nowIn(timeZone: string) {
  * Mirrors the server: one session per weekly time on every matching day between the first
  * and last day (inclusive); sessions whose start is already past are skipped.
  */
-export function previewSchedule(value: ScheduleValue, timeZone: string): SchedulePreview {
+export function previewSchedule(value: ScheduleValue, timeZone: string, track?: StudentTrack): SchedulePreview {
+  if (track === 'support' && value.startsOn) {
+    const normalized = supportSchedule(value);
+    const today = new Date().toISOString().slice(0, 10);
+    value = { ...normalized, startsOn: normalized.startsOn < today ? today : normalized.startsOn };
+  }
   const empty = (problem: string): SchedulePreview => ({ count: 0, past: 0, first: null, last: null, problem });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value.startsOn) || !/^\d{4}-\d{2}-\d{2}$/.test(value.endsOn)) return empty(t('Choose the first and the last day.'));
   if (!value.slots.length) return empty(t('Add at least one weekly time.'));
@@ -56,12 +66,13 @@ export function previewSchedule(value: ScheduleValue, timeZone: string): Schedul
 /** Dates of the term and the weekly times; one session is created for every weekly time in the term. */
 export function ScheduleEditor({ idPrefix, track, value, onChange, timeZone }: { idPrefix: string; track: StudentTrack; value: ScheduleValue; onChange: (next: ScheduleValue) => void; timeZone: string }) {
   const setSlot = (index: number, patch: Partial<ClassScheduleSlot>) => onChange({ ...value, slots: value.slots.map((slot, position) => position === index ? { ...slot, ...patch } : slot) });
-  const preview = previewSchedule(value, timeZone);
+  const preview = previewSchedule(value, timeZone, track);
   return <div className="class-schedule-editor">
     <div className="class-form-row">
-      <label>{t('First day')}<input type="date" required value={value.startsOn} onChange={(event) => onChange({ ...value, startsOn: event.target.value })} /></label>
-      <label>{t('Last day')}<input type="date" required min={value.startsOn || undefined} value={value.endsOn} onChange={(event) => onChange({ ...value, endsOn: event.target.value })} /></label>
+      <label>{t('First day')}<input type="date" required value={value.startsOn} onChange={(event) => { const next = { ...value, startsOn: event.target.value }; onChange(track === 'support' && next.startsOn ? supportSchedule(next) : next); }} /></label>
+      {track !== 'support' ? <label>{t('Last day')}<input type="date" required min={value.startsOn || undefined} value={value.endsOn} onChange={(event) => onChange({ ...value, endsOn: event.target.value })} /></label> : null}
     </div>
+    {track === 'support' ? <p className="teacher-muted">{t('School support sessions are generated automatically from the weekly times until the class is archived.')}</p> : null}
     <p className="teacher-muted">{t('Weekly times, in your time zone ({timeZone}). The usual length is {sessionLength}; you can change it.', { timeZone, sessionLength: sessionLength(sessionMinutes[track]) })}</p>
     {value.slots.map((slot, index) => <div className="class-form-row class-slot-row" key={index}>
       <label>{t('Day')}<select id={`${idPrefix}-day-${index}`} value={slot.weekday} onChange={(event) => setSlot(index, { weekday: Number(event.target.value) })}>

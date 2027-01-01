@@ -538,7 +538,9 @@ function refineSchedule(value: { startsOn: string; endsOn: string }, context: z.
   if (days > 400) context.addIssue({ code: z.ZodIssueCode.custom, path: ['endsOn'], message: 'A class can last at most 400 days.' });
 }
 
-export const classScheduleSchema = z.object(scheduleFields).strict().superRefine(refineSchedule);
+export const classScheduleSchema = z.object(scheduleFields).strict().superRefine((value, context) => {
+  if (value.endsOn < value.startsOn) context.addIssue({ code: z.ZodIssueCode.custom, path: ['endsOn'], message: 'The end date must be after the start date.' });
+});
 
 export const classCreateSchema = z.object({
   name: z.string().trim().min(2).max(120),
@@ -621,6 +623,8 @@ export type ClassSummary = {
   nextSessionAt: string | null;
   sessionsDone: number;
   sessionsTotal: number;
+  monthSessionsDone: number;
+  monthSessionsTotal: number;
   unitCount: number;
 };
 export type ClassMember = { id: string; name: string; email: string; joinedAt: string };
@@ -633,11 +637,13 @@ export type CourseUnitView = {
   position: number;
   title: string;
   unlocked: boolean;
+  availability: 'automatic' | 'open' | 'locked';
   /** End of the session that unlocks this unit, when it is scheduled. */
   unlocksAt: string | null;
   body?: string | null;
   files?: CourseUnitFile[];
 };
+export const courseUnitAvailabilitySchema = z.object({ availability: z.enum(['automatic', 'open', 'locked']) }).strict();
 export type TeacherClassesResponse = { classes: ClassSummary[] };
 export type TeacherClassDetailResponse = {
   class: ClassSummary;
@@ -647,7 +653,7 @@ export type TeacherClassDetailResponse = {
 };
 export type ClassCandidatesResponse = { students: ClassCandidate[] };
 /** `classes` lists every class of the student; the other fields describe the requested one. */
-export type StudentCourseResponse = { classes: { id: string; name: string }[]; class: ClassSummary | null; units: CourseUnitView[] };
+export type StudentCourseResponse = { classes: { id: string; name: string }[]; class: ClassSummary | null; units: CourseUnitView[]; supportProgress?: { completed: number; total: number } };
 export type ClassScheduleConflict = { startsAt: string; endsAt: string; reason: 'lesson' | 'unavailable' };
 
 // ---------- Services and session prices (docs/plans/0003-services-et-paiements.md) ----------
@@ -766,6 +772,9 @@ export type CreditBalance = {
   format: ClassFormat;
   schoolStage: SchoolStage | null;
   balance: number;
+  /** Individual sessions charged and credits granted, including payment corrections. */
+  sessionsCompleted?: number;
+  sessionsTotal?: number;
   inClass: boolean;
   /** Current price of one session. */
   priceMillimes: number | null;
