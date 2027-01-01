@@ -11,6 +11,8 @@ export type AuditEvent =
   | 'recovery_code_used'
   | 'refresh_token_reuse_detected'
   | 'logout'
+  | 'account_added'
+  | 'account_switched'
   | 'totp_enabled'
   | 'password_reset_requested'
   | 'password_changed';

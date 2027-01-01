@@ -1192,7 +1192,7 @@ textarea:focus-visible {
   margin: var(--space-7) 0;
 }
 
-.dashboard-account > span,
+.dashboard-account > .dashboard-avatar,
 .teacher-account > span {
   display: grid;
   place-items: center;
@@ -4096,4 +4096,800 @@ p + .lesson-filters {
 .feedback-toast-error { background: #fff0f0; color: #8c2028; border-color: #e7a0a4; }
 .feedback-toast-icon { font-weight: 800; }
 .feedback-toast button { margin-left: auto; border: 0; background: transparent; color: inherit; font-size: 1.25rem; cursor: pointer; line-height: 1; }
+
+
+/* Switching between two student accounts, under the account of the menu. */
+.account-switcher {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.account-switch,
+.account-link {
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-white);
+  font: inherit;
+  font-size: var(--font-size-small);
+  text-align: start;
+  cursor: pointer;
+}
+
+.account-switch {
+  display: grid;
+  border: 1px solid var(--color-white);
+}
+
+.account-switch strong {
+  overflow-wrap: anywhere;
+}
+
+.account-link {
+  text-decoration: underline;
+}
+
+.account-switch:hover,
+.account-switch:focus-visible,
+.account-link:hover,
+.account-link:focus-visible {
+  background: var(--color-white);
+  color: var(--color-navy);
+}
+
+.dashboard-account-menu {
+  margin: var(--space-5) 0 var(--space-4);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: var(--radius-control);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.dashboard-account-menu .dashboard-account {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  list-style: none;
+}
+
+.dashboard-account-menu summary::-webkit-details-marker { display: none; }
+.dashboard-account-menu summary:hover { background: rgba(255, 255, 255, 0.09); }
+.dashboard-account-menu summary:focus-visible {
+  outline: 2px solid var(--color-white);
+  outline-offset: 2px;
+}
+
+.dashboard-account-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.dashboard-account-text strong,
+.dashboard-account-text small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-account-chevron {
+  flex: none;
+  transition: transform 160ms ease;
+}
+
+.dashboard-account-menu[open] .dashboard-account-chevron { transform: rotate(180deg); }
+.dashboard-account-menu .account-switcher {
+  padding: var(--space-2);
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.dashboard-account-menu .account-switch {
+  gap: var(--space-1);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.dashboard-account-menu .account-link {
+  min-height: 2.5rem;
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.dashboard-account-menu button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-account-chevron { transition: none; }
+}
+
+.dashboard-account-menu {
+  border: 0;
+  background: transparent;
+}
+
+.dashboard-account-menu .dashboard-account {
+  padding: var(--space-2) 0;
+  border-radius: var(--radius-control);
+}
+
+.dashboard-account-menu summary:hover {
+  background: transparent;
+}
+
+.dashboard-account-menu .dashboard-avatar {
+  width: 2.5rem;
+  height: 2.5rem;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.dashboard-account-menu .dashboard-account-text small {
+  margin-top: 0.15rem;
+  font-size: 0.75rem;
+}
+
+.dashboard-account-menu .account-switcher {
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  gap: var(--space-1);
+  border: 1px solid rgba(16, 48, 135, 0.12);
+  border-radius: 0.75rem;
+  background: var(--color-white);
+  color: var(--color-navy);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+
+.dashboard-account-menu .account-switch,
+.dashboard-account-menu .account-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 2.5rem;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--color-navy);
+  text-decoration: none;
+  font-size: var(--font-size-small);
+  font-weight: var(--weight-semibold);
+}
+
+.dashboard-account-menu .account-switch:hover,
+.dashboard-account-menu .account-link:hover {
+  background: rgba(16, 48, 135, 0.07);
+}
+
+.dashboard-account-menu .account-switch:focus-visible,
+.dashboard-account-menu .account-link:focus-visible {
+  outline: 2px solid var(--color-navy);
+  outline-offset: 1px;
+}
+
+.account-action-icon {
+  flex: none;
+  opacity: 0.8;
+}
+
+.account-action-text {
+  display: grid;
+  min-width: 0;
+  gap: 0.1rem;
+}
+
+.account-action-text strong {
+  overflow-wrap: anywhere;
+  font-size: 0.75rem;
+  font-weight: normal;
+  opacity: 0.75;
+}
+
+/* Account menu, integrated sidebar variation. */
+.dashboard-account-menu {
+  padding: 0 var(--space-2);
+  border-radius: 0.875rem;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.dashboard-account-menu .dashboard-account {
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-1);
+}
+
+.dashboard-account-menu summary:hover {
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.dashboard-account-menu .account-switcher {
+  margin: 0;
+  padding: var(--space-2) 0;
+  gap: 0.15rem;
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-white);
+  box-shadow: none;
+}
+
+.dashboard-account-menu .account-switch,
+.dashboard-account-menu .account-link {
+  gap: var(--space-3);
+  padding: var(--space-2);
+  color: var(--color-white);
+  font-weight: var(--weight-semibold);
+}
+
+.dashboard-account-menu .account-switch:hover,
+.dashboard-account-menu .account-link:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.dashboard-account-menu .account-switch:focus-visible,
+.dashboard-account-menu .account-link:focus-visible {
+  outline-color: var(--color-white);
+}
+
+.dashboard-account-menu .account-action-icon {
+  opacity: 0.78;
+}
+
+.dashboard-account-menu .account-action-text strong {
+  opacity: 0.72;
+}
+
+/* Expandable profile card variation. */
+.dashboard-account-menu {
+  padding: 0;
+  background: transparent;
+  transition: background 160ms ease, box-shadow 160ms ease;
+}
+
+.dashboard-account-menu[open] {
+  background: var(--color-white);
+  color: var(--color-navy);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+
+.dashboard-account-menu .dashboard-account {
+  padding: var(--space-3);
+  gap: var(--space-3);
+}
+
+.dashboard-account-menu[open] .dashboard-account {
+  padding: var(--space-4) var(--space-3);
+}
+
+.dashboard-account-menu[open] summary:hover {
+  background: rgba(16, 48, 135, 0.04);
+}
+
+.dashboard-account-menu[open] summary:focus-visible {
+  outline-color: var(--color-navy);
+}
+
+.dashboard-account-menu[open] .dashboard-avatar {
+  width: 3rem;
+  height: 3rem;
+  background: var(--color-navy);
+  color: var(--color-white);
+}
+
+.dashboard-account-menu[open] .dashboard-account-text small {
+  opacity: 0.7;
+}
+
+.dashboard-account-menu .account-switcher {
+  margin: 0 var(--space-3);
+  padding: var(--space-2) 0 var(--space-3);
+  border-top: 1px solid rgba(16, 48, 135, 0.12);
+  color: var(--color-navy);
+}
+
+.dashboard-account-menu .account-switch,
+.dashboard-account-menu .account-link {
+  color: var(--color-navy);
+  gap: var(--space-3);
+}
+
+.dashboard-account-menu .account-switch {
+  background: rgba(16, 48, 135, 0.055);
+}
+
+.dashboard-account-menu .account-switch:hover,
+.dashboard-account-menu .account-link:hover {
+  background: rgba(16, 48, 135, 0.11);
+}
+
+.dashboard-account-menu .account-switch:focus-visible,
+.dashboard-account-menu .account-link:focus-visible {
+  outline-color: var(--color-navy);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-account-menu { transition: none; }
+}
+
+.dashboard-account-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  margin: var(--space-6) 0;
+  padding: var(--space-3) 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-white);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.dashboard-account-trigger .dashboard-avatar,
+.account-dialog-profile .dashboard-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--color-red);
+  color: var(--color-white);
+  font-weight: var(--weight-bold);
+}
+
+.dashboard-account-trigger .dashboard-account-text small,
+.account-dialog-profile .dashboard-account-text small {
+  margin-top: 0.2rem;
+  font-size: var(--font-size-small);
+  opacity: 0.75;
+}
+
+.dashboard-account-more {
+  flex: none;
+  padding: 0.3rem;
+  box-sizing: content-box;
+  border-radius: 50%;
+  opacity: 0.8;
+}
+
+.dashboard-account-trigger:hover .dashboard-account-more,
+.dashboard-account-trigger:focus-visible .dashboard-account-more {
+  background: rgba(255, 255, 255, 0.14);
+  opacity: 1;
+}
+
+.dashboard-account-trigger:focus-visible {
+  outline: 2px solid var(--color-white);
+  outline-offset: 3px;
+  border-radius: var(--radius-control);
+}
+
+.dashboard-account-dialog {
+  width: min(26rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: 0;
+  border-radius: 1.25rem;
+  background: var(--color-white);
+  color: var(--color-navy);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.22);
+}
+
+.dashboard-account-dialog::backdrop {
+  background: rgba(10, 20, 48, 0.52);
+}
+
+.account-dialog-content { padding: var(--space-6); }
+.account-dialog-heading,
+.account-dialog-profile {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.account-dialog-heading { justify-content: space-between; }
+.account-dialog-heading h2 { margin: 0; font-size: 1.2rem; }
+.account-dialog-close {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(16, 48, 135, 0.07);
+  color: var(--color-navy);
+  cursor: pointer;
+}
+
+.account-dialog-profile {
+  margin: var(--space-5) 0;
+  padding: var(--space-4);
+  border-radius: 0.875rem;
+  background: rgba(16, 48, 135, 0.05);
+}
+
+.dashboard-account-dialog .account-switcher { gap: var(--space-2); }
+.dashboard-account-dialog .account-switch,
+.dashboard-account-dialog .account-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 2.75rem;
+  padding: var(--space-3);
+  border: 0;
+  border-radius: 0.75rem;
+  background: transparent;
+  color: var(--color-navy);
+  text-decoration: none;
+  text-align: start;
+}
+
+.dashboard-account-dialog .account-switch {
+  background: rgba(16, 48, 135, 0.06);
+}
+
+.dashboard-account-dialog .account-switch:hover,
+.dashboard-account-dialog .account-link:hover,
+.account-dialog-close:hover {
+  background: rgba(16, 48, 135, 0.11);
+}
+
+.dashboard-account-dialog button:focus-visible,
+.dashboard-account-dialog a:focus-visible {
+  outline: 2px solid var(--color-navy);
+  outline-offset: 2px;
+}
+
+.dashboard-account-dialog {
+  width: min(27rem, calc(100vw - 2rem));
+  border: 1px solid rgba(16, 48, 135, 0.09);
+  border-radius: 1.5rem;
+}
+
+.dashboard-account-dialog::backdrop {
+  background: rgba(10, 20, 48, 0.46);
+  backdrop-filter: blur(3px);
+}
+
+.account-dialog-content { padding: var(--space-6); }
+.account-dialog-heading h2 {
+  color: var(--color-navy);
+  font-size: 1.35rem;
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.025em;
+}
+
+.account-dialog-close {
+  background: rgba(16, 48, 135, 0.05);
+  transition: background 150ms ease;
+}
+
+.account-dialog-profile {
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid rgba(16, 48, 135, 0.09);
+  border-radius: 1rem;
+  background: linear-gradient(120deg, rgba(16, 48, 135, 0.065), rgba(16, 48, 135, 0.025));
+}
+
+.account-dialog-profile .dashboard-avatar {
+  width: 3.25rem;
+  height: 3.25rem;
+  box-shadow: 0 0 0 3px var(--color-white);
+}
+
+.dashboard-account-dialog .account-switcher {
+  gap: var(--space-1);
+}
+
+.dashboard-account-dialog .account-switch,
+.dashboard-account-dialog .account-link {
+  padding: var(--space-3);
+  min-height: 3rem;
+  border-radius: 0.85rem;
+}
+
+.dashboard-account-dialog .account-switch {
+  background: var(--color-navy);
+  color: var(--color-white);
+}
+
+.add-account-dialog {
+  width: min(28rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: var(--space-6);
+  overflow-y: auto;
+  border: 1px solid rgba(16, 48, 135, 0.1);
+  border-radius: 1.25rem;
+  background: var(--color-white);
+  color: var(--color-navy);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.24);
+}
+
+.add-account-dialog::backdrop {
+  background: rgba(10, 20, 48, 0.62);
+  backdrop-filter: blur(3px);
+}
+
+.add-account-dialog h2 {
+  margin: 0;
+  color: var(--color-navy);
+}
+
+.add-account-dialog .login-intro {
+  margin: var(--space-3) 0 var(--space-5);
+}
+
+.account-dialog-cancel {
+  padding: var(--space-2);
+  border: 0;
+  background: transparent;
+  color: var(--color-navy);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.add-account-dialog {
+  width: min(27rem, calc(100vw - 2rem));
+  padding: var(--space-6);
+  border-radius: 1.5rem;
+  box-shadow: 0 20px 60px rgba(10, 20, 48, 0.2);
+}
+
+.add-account-dialog[open] {
+  animation: account-dialog-enter 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.add-account-dialog::backdrop {
+  background: rgba(10, 20, 48, 0.46);
+}
+
+.add-account-dialog h2 {
+  font-size: 1.35rem;
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.025em;
+}
+
+.add-account-dialog .login-intro {
+  margin: var(--space-2) 0 var(--space-5);
+  color: var(--color-muted);
+  line-height: 1.5;
+}
+
+.add-account-dialog .form-field {
+  margin-bottom: var(--space-4);
+  gap: var(--space-2);
+}
+
+.add-account-dialog .form-field > input,
+.add-account-dialog .password-control {
+  border-radius: 0.75rem;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.add-account-dialog .form-field > input:focus-visible,
+.add-account-dialog .password-control:focus-within {
+  outline: none;
+  border-color: var(--color-navy);
+  box-shadow: 0 0 0 3px rgba(16, 48, 135, 0.12);
+}
+
+.add-account-dialog .register-button {
+  width: 100%;
+  margin-top: var(--space-2);
+  border-radius: 0.75rem;
+}
+
+.add-account-dialog .account-dialog-cancel {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  margin-top: var(--space-2);
+  border-radius: 0.75rem;
+  color: var(--color-muted);
+  text-decoration: none;
+  font-size: var(--font-size-small);
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.add-account-dialog .account-dialog-cancel:hover:not(:disabled) {
+  background: rgba(16, 48, 135, 0.06);
+  color: var(--color-navy);
+}
+
+.add-account-dialog button:focus-visible {
+  outline: 2px solid var(--color-navy);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .add-account-dialog {
+    width: calc(100vw - 1.5rem);
+    padding: var(--space-5);
+    margin: auto auto 0.75rem;
+    border-radius: 1.25rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .add-account-dialog[open] { animation: none; }
+  .add-account-dialog .form-field > input,
+  .add-account-dialog .password-control,
+  .add-account-dialog .account-dialog-cancel { transition: none; }
+}
+
+.login-page {
+  background: linear-gradient(145deg, #f3f6ff 0%, #fff 58%, #f7f9ff 100%);
+}
+
+.login-page .signup-header {
+  background: rgba(255, 255, 255, 0.85);
+  border-bottom: 1px solid rgba(16, 48, 135, 0.08);
+}
+
+.login-page .login-layout {
+  padding-block: clamp(2rem, 6vh, 5rem);
+}
+
+.login-page .login-card {
+  width: min(100%, 29rem);
+  padding: clamp(1.5rem, 4vw, 2.5rem);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 1.5rem;
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 16px 48px rgba(16, 48, 135, 0.09);
+}
+
+.login-page .login-card h1 {
+  font-size: clamp(1.8rem, 4vw, 2.3rem);
+  line-height: 1.16;
+  letter-spacing: -0.035em;
+}
+
+.login-page .login-intro {
+  margin: var(--space-3) 0 var(--space-5);
+  font-size: var(--font-size-body);
+  line-height: 1.55;
+}
+
+.login-page .form-field {
+  margin-bottom: var(--space-4);
+}
+
+.login-page .form-field > input,
+.login-page .password-control {
+  min-height: 3rem;
+  border-radius: 0.75rem;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.login-page .form-field > input:focus-visible,
+.login-page .password-control:focus-within {
+  outline: none;
+  border-color: var(--color-navy);
+  box-shadow: 0 0 0 3px rgba(16, 48, 135, 0.12);
+}
+
+.login-page .register-button {
+  width: 100%;
+  min-height: 3rem;
+  margin-top: var(--space-2);
+  border-radius: 0.75rem;
+}
+
+.login-page .login-help,
+.login-page .go-back {
+  text-align: center;
+}
+
+.login-page .go-back {
+  margin-top: var(--space-4);
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
+@media (max-width: 480px) {
+  .login-page .login-layout { align-items: start; padding-block: var(--space-5); }
+  .login-page .login-card { border-radius: 1.1rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-page .form-field > input,
+  .login-page .password-control { transition: none; }
+}
+
+.account-dialog-cancel:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.dashboard-account-dialog .account-switch:hover {
+  background: #173b94;
+}
+
+.dashboard-account-dialog .account-switch .account-action-icon {
+  opacity: 1;
+}
+
+.dashboard-account-dialog .account-switch:focus-visible {
+  outline-offset: 3px;
+}
+
+.dashboard-account-dialog .account-link {
+  font-weight: var(--weight-semibold);
+}
+
+@media (max-width: 480px) {
+  .dashboard-account-dialog {
+    width: calc(100vw - 1.5rem);
+    margin: auto auto 0.75rem;
+    border-radius: 1.25rem;
+  }
+
+  .account-dialog-content { padding: var(--space-5); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-dialog-close { transition: none; }
+}
+
+@keyframes account-dialog-enter {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes account-backdrop-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.dashboard-account-dialog[open] {
+  animation: account-dialog-enter 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dashboard-account-dialog[open]::backdrop {
+  animation: account-backdrop-enter 220ms ease-out both;
+}
+
+.dashboard-account-more,
+.dashboard-account-dialog .account-switch,
+.dashboard-account-dialog .account-link,
+.account-dialog-close {
+  transition: background-color 180ms ease, color 180ms ease, transform 180ms ease;
+}
+
+.dashboard-account-trigger:hover .dashboard-account-more {
+  transform: scale(1.08);
+}
+
+.dashboard-account-dialog .account-switch:active,
+.dashboard-account-dialog .account-link:active,
+.account-dialog-close:active {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-account-dialog[open],
+  .dashboard-account-dialog[open]::backdrop { animation: none; }
+  .dashboard-account-more,
+  .dashboard-account-dialog .account-switch,
+  .dashboard-account-dialog .account-link,
+  .account-dialog-close { transition: none; }
+  .dashboard-account-trigger:hover .dashboard-account-more,
+  .dashboard-account-dialog .account-switch:active,
+  .dashboard-account-dialog .account-link:active,
+  .account-dialog-close:active { transform: none; }
+}
 

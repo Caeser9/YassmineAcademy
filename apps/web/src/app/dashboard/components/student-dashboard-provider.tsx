@@ -4,12 +4,13 @@ import { apiFetch } from '@/lib/api-fetch';
 
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { DashboardFrame } from '../../components/dashboard-frame';
 import type { ApiError, OnboardingStatusResponse, StudentDashboardResponse } from '@yassmine/shared';
 import { levelLabels } from '../../components/track-fields';
 import { LoadingState } from '../../components/page-loader';
 import { StudentTour } from './student-tour';
+import { AccountSwitcher } from './account-switcher';
 import { dateLocale, t } from '@/lib/i18n';
 
 type DashboardContextValue = {
@@ -27,6 +28,7 @@ function fallbackName(email: string) {
 }
 
 function DashboardSidebar({ dashboard, apiBaseUrl, startTour }: Pick<DashboardContextValue, 'dashboard' | 'apiBaseUrl' | 'startTour'>) {
+  const accountDialog = useRef<HTMLDialogElement>(null);
   const pathname = usePathname();
   const profile = dashboard.profile;
   const displayName = profile.displayName ?? fallbackName(profile.email);
@@ -53,7 +55,26 @@ function DashboardSidebar({ dashboard, apiBaseUrl, startTour }: Pick<DashboardCo
   return (
     <aside className="dashboard-sidebar" aria-label={t('Student navigation')}>
       <a className="dashboard-brand" href="/" aria-label={t('Yassmine Academy home')}><Image src="/images/logo-yassmine-academy.png" alt="Yassmine Academy" width={700} height={135} priority /></a>
-      <div className="dashboard-account"><span className="dashboard-avatar" aria-hidden="true">{profile.avatarPath ? <img src={`${apiBaseUrl}${profile.avatarPath}`} alt="" /> : firstName.charAt(0).toUpperCase()}</span><div><strong>{displayName}</strong><small>{profile.email}</small></div></div>
+      <button type="button" className="dashboard-account-trigger" aria-haspopup="dialog" onClick={() => accountDialog.current?.showModal()}>
+          <span className="dashboard-avatar" aria-hidden="true">{profile.avatarPath ? <img src={`${apiBaseUrl}${profile.avatarPath}`} alt="" /> : firstName.charAt(0).toUpperCase()}</span>
+          <span className="dashboard-account-text"><strong>{displayName}</strong><small>{profile.email}</small></span>
+          <svg className="dashboard-account-more" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 8h15l-3-3m3 3-3 3" /><path d="M20 16H5l3 3m-3-3 3-3" /></svg>
+      </button>
+      <dialog ref={accountDialog} className="dashboard-account-dialog" aria-labelledby="account-dialog-title" onClick={(event) => { if (event.target === event.currentTarget) accountDialog.current?.close(); }}>
+        <div className="account-dialog-content">
+          <div className="account-dialog-heading">
+            <h2 id="account-dialog-title">{t('Account settings')}</h2>
+            <button type="button" className="account-dialog-close" aria-label={t('Close')} onClick={() => accountDialog.current?.close()}>
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
+            </button>
+          </div>
+          <div className="account-dialog-profile">
+            <span className="dashboard-avatar" aria-hidden="true">{profile.avatarPath ? <img src={`${apiBaseUrl}${profile.avatarPath}`} alt="" /> : firstName.charAt(0).toUpperCase()}</span>
+            <span className="dashboard-account-text"><strong>{displayName}</strong><small>{profile.email}</small></span>
+          </div>
+          <AccountSwitcher apiBaseUrl={apiBaseUrl} />
+        </div>
+      </dialog>
       <nav className="dashboard-menu">
         {navigation.map(([label, href, count]) => (
           <a href={href} key={href} aria-current={pathname === href ? 'page' : undefined} className="dashboard-menu-item">

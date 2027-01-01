@@ -1796,6 +1796,14 @@ export const fr: Record<string, string> = {
   'Join the meeting ↗': 'Rejoindre la réunion ↗',
   'A phone, tablet or computer with a microphone, a camera and an internet connection. Classes take place in our online classroom.': 'D’un téléphone, d’une tablette ou d’un ordinateur avec un micro, une caméra et une connexion internet. Les cours ont lieu dans notre salle virtuelle.',
   'Open your lessons and click “Join lesson”. The button opens five minutes before the start. The session takes place in our online classroom, in a new tab.': 'Ouvrez vos séances et cliquez sur « Rejoindre la séance ». Le bouton s’ouvre cinq minutes avant le début. Le cours a lieu dans notre salle virtuelle, dans un nouvel onglet.',
+  'Switch account': 'Changer de compte',
+  'Remove this account': 'Retirer ce compte',
+  'Add another account': 'Ajouter un autre compte',
+  'Sign in with the second student account. You will stay signed in to the first one.': 'Connectez-vous avec le deuxième compte élève. Vous restez connecté au premier.',
+  'Only student accounts can be switched.': 'Le changement de compte est réservé aux comptes élèves.',
+  'You are already signed in with this account.': 'Vous êtes déjà connecté avec ce compte.',
+  'The session of the other account has expired. Add it again.': 'La session de l’autre compte a expiré. Ajoutez-le à nouveau.',
+  'Check your email address and password.': 'Vérifiez votre adresse e-mail et votre mot de passe.',
 };
 
 /** Messages that contain a number or a name. */

@@ -79,6 +79,9 @@ export type LoginResponse =
   | { mfaRequired: true; message: string };
 export type SessionResponse = { authenticated: boolean; user?: SessionUser; mfaEnrollmentRequired?: boolean };
 
+/** The other student account kept on this browser, if any. */
+export type AccountsResponse = { other: { email: string; displayName: string | null } | null };
+
 export const totpCodeSchema = z.object({
   code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from your authenticator app.'),
 }).strict();

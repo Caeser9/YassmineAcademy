@@ -1,10 +1,11 @@
 'use client';
 
 import Image from 'next/image';
-import { FormEvent, useRef, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { loginSchema, type ApiError, type LoginResponse } from '@yassmine/shared';
 import { LanguageSwitch } from '@/app/components/language-switch';
-import { publicFetch } from '@/lib/api-fetch';
+import { announceAccountChange } from '@/lib/accounts';
+import { apiFetch, publicFetch, withAuthLock } from '@/lib/api-fetch';
 import { t } from '@/lib/i18n';
 
 type LoginField = 'email' | 'password';
@@ -22,6 +23,29 @@ export default function LoginPage() {
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+
+  /** `/login?add=1`: a signed-in student adds a second account, and keeps the first. */
+  const [adding, setAdding] = useState(false);
+  useEffect(() => { setAdding(new URLSearchParams(window.location.search).has('add')); }, []);
+
+  async function addAccount(credentials: { email: string; password: string }) {
+    // Renews the session of the account in use first, if it has expired.
+    await apiFetch(`${apiBaseUrl}/v1/auth/accounts`);
+    const response = await withAuthLock(() => publicFetch(`${apiBaseUrl}/v1/auth/accounts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(credentials),
+    }));
+    if (!response.ok) {
+      const error = await response.json().catch(() => null) as ApiError | null;
+      setMessage(error?.error?.message ?? t('We could not sign you in. Please try again.'));
+      return;
+    }
+    setPassword('');
+    announceAccountChange();
+    window.location.assign('/onboarding');
+  }
 
   function signedIn(result: LoginResponse | null) {
     if (!result || result.mfaRequired) return;
@@ -88,6 +112,10 @@ export default function LoginPage() {
     submissionInProgress.current = true;
     setIsSubmitting(true);
     try {
+      if (adding) {
+        await addAccount(parsed.data);
+        return;
+      }
       const response = await publicFetch(`${apiBaseUrl}/v1/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -131,9 +159,9 @@ export default function LoginPage() {
       </header>
       <section className="login-layout" aria-labelledby="login-title">
         <div className="login-card">
-          <p className="home-eyebrow">{t('Welcome back')}</p>
+          <p className="home-eyebrow">{adding ? t('Add another account') : t('Welcome back')}</p>
           <h1 id="login-title">{t('Sign in to your account')}</h1>
-          <p className="login-intro">{mfaStep || successMessage ? t('Continue your English learning journey.') : t('First time here? Confirm your address first, with the link received by email.')}</p>
+          <p className="login-intro">{adding ? t('Sign in with the second student account. You will stay signed in to the first one.') : mfaStep || successMessage ? t('Continue your English learning journey.') : t('First time here? Confirm your address first, with the link received by email.')}</p>
           {successMessage ? (
             <div className="login-success" role="status">
               <p className="signup-feedback success-message">{successMessage}</p>
@@ -187,6 +215,7 @@ export default function LoginPage() {
               <button className="register-button" type="submit" disabled={isSubmitting}>{isSubmitting ? t('Signing in…') : t('Sign in')}</button>
             </form>
           )}
+          {adding && <p className="login-help"><a href="/dashboard">{t('Cancel')}</a></p>}
           <p className="login-help"><a href="/forgot-password">{t('Forgot your password?')}</a></p>
           <p className="go-back">{t('New to Yassmine Academy?')} <a href="/signup">{t('Create an account')}</a>.</p>
         </div>

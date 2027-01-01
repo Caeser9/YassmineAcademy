@@ -265,6 +265,51 @@ async function run() {
     expectStatus(await teacher.call('POST', '/auth/login/mfa', { code: totpNow(totpSecret) }), 200, 'teacher MFA');
   });
 
+  await step('switch account: two students on one browser, nothing left behind', async () => {
+    const browser = new Actor('shared browser');
+    const signIn = (email: string) => browser.call('POST', '/auth/login', { email, password });
+    const add = (email: string, secret = password) => browser.call('POST', '/auth/accounts', { email, password: secret });
+    const switchAccount = () => browser.call('POST', '/auth/accounts/switch');
+    const who = async () => (await browser.call('GET', '/auth/session')).body.user?.email as string | undefined;
+    const other = async () => (await browser.call('GET', '/auth/accounts')).body.other?.email as string | undefined;
+    const alive = async (userId: string) => (await db.query(
+      'SELECT count(DISTINCT family_id)::int AS n FROM refresh_tokens WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL', [userId])).rows[0].n as number;
+
+    expectStatus(await add('student-b@e2e.test'), 401, 'nobody signed in');
+    expectStatus(await signIn('student-a@e2e.test'), 200, 'first account');
+    assert.equal(await other(), undefined);
+    expectStatus(await switchAccount(), 409, 'nothing to switch to');
+    assert.equal(await who(), 'student-a@e2e.test');
+
+    const before = await alive(ids.studentB!);
+    expectStatus(await add('student-b@e2e.test', 'wrong-password-123'), 401, 'wrong password');
+    expectStatus(await add('student-a@e2e.test'), 409, 'same account');
+    expectStatus(await add('teacher@e2e.test'), 403, 'no teacher account');
+    assert.equal(await who(), 'student-a@e2e.test');
+
+    expectStatus(await add('student-b@e2e.test'), 204, 'second account');
+    assert.equal(await who(), 'student-b@e2e.test'); assert.equal(await other(), 'student-a@e2e.test');
+    for (const expected of ['student-a', 'student-b', 'student-a']) {
+      expectStatus(await switchAccount(), 204, 'switch');
+      assert.equal(await who(), `${expected}@e2e.test`);
+    }
+    expectStatus(await browser.call('POST', '/auth/refresh'), 204, 'the account in use still renews');
+
+    expectStatus(await browser.call('DELETE', '/auth/accounts'), 204, 'remove the other');
+    assert.equal(await other(), undefined); assert.equal(await alive(ids.studentB!), before, 'its sign-in is ended');
+
+    expectStatus(await add('student-b@e2e.test'), 204, 'added again');
+    expectStatus(await browser.call('POST', '/auth/logout'), 204, 'sign out');
+    expectStatus(await browser.call('GET', '/auth/accounts'), 401, 'nothing left');
+    assert.equal(await alive(ids.studentB!), before, 'both sign-ins ended');
+
+    expectStatus(await signIn('student-a@e2e.test'), 200, 'again');
+    expectStatus(await add('student-b@e2e.test'), 204, 'second');
+    expectStatus(await signIn('student-c@e2e.test'), 200, 'someone else signs in');
+    assert.equal(await other(), undefined, 'the previous accounts are forgotten');
+    expectStatus(await browser.call('POST', '/auth/logout'), 204, 'done');
+  });
+
   await step('guided tour: opens once, remembered in the account', async () => {
     assert.equal((await studentA.call('GET', '/dashboard/student')).body.tourSeen, false);
     expectStatus(await anonymous.call('POST', '/dashboard/student/tour'), 401, 'not signed in');

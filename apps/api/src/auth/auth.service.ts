@@ -400,6 +400,29 @@ export class AuthService {
     return outcome.tokens;
   }
 
+  /** The session a refresh token still gives access to, without using up the token. */
+  async sessionOf(token: string | undefined): Promise<{ userId: string; email: string; role: string; name: string | null; expiresAt: Date } | null> {
+    if (!token || token.length > 128) return null;
+    const row = (await this.db.pool.query<{ user_id: string; email: string; role: string; display_name: string | null; family_expires_at: Date }>(
+      `SELECT rt.user_id, users.email, users.role, users.display_name, rt.family_expires_at
+       FROM refresh_tokens rt JOIN users ON users.id = rt.user_id
+       WHERE rt.token_hash = $1 AND rt.used_at IS NULL AND rt.revoked_at IS NULL
+         AND rt.family_expires_at > now() AND users.email_verified_at IS NOT NULL`,
+      [sha256(token)],
+    )).rows[0];
+    return row ? { userId: row.user_id, email: row.email, role: row.role, name: row.display_name, expiresAt: row.family_expires_at } : null;
+  }
+
+  /** Ends the sign-in a refresh token belongs to. */
+  async revoke(token: string | undefined): Promise<void> {
+    if (!token || token.length > 128) return;
+    await this.db.pool.query(
+      `UPDATE refresh_tokens SET revoked_at = now()
+       WHERE family_id = (SELECT family_id FROM refresh_tokens WHERE token_hash = $1) AND revoked_at IS NULL`,
+      [sha256(token)],
+    );
+  }
+
   async logout(refreshToken: string | undefined, request: Request) {
     const claims = verifyAccessToken(readCookie(request, ACCESS_COOKIE));
     let userId = claims?.sub;

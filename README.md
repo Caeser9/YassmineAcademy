@@ -49,6 +49,16 @@ Il remplace `pnpm dev` et utilise la même base, les mêmes fichiers et le même
 - Renseigner `AUTH_TOKEN_SECRET` et `TOTP_ENCRYPTION_KEY` (32 octets aléatoires en base64 chacun) dans `.env.local` ; l'API refuse de démarrer sans eux.
 - En production, configurer un proxy de confiance, HTTPS, une base avec identifiants dédiés et les variables Argon2 après mesure sur l'infrastructure cible.
 
+## Changer de compte
+
+Deux comptes élèves peuvent rester connectés sur le même navigateur, par exemple deux enfants d'un même parent : « Ajouter un autre compte » dans le menu, puis « Changer de compte ».
+
+- Le deuxième compte demande son mot de passe. Rien n'est lié dans la base : le lien ne vaut que pour ce navigateur.
+- Le jeton de rafraîchissement du compte en attente est dans un troisième cookie, `ya_other` (`HttpOnly`, restreint aux routes d'authentification). Chaque changement le remplace, comme un rafraîchissement.
+- Deux comptes au maximum, élèves seulement. La session de chacun dure au plus `SESSION_TTL_HOURS` après sa connexion.
+- « Se déconnecter » ferme les deux. Une nouvelle connexion oublie le compte en attente (ordinateur partagé).
+- Routes : `GET`, `POST` et `DELETE /v1/auth/accounts`, `POST /v1/auth/accounts/switch`. Le journal d'audit note `account_added` et `account_switched`.
+
 ## Modèle des leçons
 
 - Toutes les leçons vivent dans `lessons` (migration `013`, ADR 0002) : type `trial` ou `paid`, état `scheduled`, `cancelled`, `completed` ou `no_show`, qui a annulé (`cancelled_by`) et si c'était hors délai (`late_cancellation`), lien vers la leçon d'origine en cas de report.

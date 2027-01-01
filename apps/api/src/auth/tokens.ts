@@ -4,6 +4,8 @@ import type { CookieOptions, Request, Response } from 'express';
 export const ACCESS_COOKIE = 'ya_access';
 export const REFRESH_COOKIE = 'ya_refresh';
 export const MFA_COOKIE = 'ya_mfa';
+/** Refresh token of the other student account kept on this browser, for switching. */
+export const OTHER_COOKIE = 'ya_other';
 
 // The browser reaches the API through the web app's `/api` proxy, so the refresh
 // and MFA cookies are scoped to the auth routes as the browser sees them.
@@ -109,8 +111,17 @@ export function setMfaCookie(response: Response, token: string) {
   response.cookie(MFA_COOKIE, token, { ...baseCookie(AUTH_COOKIE_PATH), maxAge: MFA_CHALLENGE_TTL_SECONDS * 1000 });
 }
 
+export function setOtherCookie(response: Response, token: string, expiresAt: Date) {
+  response.cookie(OTHER_COOKIE, token, { ...baseCookie(AUTH_COOKIE_PATH), maxAge: Math.max(0, expiresAt.getTime() - Date.now()) });
+}
+
+export function clearOtherCookie(response: Response) {
+  response.clearCookie(OTHER_COOKIE, baseCookie(AUTH_COOKIE_PATH));
+}
+
 export function clearAuthCookies(response: Response) {
   response.clearCookie(ACCESS_COOKIE, baseCookie('/'));
   response.clearCookie(REFRESH_COOKIE, baseCookie(AUTH_COOKIE_PATH));
   response.clearCookie(MFA_COOKIE, baseCookie(AUTH_COOKIE_PATH));
+  clearOtherCookie(response);
 }

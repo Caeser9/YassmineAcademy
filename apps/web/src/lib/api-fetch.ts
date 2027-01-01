@@ -24,6 +24,17 @@ async function lockedRotate(): Promise<boolean> {
   return ok;
 }
 
+/**
+ * For the calls that move the refresh cookie from one account to another: holds the refresh
+ * lock, so that no tab renews a session while it is being moved.
+ */
+export async function withAuthLock<T>(task: () => Promise<T>): Promise<T> {
+  if (typeof navigator === 'undefined' || !navigator.locks) return task();
+  let result!: T;
+  await navigator.locks.request('ya-auth-refresh', async () => { result = await task(); });
+  return result;
+}
+
 export function refreshSession(): Promise<boolean> {
   if (refreshInFlight) return refreshInFlight;
   const pending = lockedRotate().catch(() => false).finally(() => { refreshInFlight = null; });
